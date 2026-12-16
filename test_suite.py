@@ -1207,6 +1207,36 @@ class FinanceAppTestSuite(unittest.TestCase):
             if old_fin is not None:
                 os.environ["FINANCE_DB_PATH"] = old_fin
 
+    # ------------------------------------------------------------------
+    # 11. Stateless Multi-Container Session Fallback (Vercel Serverless)
+    # ------------------------------------------------------------------
+    def test_11_stateless_session_across_containers(self) -> None:
+        old_secret = os.environ.get("SESSION_SECRET")
+        db_b = Path(self._tmp_dir.name) / "container_b.db"
+        db.init_db(db_b)
+        try:
+            os.environ["SESSION_SECRET"] = "test-stateless-session-secret-key"
+            res = db.authenticate_and_create_session("1234", user_id="admin", remember=True, db_path=self.db_path)
+            self.assertIsNotNone(res)
+            token, _ = res
+            self.assertTrue(token.startswith("pf2."))
+
+            # Simulate a separate serverless container with fresh /tmp DB (sessions table empty)
+            self.assertTrue(db.validate_session(token, db_path=db_b))
+
+            # Explicit revocation on container A still blocks token on container A
+            db.revoke_session(token, db_path=self.db_path)
+            self.assertFalse(db.validate_session(token, db_path=self.db_path))
+
+            # Changing password invalidates old stateless token across all containers
+            db.update_credentials("1234", new_password="newpass99", db_path=db_b)
+            self.assertFalse(db.validate_session(token, db_path=db_b))
+        finally:
+            if old_secret is None:
+                os.environ.pop("SESSION_SECRET", None)
+            else:
+                os.environ["SESSION_SECRET"] = old_secret
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

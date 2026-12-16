@@ -701,6 +701,58 @@ def update_app_preferences(
     }
 
 
+def _session_secret() -> str:
+    return os.environ.get("SESSION_SECRET", "")
+
+
+def _pwd_fingerprint(stored_hash: str, default_pin_changed: bool = True) -> str:
+    if not default_pin_changed:
+        return "default"
+    return hashlib.sha256(stored_hash.encode("utf-8")).hexdigest()[:12]
+
+
+def _issue_stateless_token(
+    expires_at: datetime,
+    stored_password_hash: str,
+    default_pin_changed: bool = True,
+) -> str:
+    exp_ts = int(expires_at.timestamp())
+    fp = _pwd_fingerprint(stored_password_hash, default_pin_changed=default_pin_changed)
+    nonce = secrets.token_urlsafe(16)
+    secret = _session_secret()
+    if not secret:
+        return secrets.token_urlsafe(32)
+    payload = f"pf2.{exp_ts}.{fp}.{nonce}"
+    sig = hmac.new(secret.encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{payload}.{sig}"
+
+
+def _verify_stateless_token(
+    token: str,
+    stored_password_hash: str,
+    default_pin_changed: bool = True,
+) -> bool:
+    secret = _session_secret()
+    if not secret or not token.startswith("pf2."):
+        return False
+    parts = token.split(".")
+    if len(parts) != 5:
+        return False
+    _, exp_str, fp, nonce, sig = parts
+    try:
+        exp_ts = int(exp_str)
+    except ValueError:
+        return False
+    if exp_ts <= int(_utc_now().timestamp()):
+        return False
+    expected_fp = _pwd_fingerprint(stored_password_hash, default_pin_changed=default_pin_changed)
+    if not hmac.compare_digest(fp, expected_fp):
+        return False
+    payload = f"pf2.{exp_ts}.{fp}.{nonce}"
+    expected_sig = hmac.new(secret.encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return hmac.compare_digest(sig, expected_sig)
+
+
 def authenticate_and_create_session(
     password: str,
     user_id: str | None = None,
@@ -723,12 +775,20 @@ def authenticate_and_create_session(
             return None
 
         now = _utc_now()
-        conn.execute("DELETE FROM sessions WHERE expires_at <= ?", (_utc_iso(now),))
+        conn.execute(
+            "DELETE FROM sessions WHERE expires_at <= ? AND expires_at != '1970-01-01T00:00:00Z'",
+            (_utc_iso(now),),
+        )
 
-        raw_token = secrets.token_urlsafe(32)
-        token_hash = _hash_token(raw_token)
+        pin_row = conn.execute(
+            "SELECT value FROM app_settings WHERE key = 'default_pin_changed'"
+        ).fetchone()
+        pin_changed = (pin_row["value"] == "1") if pin_row else False
+
         delta = timedelta(days=SESSION_DAYS_REMEMBER) if remember else timedelta(hours=SESSION_HOURS_TEMP)
         expires = now + delta
+        raw_token = _issue_stateless_token(expires, row["value"], default_pin_changed=pin_changed)
+        token_hash = _hash_token(raw_token)
         conn.execute(
             "INSERT INTO sessions (token_hash, remember, created_at, expires_at) VALUES (?, ?, ?, ?)",
             (token_hash, 1 if remember else 0, _utc_iso(now), _utc_iso(expires)),
@@ -748,11 +808,19 @@ def validate_session(token: str | None, db_path: str | Path | None = None) -> bo
             "SELECT expires_at FROM sessions WHERE token_hash = ?",
             (token_hash,),
         ).fetchone()
-        if not row:
-            return False
-        if row["expires_at"] <= now_iso:
-            return False
-        return True
+        if row:
+            return row["expires_at"] > now_iso
+        # Fallback for multi-container serverless runtimes sharing SESSION_SECRET
+        pwd_row = conn.execute(
+            "SELECT value FROM app_settings WHERE key = 'password_hash'"
+        ).fetchone()
+        pin_row = conn.execute(
+            "SELECT value FROM app_settings WHERE key = 'default_pin_changed'"
+        ).fetchone()
+        pin_changed = (pin_row["value"] == "1") if pin_row else False
+        if pwd_row and _verify_stateless_token(token, pwd_row["value"], default_pin_changed=pin_changed):
+            return True
+        return False
     finally:
         conn.close()
 
@@ -760,8 +828,23 @@ def validate_session(token: str | None, db_path: str | Path | None = None) -> bo
 def revoke_session(token: str | None, db_path: str | Path | None = None) -> None:
     if not token:
         return
+    token_hash = _hash_token(token)
+    now_iso = _utc_iso()
     with atomic_tx(db_path) as conn:
-        conn.execute("DELETE FROM sessions WHERE token_hash = ?", (_hash_token(token),))
+        existing = conn.execute(
+            "SELECT token_hash FROM sessions WHERE token_hash = ?",
+            (token_hash,),
+        ).fetchone()
+        if existing:
+            conn.execute(
+                "UPDATE sessions SET expires_at = '1970-01-01T00:00:00Z' WHERE token_hash = ?",
+                (token_hash,),
+            )
+        else:
+            conn.execute(
+                "INSERT INTO sessions (token_hash, remember, created_at, expires_at) VALUES (?, 0, ?, '1970-01-01T00:00:00Z')",
+                (token_hash, now_iso),
+            )
 
 
 def update_credentials(
