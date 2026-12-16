@@ -1,0 +1,2373 @@
+"""
+SQLite database layer, schema migrations, seed data, authentication,
+and atomic personal-finance accounting engine.
+"""
+
+from __future__ import annotations
+
+import calendar
+import hashlib
+import hmac
+import os
+import secrets
+import shutil
+import sqlite3
+from contextlib import contextmanager
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Iterator
+
+BASE_DIR = Path(__file__).resolve().parent
+DEFAULT_DB_PATH = BASE_DIR / "finance.db"
+
+PBKDF2_ITERATIONS = 200_000
+SESSION_DAYS_REMEMBER = 30
+SESSION_HOURS_TEMP = 12
+
+
+def get_db_path(db_path: str | Path | None = None) -> Path:
+    if db_path is not None:
+        return Path(db_path)
+    env_path = os.environ.get("FINANCE_DB_PATH")
+    if env_path:
+        return Path(env_path)
+    return DEFAULT_DB_PATH
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _utc_iso(dt: datetime | None = None) -> str:
+    return (dt or _utc_now()).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _today_str() -> str:
+    return datetime.now().strftime("%Y-%m-%d")
+
+
+def round2(val: float) -> float:
+    return round(float(val) + 1e-12 if float(val) >= 0 else float(val) - 1e-12, 2)
+
+
+def hash_password(password: str, salt_hex: str | None = None) -> str:
+    if not password:
+        raise ValueError("Password/PIN cannot be empty")
+    salt = bytes.fromhex(salt_hex) if salt_hex else secrets.token_bytes(16)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, PBKDF2_ITERATIONS)
+    return f"pbkdf2_sha256${PBKDF2_ITERATIONS}${salt.hex()}${dk.hex()}"
+
+
+def verify_password(password: str, stored_hash: str) -> bool:
+    try:
+        algo, iter_str, salt_hex, hash_hex = stored_hash.split("$", 3)
+        if algo != "pbkdf2_sha256":
+            return False
+        iterations = int(iter_str)
+        salt = bytes.fromhex(salt_hex)
+        expected = bytes.fromhex(hash_hex)
+        actual = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations)
+        return hmac.compare_digest(actual, expected)
+    except Exception:
+        return False
+
+
+def _hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def get_connection(db_path: str | Path | None = None) -> sqlite3.Connection:
+    path = get_db_path(db_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path), timeout=15.0, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA journal_mode = WAL")
+    return conn
+
+
+@contextmanager
+def atomic_tx(db_path: str | Path | None = None) -> Iterator[sqlite3.Connection]:
+    conn = get_connection(db_path)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        yield conn
+        if conn.in_transaction:
+            conn.execute("COMMIT")
+    except Exception:
+        try:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        conn.close()
+
+
+def init_db(db_path: str | Path | None = None) -> None:
+    """Create tables if missing and seed default configuration on first run."""
+    ddl_statements = [
+        """
+        CREATE TABLE IF NOT EXISTS app_settings (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS sessions (
+            token_hash TEXT PRIMARY KEY,
+            remember INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            expires_at TEXT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS wallets (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL UNIQUE,
+            wallet_type TEXT NOT NULL CHECK(wallet_type IN ('bank', 'cash', 'credit_card')),
+            description TEXT NOT NULL DEFAULT '',
+            opening_balance REAL NOT NULL DEFAULT 0.0,
+            opening_billed REAL NOT NULL DEFAULT 0.0,
+            opening_unbilled REAL NOT NULL DEFAULT 0.0,
+            opening_cycle_date TEXT NOT NULL DEFAULT '',
+            credit_limit REAL NOT NULL DEFAULT 0.0,
+            billing_day INTEGER NOT NULL DEFAULT 16,
+            due_days INTEGER NOT NULL DEFAULT 19,
+            is_archived INTEGER NOT NULL DEFAULT 0,
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS people (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL UNIQUE,
+            note TEXT NOT NULL DEFAULT '',
+            is_archived INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS split_groups (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL UNIQUE,
+            created_at TEXT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS split_group_members (
+            group_id INTEGER NOT NULL REFERENCES split_groups(id) ON DELETE CASCADE,
+            person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+            PRIMARY KEY (group_id, person_id)
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS categories (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            kind TEXT NOT NULL CHECK(kind IN ('expense', 'income')),
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            UNIQUE(name, kind)
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS assets (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            asset_type TEXT NOT NULL CHECK(asset_type IN ('Silver', 'Mutual Fund', 'Stock')),
+            name TEXT NOT NULL,
+            current_price REAL NOT NULL DEFAULT 0.0,
+            updated_at TEXT NOT NULL,
+            UNIQUE(asset_type, name)
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS transactions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            date TEXT NOT NULL,
+            action_type TEXT NOT NULL CHECK(action_type IN ('expense', 'income', 'transfer', 'invest_buy', 'invest_sell')),
+            amount REAL NOT NULL CHECK(amount > 0),
+            my_share REAL NOT NULL DEFAULT 0.0,
+            is_split INTEGER NOT NULL DEFAULT 0,
+            split_mode TEXT NOT NULL DEFAULT 'none' CHECK(split_mode IN ('none', 'equal', 'exact')),
+            include_me INTEGER NOT NULL DEFAULT 1,
+            wallet_id INTEGER REFERENCES wallets(id),
+            paid_by_person_id INTEGER REFERENCES people(id),
+            from_type TEXT CHECK(from_type IN ('wallet', 'person') OR from_type IS NULL),
+            from_id INTEGER,
+            to_type TEXT CHECK(to_type IN ('wallet', 'person') OR to_type IS NULL),
+            to_id INTEGER,
+            category_name TEXT NOT NULL DEFAULT '',
+            asset_id INTEGER REFERENCES assets(id),
+            quantity REAL NOT NULL DEFAULT 0.0,
+            note TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS transaction_splits (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            transaction_id INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+            person_id INTEGER NOT NULL REFERENCES people(id),
+            share_amount REAL NOT NULL CHECK(share_amount >= 0),
+            UNIQUE(transaction_id, person_id)
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS reserves (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL UNIQUE,
+            target_amount REAL NOT NULL DEFAULT 0.0 CHECK(target_amount >= 0),
+            target_date TEXT NOT NULL DEFAULT '',
+            notes TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS reserve_entries (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            reserve_id INTEGER NOT NULL REFERENCES reserves(id) ON DELETE CASCADE,
+            date TEXT NOT NULL,
+            entry_type TEXT NOT NULL CHECK(entry_type IN ('deposit', 'withdrawal')),
+            amount REAL NOT NULL CHECK(amount > 0),
+            note TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_tx_date ON transactions(date DESC, id DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_tx_action ON transactions(action_type)",
+        "CREATE INDEX IF NOT EXISTS idx_splits_tx ON transaction_splits(transaction_id)",
+        "CREATE INDEX IF NOT EXISTS idx_splits_person ON transaction_splits(person_id)",
+        "CREATE INDEX IF NOT EXISTS idx_reserve_entries_res ON reserve_entries(reserve_id, date DESC, id DESC)",
+    ]
+    with atomic_tx(db_path) as conn:
+        for stmt in ddl_statements:
+            conn.execute(stmt)
+        # Safe column migrations for existing databases
+        wallet_cols = {r["name"] for r in conn.execute("PRAGMA table_info(wallets)").fetchall()}
+        if "credit_limit" not in wallet_cols:
+            conn.execute("ALTER TABLE wallets ADD COLUMN credit_limit REAL NOT NULL DEFAULT 0.0")
+        if "billing_day" not in wallet_cols:
+            conn.execute("ALTER TABLE wallets ADD COLUMN billing_day INTEGER NOT NULL DEFAULT 16")
+        if "due_days" not in wallet_cols:
+            conn.execute("ALTER TABLE wallets ADD COLUMN due_days INTEGER NOT NULL DEFAULT 19")
+        if "opening_billed" not in wallet_cols:
+            conn.execute("ALTER TABLE wallets ADD COLUMN opening_billed REAL NOT NULL DEFAULT 0.0")
+        if "opening_unbilled" not in wallet_cols:
+            conn.execute("ALTER TABLE wallets ADD COLUMN opening_unbilled REAL NOT NULL DEFAULT 0.0")
+        if "opening_cycle_date" not in wallet_cols:
+            conn.execute("ALTER TABLE wallets ADD COLUMN opening_cycle_date TEXT NOT NULL DEFAULT ''")
+        _seed_defaults(conn)
+
+
+def _seed_defaults(conn: sqlite3.Connection) -> None:
+    now = _utc_iso()
+
+    default_settings = {
+        "user_id": "admin",
+        "password_hash": hash_password("1234"),
+        "lock_enabled": "1",
+        "default_pin_changed": "0",
+        "theme": "system",
+        "privacy_blur": "0",
+        "schema_version": "1",
+    }
+    for k, v in default_settings.items():
+        conn.execute(
+            "INSERT OR IGNORE INTO app_settings (key, value) VALUES (?, ?)",
+            (k, v),
+        )
+
+    # Seed wallets only if table is empty
+    wallet_count = conn.execute("SELECT COUNT(*) FROM wallets").fetchone()[0]
+    if wallet_count == 0:
+        default_wallets = [
+            ("ICICI", "bank", "Bank — Salary & Transfers", 0.0, 0.0, 16, 19, 1),
+            ("SBI", "bank", "Bank — UPI & Family", 0.0, 0.0, 16, 19, 2),
+            ("SBM", "bank", "Bank — Secondary", 0.0, 0.0, 16, 19, 3),
+            ("Cash", "cash", "Physical Wallet", 0.0, 0.0, 16, 19, 4),
+            ("Axis Bank Credit Card", "credit_card", "Liability wallet", 0.0, 0.0, 16, 19, 5),
+        ]
+        for name, wtype, desc, bal, climit, bday, ddays, order in default_wallets:
+            conn.execute(
+                """
+                INSERT INTO wallets (
+                    name, wallet_type, description, opening_balance,
+                    credit_limit, billing_day, due_days, sort_order, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (name, wtype, desc, bal, climit, bday, ddays, order, now),
+            )
+
+    # Seed people only if table is empty
+    people_count = conn.execute("SELECT COUNT(*) FROM people").fetchone()[0]
+    if people_count == 0:
+        default_people = [
+            ("Papa", "Family"),
+            ("Lovepreet", "Flatmate"),
+            ("Garvit", "Flatmate"),
+            ("Hriday", "Flatmate"),
+            ("Anubhav", "Friend"),
+            ("Aagam", "Friend"),
+            ("Aayush Bhaiya", "Family / Friend"),
+        ]
+        for name, note in default_people:
+            conn.execute(
+                "INSERT INTO people (name, note, created_at) VALUES (?, ?, ?)",
+                (name, note, now),
+            )
+
+    # Seed split groups only if empty
+    group_count = conn.execute("SELECT COUNT(*) FROM split_groups").fetchone()[0]
+    if group_count == 0:
+        people_map = {
+            row["name"]: row["id"]
+            for row in conn.execute("SELECT id, name FROM people").fetchall()
+        }
+        groups = {
+            "Flatmates": ["Lovepreet", "Garvit", "Hriday"],
+            "Pool Group": ["Anubhav", "Aagam", "Aayush Bhaiya"],
+        }
+        for gname, members in groups.items():
+            cur = conn.execute(
+                "INSERT INTO split_groups (name, created_at) VALUES (?, ?)",
+                (gname, now),
+            )
+            gid = cur.lastrowid
+            for m in members:
+                if m in people_map:
+                    conn.execute(
+                        "INSERT OR IGNORE INTO split_group_members (group_id, person_id) VALUES (?, ?)",
+                        (gid, people_map[m]),
+                    )
+
+    # Seed categories only if empty
+    cat_count = conn.execute("SELECT COUNT(*) FROM categories").fetchone()[0]
+    if cat_count == 0:
+        exp_cats = ["Food", "Rent", "Groceries", "Commute", "Shopping", "Bills", "Pool / Outing", "Other"]
+        inc_cats = ["Salary", "Cashback", "Gift", "Dividend / Gain", "Other"]
+        for i, name in enumerate(exp_cats, 1):
+            conn.execute(
+                "INSERT INTO categories (name, kind, sort_order) VALUES (?, 'expense', ?)",
+                (name, i),
+            )
+        for i, name in enumerate(inc_cats, 1):
+            conn.execute(
+                "INSERT INTO categories (name, kind, sort_order) VALUES (?, 'income', ?)",
+                (name, i),
+            )
+
+    # Always ensure core Silver asset exists
+    conn.execute(
+        """
+        INSERT OR IGNORE INTO assets (asset_type, name, current_price, updated_at)
+        VALUES ('Silver', 'Silver', 0.0, ?)
+        """,
+        (now,),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Settings & Auth Helpers
+# ---------------------------------------------------------------------------
+
+def get_settings(db_path: str | Path | None = None) -> dict[str, str]:
+    conn = get_connection(db_path)
+    try:
+        rows = conn.execute("SELECT key, value FROM app_settings").fetchall()
+        return {r["key"]: r["value"] for r in rows}
+    finally:
+        conn.close()
+
+
+def update_app_preferences(
+    theme: str | None = None,
+    privacy_blur: bool | None = None,
+    lock_enabled: bool | None = None,
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    with atomic_tx(db_path) as conn:
+        if theme is not None:
+            if theme not in ("dark", "light", "system"):
+                raise ValueError("Invalid theme")
+            conn.execute(
+                "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('theme', ?)",
+                (theme,),
+            )
+        if privacy_blur is not None:
+            conn.execute(
+                "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('privacy_blur', ?)",
+                ("1" if privacy_blur else "0",),
+            )
+        if lock_enabled is not None:
+            conn.execute(
+                "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('lock_enabled', ?)",
+                ("1" if lock_enabled else "0",),
+            )
+    s = get_settings(db_path)
+    return {
+        "theme": s.get("theme", "system"),
+        "privacy_blur": s.get("privacy_blur", "0") == "1",
+        "lock_enabled": s.get("lock_enabled", "1") == "1",
+        "default_pin_changed": s.get("default_pin_changed", "0") == "1",
+    }
+
+
+def authenticate_and_create_session(
+    password: str,
+    user_id: str | None = None,
+    remember: bool = False,
+    db_path: str | Path | None = None,
+) -> tuple[str, int] | None:
+    """Verify User ID + password and create a persisted session. Returns (raw_token, max_age_seconds) or None."""
+    with atomic_tx(db_path) as conn:
+        uid_row = conn.execute(
+            "SELECT value FROM app_settings WHERE key = 'user_id'"
+        ).fetchone()
+        stored_uid = (uid_row["value"] if uid_row else "admin").strip().lower()
+        if user_id is None or user_id.strip().lower() != stored_uid:
+            return None
+
+        row = conn.execute(
+            "SELECT value FROM app_settings WHERE key = 'password_hash'"
+        ).fetchone()
+        if not row or not verify_password(password, row["value"]):
+            return None
+
+        now = _utc_now()
+        conn.execute("DELETE FROM sessions WHERE expires_at <= ?", (_utc_iso(now),))
+
+        raw_token = secrets.token_urlsafe(32)
+        token_hash = _hash_token(raw_token)
+        delta = timedelta(days=SESSION_DAYS_REMEMBER) if remember else timedelta(hours=SESSION_HOURS_TEMP)
+        expires = now + delta
+        conn.execute(
+            "INSERT INTO sessions (token_hash, remember, created_at, expires_at) VALUES (?, ?, ?, ?)",
+            (token_hash, 1 if remember else 0, _utc_iso(now), _utc_iso(expires)),
+        )
+        max_age = int(delta.total_seconds()) if remember else 0
+        return raw_token, max_age
+
+
+def validate_session(token: str | None, db_path: str | Path | None = None) -> bool:
+    if not token:
+        return False
+    token_hash = _hash_token(token)
+    now_iso = _utc_iso()
+    conn = get_connection(db_path)
+    try:
+        row = conn.execute(
+            "SELECT expires_at FROM sessions WHERE token_hash = ?",
+            (token_hash,),
+        ).fetchone()
+        if not row:
+            return False
+        if row["expires_at"] <= now_iso:
+            return False
+        return True
+    finally:
+        conn.close()
+
+
+def revoke_session(token: str | None, db_path: str | Path | None = None) -> None:
+    if not token:
+        return
+    with atomic_tx(db_path) as conn:
+        conn.execute("DELETE FROM sessions WHERE token_hash = ?", (_hash_token(token),))
+
+
+def update_credentials(
+    current_password: str,
+    new_user_id: str | None = None,
+    new_password: str | None = None,
+    db_path: str | Path | None = None,
+) -> str:
+    uid_clean = new_user_id.strip() if new_user_id is not None else None
+    pwd_clean = new_password if new_password is not None and new_password != "" else None
+    if uid_clean is None and pwd_clean is None:
+        raise ValueError("Provide a new User ID or a new Password")
+    if uid_clean is not None and len(uid_clean) < 2:
+        raise ValueError("User ID must be at least 2 characters")
+    if pwd_clean is not None and len(pwd_clean.strip()) < 4:
+        raise ValueError("New password must be at least 4 characters")
+
+    with atomic_tx(db_path) as conn:
+        row = conn.execute(
+            "SELECT value FROM app_settings WHERE key = 'password_hash'"
+        ).fetchone()
+        if not row or not verify_password(current_password, row["value"]):
+            raise ValueError("Current password is incorrect")
+        if uid_clean is not None:
+            conn.execute(
+                "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('user_id', ?)",
+                (uid_clean,),
+            )
+        if pwd_clean is not None:
+            new_hash = hash_password(pwd_clean)
+            conn.execute(
+                "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('password_hash', ?)",
+                (new_hash,),
+            )
+        conn.execute(
+            "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('default_pin_changed', '1')"
+        )
+        final_uid = conn.execute("SELECT value FROM app_settings WHERE key = 'user_id'").fetchone()
+        return final_uid["value"] if final_uid else "admin"
+
+
+def change_password(
+    current_password: str,
+    new_password: str,
+    db_path: str | Path | None = None,
+) -> None:
+    if not new_password or len(new_password.strip()) < 4:
+        raise ValueError("New password must be at least 4 characters")
+    update_credentials(current_password, new_password=new_password, db_path=db_path)
+
+
+def reset_all_data(password: str, db_path: str | Path | None = None) -> None:
+    """Verify password, wipe all transactions/custom data, and re-seed defaults while keeping current credentials."""
+    with atomic_tx(db_path) as conn:
+        row = conn.execute(
+            "SELECT value FROM app_settings WHERE key = 'password_hash'"
+        ).fetchone()
+        if not row or not verify_password(password, row["value"]):
+            raise ValueError("Password verification failed")
+        saved_hash = row["value"]
+        uid_row = conn.execute(
+            "SELECT value FROM app_settings WHERE key = 'user_id'"
+        ).fetchone()
+        saved_uid = uid_row["value"] if uid_row else "admin"
+        pin_changed_row = conn.execute(
+            "SELECT value FROM app_settings WHERE key = 'default_pin_changed'"
+        ).fetchone()
+        pin_changed = pin_changed_row["value"] if pin_changed_row else "0"
+
+        for tbl in (
+            "reserve_entries",
+            "reserves",
+            "transaction_splits",
+            "transactions",
+            "split_group_members",
+            "split_groups",
+            "assets",
+            "categories",
+            "people",
+            "wallets",
+        ):
+            conn.execute(f"DELETE FROM {tbl}")
+        _seed_defaults(conn)
+        conn.execute(
+            "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('user_id', ?)",
+            (saved_uid,),
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('password_hash', ?)",
+            (saved_hash,),
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('default_pin_changed', ?)",
+            (pin_changed,),
+        )
+
+
+# ---------------------------------------------------------------------------
+# Deterministic Accounting & Portfolio Computation
+# ---------------------------------------------------------------------------
+
+def _compute_wallet_balances(conn: sqlite3.Connection) -> dict[int, float]:
+    wallets = conn.execute("SELECT id, opening_balance FROM wallets").fetchall()
+    balances: dict[int, float] = {w["id"]: float(w["opening_balance"]) for w in wallets}
+
+    # Expenses paid from my wallet
+    for row in conn.execute(
+        "SELECT wallet_id, SUM(amount) AS total FROM transactions WHERE action_type = 'expense' AND wallet_id IS NOT NULL GROUP BY wallet_id"
+    ).fetchall():
+        balances[row["wallet_id"]] = balances.get(row["wallet_id"], 0.0) - float(row["total"])
+
+    # Income
+    for row in conn.execute(
+        "SELECT wallet_id, SUM(amount) AS total FROM transactions WHERE action_type = 'income' AND wallet_id IS NOT NULL GROUP BY wallet_id"
+    ).fetchall():
+        balances[row["wallet_id"]] = balances.get(row["wallet_id"], 0.0) + float(row["total"])
+
+    # Transfers out
+    for row in conn.execute(
+        "SELECT from_id, SUM(amount) AS total FROM transactions WHERE action_type = 'transfer' AND from_type = 'wallet' GROUP BY from_id"
+    ).fetchall():
+        balances[row["from_id"]] = balances.get(row["from_id"], 0.0) - float(row["total"])
+
+    # Transfers in
+    for row in conn.execute(
+        "SELECT to_id, SUM(amount) AS total FROM transactions WHERE action_type = 'transfer' AND to_type = 'wallet' GROUP BY to_id"
+    ).fetchall():
+        balances[row["to_id"]] = balances.get(row["to_id"], 0.0) + float(row["total"])
+
+    # Investment buys
+    for row in conn.execute(
+        "SELECT wallet_id, SUM(amount) AS total FROM transactions WHERE action_type = 'invest_buy' AND wallet_id IS NOT NULL GROUP BY wallet_id"
+    ).fetchall():
+        balances[row["wallet_id"]] = balances.get(row["wallet_id"], 0.0) - float(row["total"])
+
+    # Investment sells
+    for row in conn.execute(
+        "SELECT wallet_id, SUM(amount) AS total FROM transactions WHERE action_type = 'invest_sell' AND wallet_id IS NOT NULL GROUP BY wallet_id"
+    ).fetchall():
+        balances[row["wallet_id"]] = balances.get(row["wallet_id"], 0.0) + float(row["total"])
+
+    return {k: round2(v) for k, v in balances.items()}
+
+
+def _compute_people_balances(conn: sqlite3.Connection) -> dict[int, float]:
+    """
+    Positive (+): Person owes me (Receivable)
+    Negative (-): I owe Person (Payable)
+    """
+    people = conn.execute("SELECT id FROM people").fetchall()
+    balances: dict[int, float] = {p["id"]: 0.0 for p in people}
+
+    # 1. Expenses paid by my wallet with splits -> friends owe me their shares
+    for row in conn.execute(
+        """
+        SELECT ts.person_id, SUM(ts.share_amount) AS total
+        FROM transaction_splits ts
+        JOIN transactions t ON t.id = ts.transaction_id
+        WHERE t.action_type = 'expense' AND t.wallet_id IS NOT NULL
+        GROUP BY ts.person_id
+        """
+    ).fetchall():
+        balances[row["person_id"]] = balances.get(row["person_id"], 0.0) + float(row["total"])
+
+    # 2. Expenses paid by a friend -> I owe that friend my_share
+    for row in conn.execute(
+        """
+        SELECT paid_by_person_id, SUM(my_share) AS total
+        FROM transactions
+        WHERE action_type = 'expense' AND paid_by_person_id IS NOT NULL
+        GROUP BY paid_by_person_id
+        """
+    ).fetchall():
+        pid = row["paid_by_person_id"]
+        balances[pid] = balances.get(pid, 0.0) - float(row["total"])
+
+    # 3. Transfers FROM a person (they paid me / settled receivable) -> balance decreases
+    for row in conn.execute(
+        """
+        SELECT from_id, SUM(amount) AS total
+        FROM transactions
+        WHERE action_type = 'transfer' AND from_type = 'person'
+        GROUP BY from_id
+        """
+    ).fetchall():
+        balances[row["from_id"]] = balances.get(row["from_id"], 0.0) - float(row["total"])
+
+    # 4. Transfers TO a person (I paid them / settled payable) -> balance increases
+    for row in conn.execute(
+        """
+        SELECT to_id, SUM(amount) AS total
+        FROM transactions
+        WHERE action_type = 'transfer' AND to_type = 'person'
+        GROUP BY to_id
+        """
+    ).fetchall():
+        balances[row["to_id"]] = balances.get(row["to_id"], 0.0) + float(row["total"])
+
+    return {k: round2(v) for k, v in balances.items()}
+
+
+def _compute_investments(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    assets = conn.execute(
+        "SELECT id, asset_type, name, current_price, updated_at FROM assets ORDER BY CASE asset_type WHEN 'Silver' THEN 1 WHEN 'Mutual Fund' THEN 2 ELSE 3 END, name ASC"
+    ).fetchall()
+
+    txs = conn.execute(
+        """
+        SELECT id, date, action_type, amount, quantity, asset_id
+        FROM transactions
+        WHERE action_type IN ('invest_buy', 'invest_sell') AND asset_id IS NOT NULL
+        ORDER BY date ASC, id ASC
+        """
+    ).fetchall()
+
+    tx_by_asset: dict[int, list[sqlite3.Row]] = {}
+    for t in txs:
+        tx_by_asset.setdefault(t["asset_id"], []).append(t)
+
+    holdings: list[dict[str, Any]] = []
+    for a in assets:
+        aid = a["id"]
+        qty = 0.0
+        cost_basis = 0.0
+        realized_pnl = 0.0
+
+        for t in tx_by_asset.get(aid, []):
+            t_qty = float(t["quantity"])
+            t_amt = float(t["amount"])
+            if t["action_type"] == "invest_buy":
+                qty += t_qty
+                cost_basis += t_amt
+            else:
+                if qty <= 1e-9:
+                    avg = 0.0
+                else:
+                    avg = cost_basis / qty
+                sold_cost = avg * t_qty
+                realized_pnl += (t_amt - sold_cost)
+                qty -= t_qty
+                cost_basis -= sold_cost
+                if qty < 1e-7:
+                    qty = 0.0
+                    cost_basis = 0.0
+
+        avg_buy_price = (cost_basis / qty) if qty > 1e-9 else 0.0
+        current_price = float(a["current_price"])
+        current_value = qty * current_price
+        unrealized_pnl = current_value - cost_basis
+        pnl_pct = (unrealized_pnl / cost_basis * 100.0) if cost_basis > 1e-9 else 0.0
+
+        holdings.append(
+            {
+                "id": aid,
+                "asset_type": a["asset_type"],
+                "name": a["name"],
+                "quantity": round(qty, 4),
+                "avg_buy_price": round2(avg_buy_price),
+                "invested_cost": round2(cost_basis),
+                "current_price": round2(current_price),
+                "current_value": round2(current_value),
+                "unrealized_pnl": round2(unrealized_pnl),
+                "unrealized_pnl_pct": round2(pnl_pct),
+                "realized_pnl": round2(realized_pnl),
+                "updated_at": a["updated_at"],
+            }
+        )
+    return holdings
+
+
+def _validate_asset_timeline(conn: sqlite3.Connection, asset_id: int) -> None:
+    rows = conn.execute(
+        """
+        SELECT id, action_type, quantity
+        FROM transactions
+        WHERE action_type IN ('invest_buy', 'invest_sell') AND asset_id = ?
+        ORDER BY date ASC, id ASC
+        """,
+        (asset_id,),
+    ).fetchall()
+    qty = 0.0
+    for r in rows:
+        if r["action_type"] == "invest_buy":
+            qty += float(r["quantity"])
+        else:
+            qty -= float(r["quantity"])
+            if qty < -1e-6:
+                raise ValueError(
+                    f"Insufficient asset quantity: sell exceeds held units at transaction #{r['id']}"
+                )
+
+
+def _bill_date_for_month(year: int, month: int, billing_day: int) -> date:
+    last_dom = calendar.monthrange(year, month)[1]
+    return date(year, month, min(max(1, billing_day), last_dom))
+
+
+def _cycle_dates(ref: date, billing_day: int) -> tuple[date, date]:
+    this_month_bill = _bill_date_for_month(ref.year, ref.month, billing_day)
+    if ref >= this_month_bill:
+        last_bill = this_month_bill
+        ny, nm = (ref.year + 1, 1) if ref.month == 12 else (ref.year, ref.month + 1)
+        next_bill = _bill_date_for_month(ny, nm, billing_day)
+    else:
+        py, pm = (ref.year - 1, 12) if ref.month == 1 else (ref.year, ref.month - 1)
+        last_bill = _bill_date_for_month(py, pm, billing_day)
+        next_bill = this_month_bill
+    return last_bill, next_bill
+
+
+def _compute_credit_card_details(
+    conn: sqlite3.Connection,
+    wallet_row: sqlite3.Row,
+    current_balance: float,
+    as_of_date: date | None = None,
+) -> dict[str, Any]:
+    """Compute statement billed due, unbilled spend, available limit, due date & reminder status."""
+    ref = as_of_date or date.today()
+    billing_day = max(1, min(31, int(wallet_row["billing_day"] or 16)))
+    due_days = max(1, min(60, int(wallet_row["due_days"] or 19)))
+    credit_limit = round2(max(0.0, float(wallet_row["credit_limit"] or 0.0)))
+
+    last_bill, next_bill = _cycle_dates(ref, billing_day)
+
+    due_date = last_bill + timedelta(days=due_days)
+    days_until_due = (due_date - ref).days
+    last_bill_iso = last_bill.strftime("%Y-%m-%d")
+
+    wid = wallet_row["id"]
+    open_bal = float(wallet_row["opening_balance"])
+    obilled = float(wallet_row["opening_billed"] or 0.0)
+    ounbilled = float(wallet_row["opening_unbilled"] or 0.0)
+    ocycle = (wallet_row["opening_cycle_date"] or "").strip()
+    if obilled > 0 or ounbilled > 0:
+        # Once a newer billing date passes, opening_unbilled automatically rolls into billed
+        if ocycle and last_bill_iso > ocycle:
+            billed_charges = obilled + ounbilled
+            unbilled_charges = 0.0
+        else:
+            billed_charges = obilled
+            unbilled_charges = ounbilled
+        total_credits = 0.0
+    else:
+        billed_charges = -open_bal if open_bal < 0 else 0.0
+        total_credits = open_bal if open_bal > 0 else 0.0
+        unbilled_charges = 0.0
+
+    # Debits (swipes / purchases / outward transfers)
+    debit_rows = conn.execute(
+        """
+        SELECT date, amount FROM transactions
+        WHERE (action_type IN ('expense', 'invest_buy') AND wallet_id = ?)
+           OR (action_type = 'transfer' AND from_type = 'wallet' AND from_id = ?)
+        """,
+        (wid, wid),
+    ).fetchall()
+    for r in debit_rows:
+        if r["date"] < last_bill_iso:
+            billed_charges += float(r["amount"])
+        else:
+            unbilled_charges += float(r["amount"])
+
+    # Credits (bill repayments / refunds / inward transfers)
+    credit_rows = conn.execute(
+        """
+        SELECT amount FROM transactions
+        WHERE (action_type IN ('income', 'invest_sell') AND wallet_id = ?)
+           OR (action_type = 'transfer' AND to_type = 'wallet' AND to_id = ?)
+        """,
+        (wid, wid),
+    ).fetchall()
+    for r in credit_rows:
+        total_credits += float(r["amount"])
+
+    # FIFO payment allocation: credits clear Billed charges first, overflow reduces Unbilled
+    billed_due = round2(max(0.0, billed_charges - total_credits))
+    leftover_credits = max(0.0, total_credits - billed_charges)
+    unbilled_amount = round2(max(0.0, unbilled_charges - leftover_credits))
+    total_outstanding = round2(max(0.0, -current_balance))
+    credit_surplus = round2(max(0.0, current_balance))
+
+    available_limit = round2(max(0.0, credit_limit + current_balance)) if credit_limit > 0 else None
+    utilization_pct = round2(min(100.0, (total_outstanding / credit_limit) * 100.0)) if credit_limit > 0 else 0.0
+
+    due_fmt = due_date.strftime("%d %b %Y")
+    next_bill_fmt = next_bill.strftime("%d %b %Y")
+    if billed_due >= 0.01:
+        if days_until_due < 0:
+            reminder_level = "overdue"
+            reminder_text = f"OVERDUE by {-days_until_due} day(s)! Due was {due_fmt}"
+        elif days_until_due == 0:
+            reminder_level = "due_today"
+            reminder_text = f"Due TODAY ({due_fmt}) • 0 days remaining"
+        elif days_until_due <= 5:
+            reminder_level = "due_soon"
+            reminder_text = f"Due {due_fmt} • {days_until_due} day(s) remaining"
+        else:
+            reminder_level = "billed"
+            reminder_text = f"Pay before {due_fmt} • {days_until_due} days remaining"
+    else:
+        reminder_level = "clear"
+        reminder_text = f"Billed due ₹0.00 • Next bill {next_bill_fmt}"
+
+    return {
+        "credit_limit": credit_limit,
+        "available_limit": available_limit,
+        "utilization_pct": utilization_pct,
+        "billing_day": billing_day,
+        "due_days": due_days,
+        "last_bill_date": last_bill_iso,
+        "next_bill_date": next_bill.strftime("%Y-%m-%d"),
+        "due_date": due_date.strftime("%Y-%m-%d"),
+        "days_until_due": days_until_due,
+        "billed_due": billed_due,
+        "unbilled_amount": unbilled_amount,
+        "total_outstanding": total_outstanding,
+        "credit_surplus": credit_surplus,
+        "reminder_level": reminder_level,
+        "reminder_text": reminder_text,
+    }
+
+
+def _wallet_to_dict(
+    conn: sqlite3.Connection,
+    r: sqlite3.Row,
+    bal: float,
+    as_of_date: date | None = None,
+) -> dict[str, Any]:
+    item: dict[str, Any] = {
+        "id": r["id"],
+        "name": r["name"],
+        "wallet_type": r["wallet_type"],
+        "description": r["description"],
+        "opening_balance": round2(r["opening_balance"]),
+        "opening_billed": round2(float(r["opening_billed"] or 0.0)),
+        "opening_unbilled": round2(float(r["opening_unbilled"] or 0.0)),
+        "credit_limit": round2(float(r["credit_limit"] or 0.0)),
+        "billing_day": int(r["billing_day"] or 16),
+        "due_days": int(r["due_days"] or 19),
+        "balance": bal,
+        "is_archived": bool(r["is_archived"]),
+        "sort_order": r["sort_order"],
+    }
+    if r["wallet_type"] == "credit_card":
+        item["credit_card"] = _compute_credit_card_details(conn, r, bal, as_of_date=as_of_date)
+    else:
+        item["credit_card"] = None
+    return item
+
+
+# ---------------------------------------------------------------------------
+# Read Queries (Dashboard, People, Investments, History, Settings)
+# ---------------------------------------------------------------------------
+
+def get_wallets(
+    include_archived: bool = False,
+    as_of_date: date | None = None,
+    db_path: str | Path | None = None,
+) -> list[dict[str, Any]]:
+    conn = get_connection(db_path)
+    try:
+        balances = _compute_wallet_balances(conn)
+        sql = "SELECT * FROM wallets"
+        if not include_archived:
+            sql += " WHERE is_archived = 0"
+        sql += " ORDER BY sort_order ASC, id ASC"
+        rows = conn.execute(sql).fetchall()
+        return [
+            _wallet_to_dict(conn, r, balances.get(r["id"], round2(r["opening_balance"])), as_of_date=as_of_date)
+            for r in rows
+        ]
+    finally:
+        conn.close()
+
+
+def get_people(include_archived: bool = False, db_path: str | Path | None = None) -> list[dict[str, Any]]:
+    conn = get_connection(db_path)
+    try:
+        balances = _compute_people_balances(conn)
+        sql = "SELECT * FROM people"
+        if not include_archived:
+            sql += " WHERE is_archived = 0"
+        sql += " ORDER BY name COLLATE NOCASE ASC"
+        rows = conn.execute(sql).fetchall()
+        result = []
+        for r in rows:
+            bal = balances.get(r["id"], 0.0)
+            result.append(
+                {
+                    "id": r["id"],
+                    "name": r["name"],
+                    "note": r["note"],
+                    "balance": bal,
+                    "is_archived": bool(r["is_archived"]),
+                }
+            )
+        # Sort by largest open balance descending (abs), settled at bottom alphabetically
+        result.sort(key=lambda x: (0 if abs(x["balance"]) >= 0.01 else 1, -abs(x["balance"]), x["name"].lower()))
+        return result
+    finally:
+        conn.close()
+
+
+def get_person_ledger(person_id: int, db_path: str | Path | None = None) -> dict[str, Any]:
+    conn = get_connection(db_path)
+    try:
+        person = conn.execute("SELECT * FROM people WHERE id = ?", (person_id,)).fetchone()
+        if not person:
+            raise ValueError("Person not found")
+        balances = _compute_people_balances(conn)
+        wallets_map = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM wallets").fetchall()}
+        people_map = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM people").fetchall()}
+
+        tx_rows = conn.execute(
+            """
+            SELECT DISTINCT t.*, ts.share_amount AS person_split_share
+            FROM transactions t
+            LEFT JOIN transaction_splits ts ON ts.transaction_id = t.id AND ts.person_id = ?
+            WHERE (t.action_type = 'expense' AND t.wallet_id IS NOT NULL AND ts.person_id = ?)
+               OR (t.action_type = 'expense' AND t.paid_by_person_id = ?)
+               OR (t.action_type = 'transfer' AND ((t.from_type = 'person' AND t.from_id = ?) OR (t.to_type = 'person' AND t.to_id = ?)))
+            ORDER BY t.date DESC, t.id DESC
+            """,
+            (person_id, person_id, person_id, person_id, person_id),
+        ).fetchall()
+
+        entries = []
+        for r in tx_rows:
+            delta = 0.0
+            summary = ""
+            if r["action_type"] == "expense" and r["wallet_id"] is not None:
+                delta = float(r["person_split_share"] or 0.0)
+                wname = wallets_map.get(r["wallet_id"], "Wallet")
+                summary = f"You paid via {wname} (Total ₹{r['amount']:.2f})"
+            elif r["action_type"] == "expense" and r["paid_by_person_id"] == person_id:
+                delta = -float(r["my_share"])
+                summary = f"{person['name']} paid (Total ₹{r['amount']:.2f}, Your share ₹{r['my_share']:.2f})"
+            elif r["action_type"] == "transfer":
+                if r["from_type"] == "person" and r["from_id"] == person_id:
+                    delta = -float(r["amount"])
+                    to_name = wallets_map.get(r["to_id"], "Wallet") if r["to_type"] == "wallet" else people_map.get(r["to_id"], "Person")
+                    summary = f"{person['name']} paid → {to_name}"
+                else:
+                    delta = float(r["amount"])
+                    from_name = wallets_map.get(r["from_id"], "Wallet") if r["from_type"] == "wallet" else people_map.get(r["from_id"], "Person")
+                    summary = f"{from_name} paid → {person['name']}"
+
+            entries.append(
+                {
+                    "id": r["id"],
+                    "date": r["date"],
+                    "action_type": r["action_type"],
+                    "category_name": r["category_name"],
+                    "note": r["note"],
+                    "amount": round2(r["amount"]),
+                    "delta": round2(delta),
+                    "summary": summary,
+                }
+            )
+
+        return {
+            "person": {
+                "id": person["id"],
+                "name": person["name"],
+                "note": person["note"],
+                "balance": balances.get(person_id, 0.0),
+                "is_archived": bool(person["is_archived"]),
+            },
+            "entries": entries,
+        }
+    finally:
+        conn.close()
+
+
+def get_investments_summary(db_path: str | Path | None = None) -> dict[str, Any]:
+    conn = get_connection(db_path)
+    try:
+        holdings = _compute_investments(conn)
+        silver = next((h for h in holdings if h["asset_type"] == "Silver" and h["name"] == "Silver"), None)
+        others = [h for h in holdings if not (h["asset_type"] == "Silver" and h["name"] == "Silver")]
+
+        total_invested = round2(sum(h["invested_cost"] for h in holdings))
+        total_current = round2(sum(h["current_value"] for h in holdings))
+        total_unrealized = round2(total_current - total_invested)
+        total_pnl_pct = round2((total_unrealized / total_invested * 100.0) if total_invested > 1e-9 else 0.0)
+
+        # Silver purchase log
+        silver_logs = []
+        if silver:
+            rows = conn.execute(
+                """
+                SELECT t.id, t.date, t.action_type, t.amount, t.quantity, t.note, w.name AS wallet_name
+                FROM transactions t
+                LEFT JOIN wallets w ON w.id = t.wallet_id
+                WHERE t.asset_id = ? AND t.action_type IN ('invest_buy', 'invest_sell')
+                ORDER BY t.date DESC, t.id DESC
+                """,
+                (silver["id"],),
+            ).fetchall()
+            for r in rows:
+                rate = (float(r["amount"]) / float(r["quantity"])) if float(r["quantity"]) > 0 else 0.0
+                silver_logs.append(
+                    {
+                        "id": r["id"],
+                        "date": r["date"],
+                        "action_type": r["action_type"],
+                        "amount": round2(r["amount"]),
+                        "quantity": round(float(r["quantity"]), 4),
+                        "rate_per_gram": round2(rate),
+                        "wallet_name": r["wallet_name"] or "",
+                        "note": r["note"],
+                    }
+                )
+
+        return {
+            "summary": {
+                "total_invested": total_invested,
+                "total_current_value": total_current,
+                "unrealized_pnl": total_unrealized,
+                "unrealized_pnl_pct": total_pnl_pct,
+            },
+            "silver": silver,
+            "silver_logs": silver_logs,
+            "holdings": holdings,
+            "mf_stocks": others,
+        }
+    finally:
+        conn.close()
+
+
+def get_dashboard(as_of_date: date | None = None, db_path: str | Path | None = None) -> dict[str, Any]:
+    conn = get_connection(db_path)
+    try:
+        wallet_balances = _compute_wallet_balances(conn)
+        people_balances = _compute_people_balances(conn)
+        holdings = _compute_investments(conn)
+
+        wallet_rows = conn.execute(
+            "SELECT * FROM wallets WHERE is_archived = 0 ORDER BY sort_order ASC, id ASC"
+        ).fetchall()
+        all_wallet_rows = conn.execute("SELECT * FROM wallets ORDER BY sort_order ASC, id ASC").fetchall()
+
+        wallets = [
+            _wallet_to_dict(conn, r, wallet_balances.get(r["id"], 0.0), as_of_date=as_of_date)
+            for r in wallet_rows
+        ]
+
+        # Compute totals across ALL wallets (including archived if any non-zero)
+        bank_cash_total = 0.0
+        credit_card_net = 0.0
+        billed_card_due = 0.0
+        unbilled_card_amount = 0.0
+        card_reminders: list[dict[str, Any]] = []
+        for r in all_wallet_rows:
+            bal = wallet_balances.get(r["id"], 0.0)
+            if r["wallet_type"] in ("bank", "cash"):
+                bank_cash_total += bal
+            elif r["wallet_type"] == "credit_card":
+                credit_card_net += bal
+                cc = _compute_credit_card_details(conn, r, bal, as_of_date=as_of_date)
+                billed_card_due += cc["billed_due"]
+                unbilled_card_amount += cc["unbilled_amount"]
+                if not r["is_archived"] and cc["billed_due"] >= 0.01:
+                    card_reminders.append({"wallet_id": r["id"], "name": r["name"], **cc})
+
+        bank_cash_total = round2(bank_cash_total)
+        credit_card_net = round2(credit_card_net)
+        billed_card_due = round2(billed_card_due)
+        unbilled_card_amount = round2(unbilled_card_amount)
+        # Positive due means money owed on credit card(s)
+        axis_due = round2(max(0.0, -credit_card_net))
+
+        net_friend_dues = round2(sum(people_balances.values()))
+        owed_to_me = round2(sum(v for v in people_balances.values() if v > 0))
+        i_owe = round2(sum(-v for v in people_balances.values() if v < 0))
+
+        total_investment_value = round2(sum(h["current_value"] for h in holdings))
+        total_investment_cost = round2(sum(h["invested_cost"] for h in holdings))
+
+        true_net_worth = round2(bank_cash_total + credit_card_net + net_friend_dues + total_investment_value)
+
+        # Charts data:
+        # 1. Asset Allocation (Banks & Cash, Receivables, Silver, MF & Stocks)
+        silver_val = round2(sum(h["current_value"] for h in holdings if h["asset_type"] == "Silver"))
+        mf_stock_val = round2(sum(h["current_value"] for h in holdings if h["asset_type"] != "Silver"))
+        allocation = [
+            {"label": "Bank & Cash", "value": round2(max(0.0, bank_cash_total))},
+            {"label": "Receivables", "value": round2(max(0.0, owed_to_me))},
+            {"label": "Silver", "value": silver_val},
+            {"label": "MF & Stocks", "value": mf_stock_val},
+        ]
+
+        # 2. Monthly Expense Breakdown (current month + last 6 months trend, plus current month by category)
+        cur_month = datetime.now().strftime("%Y-%m")
+        cat_rows = conn.execute(
+            """
+            SELECT category_name, SUM(my_share) AS total
+            FROM transactions
+            WHERE action_type = 'expense' AND substr(date, 1, 7) = ?
+            GROUP BY category_name
+            ORDER BY total DESC
+            """,
+            (cur_month,),
+        ).fetchall()
+        monthly_categories = [
+            {"category": r["category_name"] or "Other", "amount": round2(r["total"])}
+            for r in cat_rows
+            if float(r["total"]) > 0
+        ]
+
+        # Fallback: if current month has no expenses, show all-time category breakdown so chart isn't blank
+        chart_scope = f"This Month ({cur_month})"
+        if not monthly_categories:
+            all_cat_rows = conn.execute(
+                """
+                SELECT category_name, SUM(my_share) AS total
+                FROM transactions
+                WHERE action_type = 'expense'
+                GROUP BY category_name
+                ORDER BY total DESC
+                """
+            ).fetchall()
+            if all_cat_rows:
+                monthly_categories = [
+                    {"category": r["category_name"] or "Other", "amount": round2(r["total"])}
+                    for r in all_cat_rows
+                    if float(r["total"]) > 0
+                ]
+                chart_scope = "All Time"
+
+        return {
+            "kpis": {
+                "bank_cash_total": bank_cash_total,
+                "axis_card_due": axis_due,
+                "billed_card_due": billed_card_due,
+                "unbilled_card_amount": unbilled_card_amount,
+                "credit_card_net": credit_card_net,
+                "net_friend_dues": net_friend_dues,
+                "owed_to_me": owed_to_me,
+                "i_owe": i_owe,
+                "total_investment_value": total_investment_value,
+                "total_investment_cost": total_investment_cost,
+                "true_net_worth": true_net_worth,
+            },
+            "wallets": wallets,
+            "card_reminders": card_reminders,
+            "charts": {
+                "allocation": allocation,
+                "expense_breakdown": monthly_categories,
+                "expense_scope": chart_scope,
+            },
+        }
+    finally:
+        conn.close()
+
+
+def get_meta(db_path: str | Path | None = None) -> dict[str, Any]:
+    """Return active dropdowns, groups, categories, assets, and settings for frontend hydration."""
+    conn = get_connection(db_path)
+    try:
+        settings = {
+            r["key"]: r["value"]
+            for r in conn.execute("SELECT key, value FROM app_settings").fetchall()
+        }
+        wallets = get_wallets(include_archived=False, db_path=db_path)
+        all_wallets = get_wallets(include_archived=True, db_path=db_path)
+        people = get_people(include_archived=False, db_path=db_path)
+        all_people = get_people(include_archived=True, db_path=db_path)
+
+        groups_rows = conn.execute("SELECT id, name FROM split_groups ORDER BY name ASC").fetchall()
+        groups = []
+        for g in groups_rows:
+            mems = conn.execute(
+                "SELECT person_id FROM split_group_members WHERE group_id = ?",
+                (g["id"],),
+            ).fetchall()
+            groups.append(
+                {
+                    "id": g["id"],
+                    "name": g["name"],
+                    "member_ids": [m["person_id"] for m in mems],
+                }
+            )
+
+        cats = conn.execute(
+            "SELECT id, name, kind, sort_order FROM categories ORDER BY kind ASC, sort_order ASC, name ASC"
+        ).fetchall()
+        categories = {
+            "expense": [{"id": c["id"], "name": c["name"]} for c in cats if c["kind"] == "expense"],
+            "income": [{"id": c["id"], "name": c["name"]} for c in cats if c["kind"] == "income"],
+        }
+
+        assets = conn.execute(
+            "SELECT id, asset_type, name, current_price FROM assets ORDER BY asset_type ASC, name ASC"
+        ).fetchall()
+
+        reserves = _list_reserves_summary(conn)
+
+        return {
+            "wallets": wallets,
+            "all_wallets": all_wallets,
+            "people": people,
+            "all_people": all_people,
+            "split_groups": groups,
+            "categories": categories,
+            "assets": [dict(a) for a in assets],
+            "reserves": reserves,
+            "preferences": {
+                "user_id": settings.get("user_id", "admin"),
+                "theme": settings.get("theme", "system"),
+                "privacy_blur": settings.get("privacy_blur", "0") == "1",
+                "lock_enabled": settings.get("lock_enabled", "1") == "1",
+                "default_pin_changed": settings.get("default_pin_changed", "0") == "1",
+            },
+        }
+    finally:
+        conn.close()
+
+
+def _hydrate_transactions(conn: sqlite3.Connection, rows: list[sqlite3.Row]) -> list[dict[str, Any]]:
+    if not rows:
+        return []
+    tx_ids = [r["id"] for r in rows]
+    placeholders = ",".join("?" for _ in tx_ids)
+
+    wallets_map = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM wallets").fetchall()}
+    people_map = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM people").fetchall()}
+    assets_map = {r["id"]: dict(r) for r in conn.execute("SELECT id, asset_type, name FROM assets").fetchall()}
+
+    split_rows = conn.execute(
+        f"""
+        SELECT ts.transaction_id, ts.person_id, ts.share_amount, p.name AS person_name
+        FROM transaction_splits ts
+        JOIN people p ON p.id = ts.person_id
+        WHERE ts.transaction_id IN ({placeholders})
+        ORDER BY ts.id ASC
+        """,
+        tx_ids,
+    ).fetchall()
+    splits_by_tx: dict[int, list[dict[str, Any]]] = {}
+    for s in split_rows:
+        splits_by_tx.setdefault(s["transaction_id"], []).append(
+            {
+                "person_id": s["person_id"],
+                "person_name": s["person_name"],
+                "share_amount": round2(s["share_amount"]),
+            }
+        )
+
+    result = []
+    for r in rows:
+        tid = r["id"]
+        asset = assets_map.get(r["asset_id"]) if r["asset_id"] else None
+        from_name = ""
+        to_name = ""
+        if r["action_type"] == "transfer":
+            from_name = (
+                wallets_map.get(r["from_id"], "Unknown Wallet")
+                if r["from_type"] == "wallet"
+                else people_map.get(r["from_id"], "Unknown Person")
+            )
+            to_name = (
+                wallets_map.get(r["to_id"], "Unknown Wallet")
+                if r["to_type"] == "wallet"
+                else people_map.get(r["to_id"], "Unknown Person")
+            )
+
+        paid_by_label = ""
+        if r["action_type"] == "expense":
+            if r["wallet_id"]:
+                paid_by_label = wallets_map.get(r["wallet_id"], "Wallet")
+            elif r["paid_by_person_id"]:
+                paid_by_label = people_map.get(r["paid_by_person_id"], "Friend")
+
+        result.append(
+            {
+                "id": tid,
+                "date": r["date"],
+                "action_type": r["action_type"],
+                "amount": round2(r["amount"]),
+                "my_share": round2(r["my_share"]),
+                "is_split": bool(r["is_split"]),
+                "split_mode": r["split_mode"],
+                "include_me": bool(r["include_me"]),
+                "wallet_id": r["wallet_id"],
+                "wallet_name": wallets_map.get(r["wallet_id"], "") if r["wallet_id"] else "",
+                "paid_by_person_id": r["paid_by_person_id"],
+                "paid_by_person_name": people_map.get(r["paid_by_person_id"], "") if r["paid_by_person_id"] else "",
+                "paid_by_label": paid_by_label,
+                "from_type": r["from_type"],
+                "from_id": r["from_id"],
+                "from_name": from_name,
+                "to_type": r["to_type"],
+                "to_id": r["to_id"],
+                "to_name": to_name,
+                "category_name": r["category_name"],
+                "asset_id": r["asset_id"],
+                "asset_type": asset["asset_type"] if asset else "",
+                "asset_name": asset["name"] if asset else "",
+                "quantity": round(float(r["quantity"]), 4),
+                "note": r["note"],
+                "splits": splits_by_tx.get(tid, []),
+                "created_at": r["created_at"],
+                "updated_at": r["updated_at"],
+            }
+        )
+    return result
+
+
+def list_transactions(
+    search: str | None = None,
+    wallet_id: int | None = None,
+    person_id: int | None = None,
+    category: str | None = None,
+    action_type: str | None = None,
+    splits_only: bool = False,
+    limit: int = 200,
+    db_path: str | Path | None = None,
+) -> list[dict[str, Any]]:
+    conn = get_connection(db_path)
+    try:
+        clauses: list[str] = ["1=1"]
+        params: list[Any] = []
+
+        if action_type:
+            clauses.append("t.action_type = ?")
+            params.append(action_type)
+        if splits_only:
+            clauses.append("t.is_split = 1")
+        if category:
+            clauses.append("t.category_name = ?")
+            params.append(category)
+        if wallet_id is not None:
+            clauses.append(
+                "(t.wallet_id = ? OR (t.from_type = 'wallet' AND t.from_id = ?) OR (t.to_type = 'wallet' AND t.to_id = ?))"
+            )
+            params.extend([wallet_id, wallet_id, wallet_id])
+        if person_id is not None:
+            clauses.append(
+                """(
+                    t.paid_by_person_id = ?
+                    OR (t.from_type = 'person' AND t.from_id = ?)
+                    OR (t.to_type = 'person' AND t.to_id = ?)
+                    OR EXISTS (SELECT 1 FROM transaction_splits ts WHERE ts.transaction_id = t.id AND ts.person_id = ?)
+                )"""
+            )
+            params.extend([person_id, person_id, person_id, person_id])
+        if search:
+            q = f"%{search.strip()}%"
+            clauses.append(
+                """(
+                    t.note LIKE ? OR t.category_name LIKE ? OR t.date LIKE ?
+                    OR EXISTS (SELECT 1 FROM wallets w WHERE (w.id = t.wallet_id OR (t.from_type='wallet' AND w.id=t.from_id) OR (t.to_type='wallet' AND w.id=t.to_id)) AND w.name LIKE ?)
+                    OR EXISTS (SELECT 1 FROM people p WHERE (p.id = t.paid_by_person_id OR (t.from_type='person' AND p.id=t.from_id) OR (t.to_type='person' AND p.id=t.to_id)) AND p.name LIKE ?)
+                    OR EXISTS (SELECT 1 FROM transaction_splits ts JOIN people p2 ON p2.id = ts.person_id WHERE ts.transaction_id = t.id AND p2.name LIKE ?)
+                    OR EXISTS (SELECT 1 FROM assets a WHERE a.id = t.asset_id AND (a.name LIKE ? OR a.asset_type LIKE ?))
+                )"""
+            )
+            params.extend([q, q, q, q, q, q, q, q])
+
+        sql = f"""
+            SELECT t.*
+            FROM transactions t
+            WHERE {' AND '.join(clauses)}
+            ORDER BY t.date DESC, t.id DESC
+            LIMIT ?
+        """
+        params.append(limit)
+        rows = conn.execute(sql, params).fetchall()
+        return _hydrate_transactions(conn, rows)
+    finally:
+        conn.close()
+
+
+def get_transaction(tx_id: int, db_path: str | Path | None = None) -> dict[str, Any]:
+    conn = get_connection(db_path)
+    try:
+        row = conn.execute("SELECT * FROM transactions WHERE id = ?", (tx_id,)).fetchone()
+        if not row:
+            raise ValueError("Transaction not found")
+        return _hydrate_transactions(conn, [row])[0]
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------------------------
+# Transaction Mutations (Create / Update / Delete) — Atomic Engine
+# ---------------------------------------------------------------------------
+
+def _validate_and_normalize_tx(conn: sqlite3.Connection, data: dict[str, Any]) -> dict[str, Any]:
+    action_type = data.get("action_type")
+    if action_type not in ("expense", "income", "transfer", "invest_buy", "invest_sell"):
+        raise ValueError("Invalid action_type")
+
+    date_str = (data.get("date") or _today_str()).strip()
+    try:
+        datetime.strptime(date_str, "%Y-%m-%d")
+    except ValueError as exc:
+        raise ValueError("Date must be YYYY-MM-DD") from exc
+
+    amount = round2(float(data.get("amount", 0)))
+    if amount <= 0:
+        raise ValueError("Amount must be greater than 0")
+
+    note = (data.get("note") or "").strip()
+
+    normalized: dict[str, Any] = {
+        "date": date_str,
+        "action_type": action_type,
+        "amount": amount,
+        "my_share": 0.0,
+        "is_split": 0,
+        "split_mode": "none",
+        "include_me": 1,
+        "wallet_id": None,
+        "paid_by_person_id": None,
+        "from_type": None,
+        "from_id": None,
+        "to_type": None,
+        "to_id": None,
+        "category_name": (data.get("category_name") or "").strip(),
+        "asset_id": None,
+        "quantity": 0.0,
+        "note": note,
+        "splits": [],
+    }
+
+    if action_type == "expense":
+        paid_by_type = data.get("paid_by_type") or ("person" if data.get("paid_by_person_id") else "wallet")
+        if paid_by_type == "wallet":
+            wid = int(data.get("wallet_id") or 0)
+            if not conn.execute("SELECT 1 FROM wallets WHERE id = ?", (wid,)).fetchone():
+                raise ValueError("Valid Paid By wallet is required")
+            normalized["wallet_id"] = wid
+        elif paid_by_type == "person":
+            pid = int(data.get("paid_by_person_id") or 0)
+            if not conn.execute("SELECT 1 FROM people WHERE id = ?", (pid,)).fetchone():
+                raise ValueError("Valid Paid By person is required")
+            normalized["paid_by_person_id"] = pid
+        else:
+            raise ValueError("paid_by_type must be 'wallet' or 'person'")
+
+        if not normalized["category_name"]:
+            normalized["category_name"] = "Other"
+
+        is_split = bool(data.get("is_split", False))
+        normalized["is_split"] = 1 if is_split else 0
+        if not is_split:
+            normalized["my_share"] = amount
+            normalized["split_mode"] = "none"
+            normalized["include_me"] = 1
+        else:
+            split_mode = data.get("split_mode") or "equal"
+            if split_mode not in ("equal", "exact"):
+                raise ValueError("split_mode must be 'equal' or 'exact'")
+            include_me = bool(data.get("include_me", True))
+            raw_splits = data.get("splits") or []
+            if not raw_splits and not include_me:
+                raise ValueError("Split must include at least one participant")
+
+            # Deduplicate person splits
+            seen_pids: set[int] = set()
+            clean_splits: list[tuple[int, float]] = []
+            for s in raw_splits:
+                pid = int(s["person_id"])
+                if pid in seen_pids:
+                    raise ValueError("Duplicate person in split")
+                seen_pids.add(pid)
+                if not conn.execute("SELECT 1 FROM people WHERE id = ?", (pid,)).fetchone():
+                    raise ValueError(f"Person #{pid} not found")
+                share = round2(float(s.get("share_amount", 0)))
+                if share < 0:
+                    raise ValueError("Split share cannot be negative")
+                clean_splits.append((pid, share))
+
+            if split_mode == "equal":
+                n = len(clean_splits) + (1 if include_me else 0)
+                if n <= 0:
+                    raise ValueError("At least one participant required for equal split")
+                total_paise = int(round(amount * 100))
+                base_paise = total_paise // n
+                rem_paise = total_paise % n
+                if include_me:
+                    my_paise = base_paise + (1 if rem_paise > 0 else 0)
+                    rem_left = max(0, rem_paise - 1)
+                    normalized["my_share"] = round2(my_paise / 100.0)
+                else:
+                    normalized["my_share"] = 0.0
+                    rem_left = rem_paise
+                recomputed: list[tuple[int, float]] = []
+                for idx, (pid, _) in enumerate(clean_splits):
+                    p_paise = base_paise + (1 if idx < rem_left else 0)
+                    recomputed.append((pid, round2(p_paise / 100.0)))
+                clean_splits = recomputed
+            else:
+                my_share = round2(float(data.get("my_share", 0.0))) if include_me else 0.0
+                if my_share < 0:
+                    raise ValueError("My share cannot be negative")
+                normalized["my_share"] = my_share
+
+            total_allocated = round2(normalized["my_share"] + sum(s[1] for s in clean_splits))
+            if abs(total_allocated - amount) > 0.01:
+                raise ValueError(
+                    f"Split shares (₹{total_allocated:.2f}) must equal Total Amount (₹{amount:.2f})"
+                )
+
+            normalized["split_mode"] = split_mode
+            normalized["include_me"] = 1 if include_me else 0
+            normalized["splits"] = clean_splits
+
+    elif action_type == "income":
+        wid = int(data.get("wallet_id") or 0)
+        row = conn.execute("SELECT wallet_type FROM wallets WHERE id = ?", (wid,)).fetchone()
+        if not row:
+            raise ValueError("Valid Wallet is required for income")
+        normalized["wallet_id"] = wid
+        if not normalized["category_name"]:
+            normalized["category_name"] = "Other"
+
+    elif action_type == "transfer":
+        from_type = data.get("from_type")
+        to_type = data.get("to_type")
+        from_id = int(data.get("from_id") or 0)
+        to_id = int(data.get("to_id") or 0)
+        if from_type not in ("wallet", "person") or to_type not in ("wallet", "person"):
+            raise ValueError("from_type and to_type must be 'wallet' or 'person'")
+        if from_type == to_type and from_id == to_id:
+            raise ValueError("Source and destination cannot be the same")
+
+        from_tbl = "wallets" if from_type == "wallet" else "people"
+        to_tbl = "wallets" if to_type == "wallet" else "people"
+        if not conn.execute(f"SELECT 1 FROM {from_tbl} WHERE id = ?", (from_id,)).fetchone():
+            raise ValueError("Invalid source account/person")
+        if not conn.execute(f"SELECT 1 FROM {to_tbl} WHERE id = ?", (to_id,)).fetchone():
+            raise ValueError("Invalid destination account/person")
+
+        normalized["from_type"] = from_type
+        normalized["from_id"] = from_id
+        normalized["to_type"] = to_type
+        normalized["to_id"] = to_id
+        req_cat = (data.get("category_name") or "Transfer").strip()
+        normalized["category_name"] = req_cat if req_cat in ("Transfer", "Lend", "Borrow") else "Transfer"
+
+    elif action_type in ("invest_buy", "invest_sell"):
+        wid = int(data.get("wallet_id") or 0)
+        if not conn.execute("SELECT 1 FROM wallets WHERE id = ?", (wid,)).fetchone():
+            raise ValueError("Valid Wallet is required for investment")
+        asset_type = (data.get("asset_type") or "").strip()
+        if asset_type not in ("Silver", "Mutual Fund", "Stock"):
+            raise ValueError("Asset Type must be Silver, Mutual Fund, or Stock")
+        asset_name = "Silver" if asset_type == "Silver" else (data.get("asset_name") or "").strip()
+        if not asset_name:
+            raise ValueError("Asset Name / Symbol is required")
+        quantity = float(data.get("quantity") or 0)
+        if quantity <= 0:
+            raise ValueError("Quantity must be greater than 0")
+
+        asset_row = conn.execute(
+            "SELECT id, current_price FROM assets WHERE asset_type = ? AND LOWER(name) = LOWER(?)",
+            (asset_type, asset_name),
+        ).fetchone()
+        now = _utc_iso()
+        unit_price = round2(amount / quantity)
+        if not asset_row:
+            cur = conn.execute(
+                "INSERT INTO assets (asset_type, name, current_price, updated_at) VALUES (?, ?, ?, ?)",
+                (asset_type, asset_name, unit_price, now),
+            )
+            asset_id = cur.lastrowid
+        else:
+            asset_id = asset_row["id"]
+            if action_type == "invest_buy" and float(asset_row["current_price"]) == 0.0:
+                conn.execute(
+                    "UPDATE assets SET current_price = ?, updated_at = ? WHERE id = ?",
+                    (unit_price, now, asset_id),
+                )
+
+        normalized["wallet_id"] = wid
+        normalized["asset_id"] = asset_id
+        normalized["quantity"] = round(quantity, 4)
+        normalized["category_name"] = f"Invest ({asset_type})"
+
+    return normalized
+
+
+def create_transaction(data: dict[str, Any], db_path: str | Path | None = None) -> dict[str, Any]:
+    with atomic_tx(db_path) as conn:
+        tx = _validate_and_normalize_tx(conn, data)
+        now = _utc_iso()
+        cur = conn.execute(
+            """
+            INSERT INTO transactions (
+                date, action_type, amount, my_share, is_split, split_mode, include_me,
+                wallet_id, paid_by_person_id, from_type, from_id, to_type, to_id,
+                category_name, asset_id, quantity, note, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                tx["date"],
+                tx["action_type"],
+                tx["amount"],
+                tx["my_share"],
+                tx["is_split"],
+                tx["split_mode"],
+                tx["include_me"],
+                tx["wallet_id"],
+                tx["paid_by_person_id"],
+                tx["from_type"],
+                tx["from_id"],
+                tx["to_type"],
+                tx["to_id"],
+                tx["category_name"],
+                tx["asset_id"],
+                tx["quantity"],
+                tx["note"],
+                now,
+                now,
+            ),
+        )
+        tx_id = cur.lastrowid
+        for pid, share in tx["splits"]:
+            conn.execute(
+                "INSERT INTO transaction_splits (transaction_id, person_id, share_amount) VALUES (?, ?, ?)",
+                (tx_id, pid, share),
+            )
+        if tx["asset_id"] is not None:
+            _validate_asset_timeline(conn, tx["asset_id"])
+
+        row = conn.execute("SELECT * FROM transactions WHERE id = ?", (tx_id,)).fetchone()
+        return _hydrate_transactions(conn, [row])[0]
+
+
+def update_transaction(tx_id: int, data: dict[str, Any], db_path: str | Path | None = None) -> dict[str, Any]:
+    with atomic_tx(db_path) as conn:
+        existing = conn.execute("SELECT * FROM transactions WHERE id = ?", (tx_id,)).fetchone()
+        if not existing:
+            raise ValueError("Transaction not found")
+        old_asset_id = existing["asset_id"]
+
+        tx = _validate_and_normalize_tx(conn, data)
+        now = _utc_iso()
+        conn.execute(
+            """
+            UPDATE transactions
+            SET date = ?, action_type = ?, amount = ?, my_share = ?, is_split = ?, split_mode = ?, include_me = ?,
+                wallet_id = ?, paid_by_person_id = ?, from_type = ?, from_id = ?, to_type = ?, to_id = ?,
+                category_name = ?, asset_id = ?, quantity = ?, note = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                tx["date"],
+                tx["action_type"],
+                tx["amount"],
+                tx["my_share"],
+                tx["is_split"],
+                tx["split_mode"],
+                tx["include_me"],
+                tx["wallet_id"],
+                tx["paid_by_person_id"],
+                tx["from_type"],
+                tx["from_id"],
+                tx["to_type"],
+                tx["to_id"],
+                tx["category_name"],
+                tx["asset_id"],
+                tx["quantity"],
+                tx["note"],
+                now,
+                tx_id,
+            ),
+        )
+        conn.execute("DELETE FROM transaction_splits WHERE transaction_id = ?", (tx_id,))
+        for pid, share in tx["splits"]:
+            conn.execute(
+                "INSERT INTO transaction_splits (transaction_id, person_id, share_amount) VALUES (?, ?, ?)",
+                (tx_id, pid, share),
+            )
+
+        if old_asset_id is not None:
+            _validate_asset_timeline(conn, old_asset_id)
+        if tx["asset_id"] is not None and tx["asset_id"] != old_asset_id:
+            _validate_asset_timeline(conn, tx["asset_id"])
+
+        row = conn.execute("SELECT * FROM transactions WHERE id = ?", (tx_id,)).fetchone()
+        return _hydrate_transactions(conn, [row])[0]
+
+
+def delete_transaction(tx_id: int, db_path: str | Path | None = None) -> None:
+    with atomic_tx(db_path) as conn:
+        existing = conn.execute("SELECT asset_id FROM transactions WHERE id = ?", (tx_id,)).fetchone()
+        if not existing:
+            raise ValueError("Transaction not found")
+        old_asset_id = existing["asset_id"]
+        conn.execute("DELETE FROM transactions WHERE id = ?", (tx_id,))
+        if old_asset_id is not None:
+            _validate_asset_timeline(conn, old_asset_id)
+
+
+# ---------------------------------------------------------------------------
+# Asset Price Updates & Settings CRUD (Wallets, People, Groups, Categories)
+# ---------------------------------------------------------------------------
+
+def update_asset_price(asset_id: int, current_price: float, db_path: str | Path | None = None) -> dict[str, Any]:
+    price = round2(float(current_price))
+    if price < 0:
+        raise ValueError("Price cannot be negative")
+    with atomic_tx(db_path) as conn:
+        row = conn.execute("SELECT * FROM assets WHERE id = ?", (asset_id,)).fetchone()
+        if not row:
+            raise ValueError("Asset not found")
+        now = _utc_iso()
+        conn.execute(
+            "UPDATE assets SET current_price = ?, updated_at = ? WHERE id = ?",
+            (price, now, asset_id),
+        )
+        updated = conn.execute("SELECT * FROM assets WHERE id = ?", (asset_id,)).fetchone()
+        return dict(updated)
+
+
+def create_wallet(
+    name: str,
+    wallet_type: str,
+    description: str = "",
+    opening_balance: float = 0.0,
+    opening_billed: float = 0.0,
+    opening_unbilled: float = 0.0,
+    credit_limit: float = 0.0,
+    billing_day: int = 16,
+    due_days: int = 19,
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    name = name.strip()
+    if not name:
+        raise ValueError("Wallet name is required")
+    if wallet_type not in ("bank", "cash", "credit_card"):
+        raise ValueError("Invalid wallet type")
+    climit = round2(float(credit_limit or 0.0))
+    if climit < 0:
+        raise ValueError("Credit limit cannot be negative")
+    obilled = round2(float(opening_billed or 0.0))
+    ounbilled = round2(float(opening_unbilled or 0.0))
+    if obilled < 0 or ounbilled < 0:
+        raise ValueError("Opening billed/unbilled amounts cannot be negative")
+    eff_open = round2(opening_balance)
+    if wallet_type == "credit_card" and (obilled > 0 or ounbilled > 0):
+        eff_open = -round2(obilled + ounbilled)
+    bday = int(billing_day or 16)
+    ddays = int(due_days or 19)
+    if not (1 <= bday <= 31):
+        raise ValueError("Billing day must be between 1 and 31")
+    if not (1 <= ddays <= 60):
+        raise ValueError("Due days must be between 1 and 60")
+    ocycle = _cycle_dates(date.today(), bday)[0].strftime("%Y-%m-%d") if wallet_type == "credit_card" else ""
+    with atomic_tx(db_path) as conn:
+        max_order = conn.execute("SELECT COALESCE(MAX(sort_order), 0) FROM wallets").fetchone()[0]
+        cur = conn.execute(
+            """
+            INSERT INTO wallets (
+                name, wallet_type, description, opening_balance,
+                opening_billed, opening_unbilled, opening_cycle_date,
+                credit_limit, billing_day, due_days, sort_order, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (name, wallet_type, description.strip(), eff_open, obilled, ounbilled, ocycle, climit, bday, ddays, max_order + 1, _utc_iso()),
+        )
+        wid = cur.lastrowid
+    return next(w for w in get_wallets(include_archived=True, db_path=db_path) if w["id"] == wid)
+
+
+def update_wallet(
+    wallet_id: int,
+    name: str | None = None,
+    wallet_type: str | None = None,
+    description: str | None = None,
+    opening_balance: float | None = None,
+    opening_billed: float | None = None,
+    opening_unbilled: float | None = None,
+    credit_limit: float | None = None,
+    billing_day: int | None = None,
+    due_days: int | None = None,
+    is_archived: bool | None = None,
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    with atomic_tx(db_path) as conn:
+        row = conn.execute("SELECT * FROM wallets WHERE id = ?", (wallet_id,)).fetchone()
+        if not row:
+            raise ValueError("Wallet not found")
+        new_name = name.strip() if name is not None else row["name"]
+        if not new_name:
+            raise ValueError("Wallet name cannot be empty")
+        new_type = wallet_type if wallet_type is not None else row["wallet_type"]
+        if new_type not in ("bank", "cash", "credit_card"):
+            raise ValueError("Invalid wallet type")
+        new_desc = description.strip() if description is not None else row["description"]
+
+        new_obilled = round2(float(opening_billed)) if opening_billed is not None else float(row["opening_billed"] or 0.0)
+        new_ounbilled = round2(float(opening_unbilled)) if opening_unbilled is not None else float(row["opening_unbilled"] or 0.0)
+        if new_obilled < 0 or new_ounbilled < 0:
+            raise ValueError("Opening billed/unbilled amounts cannot be negative")
+
+        if new_type == "credit_card" and (opening_billed is not None or opening_unbilled is not None):
+            total_cc_open = round2(new_obilled + new_ounbilled)
+            new_open = 0.0 if total_cc_open == 0 else -total_cc_open
+        elif opening_balance is not None:
+            new_open = round2(opening_balance)
+            if new_type == "credit_card":
+                new_obilled = round2(-new_open) if new_open < 0 else 0.0
+                new_ounbilled = 0.0
+        else:
+            new_open = float(row["opening_balance"])
+
+        new_limit = round2(float(credit_limit)) if credit_limit is not None else float(row["credit_limit"] or 0.0)
+        if new_limit < 0:
+            raise ValueError("Credit limit cannot be negative")
+        new_bday = int(billing_day) if billing_day is not None else int(row["billing_day"] or 16)
+        new_ddays = int(due_days) if due_days is not None else int(row["due_days"] or 19)
+        if not (1 <= new_bday <= 31):
+            raise ValueError("Billing day must be between 1 and 31")
+        if not (1 <= new_ddays <= 60):
+            raise ValueError("Due days must be between 1 and 60")
+        new_arch = (1 if is_archived else 0) if is_archived is not None else row["is_archived"]
+
+        if new_arch == 1 and row["is_archived"] == 0:
+            # Temporarily reflect new_open if provided, then check balance
+            balances = _compute_wallet_balances(conn)
+            cur_bal = round2(balances.get(wallet_id, 0.0) - float(row["opening_balance"]) + new_open)
+            if abs(cur_bal) >= 0.01:
+                raise ValueError(
+                    f"Cannot archive '{new_name}' with non-zero balance (₹{cur_bal:.2f}). Transfer/settle to ₹0.00 first."
+                )
+
+        new_ocycle = row["opening_cycle_date"] if "opening_cycle_date" in row.keys() else ""
+        if new_type == "credit_card" and (opening_billed is not None or opening_unbilled is not None or opening_balance is not None):
+            new_ocycle = _cycle_dates(date.today(), new_bday)[0].strftime("%Y-%m-%d")
+
+        conn.execute(
+            """
+            UPDATE wallets
+            SET name = ?, wallet_type = ?, description = ?, opening_balance = ?,
+                opening_billed = ?, opening_unbilled = ?, opening_cycle_date = ?,
+                credit_limit = ?, billing_day = ?, due_days = ?, is_archived = ?
+            WHERE id = ?
+            """,
+            (
+                new_name,
+                new_type,
+                new_desc,
+                new_open,
+                new_obilled,
+                new_ounbilled,
+                new_ocycle,
+                new_limit,
+                new_bday,
+                new_ddays,
+                new_arch,
+                wallet_id,
+            ),
+        )
+    return next(w for w in get_wallets(include_archived=True, db_path=db_path) if w["id"] == wallet_id)
+
+
+def create_person(name: str, note: str = "", db_path: str | Path | None = None) -> dict[str, Any]:
+    name = name.strip()
+    if not name:
+        raise ValueError("Person name is required")
+    with atomic_tx(db_path) as conn:
+        existing = conn.execute("SELECT id, is_archived FROM people WHERE LOWER(name) = LOWER(?)", (name,)).fetchone()
+        if existing:
+            if existing["is_archived"]:
+                conn.execute("UPDATE people SET is_archived = 0, name = ?, note = ? WHERE id = ?", (name, note.strip(), existing["id"]))
+                pid = existing["id"]
+            else:
+                raise ValueError(f"Person '{name}' already exists")
+        else:
+            cur = conn.execute(
+                "INSERT INTO people (name, note, created_at) VALUES (?, ?, ?)",
+                (name, note.strip(), _utc_iso()),
+            )
+            pid = cur.lastrowid
+    return next(p for p in get_people(include_archived=True, db_path=db_path) if p["id"] == pid)
+
+
+def update_person(
+    person_id: int,
+    name: str | None = None,
+    note: str | None = None,
+    is_archived: bool | None = None,
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    with atomic_tx(db_path) as conn:
+        row = conn.execute("SELECT * FROM people WHERE id = ?", (person_id,)).fetchone()
+        if not row:
+            raise ValueError("Person not found")
+        new_name = name.strip() if name is not None else row["name"]
+        if not new_name:
+            raise ValueError("Person name cannot be empty")
+        new_note = note.strip() if note is not None else row["note"]
+        new_arch = (1 if is_archived else 0) if is_archived is not None else row["is_archived"]
+        if new_arch == 1 and row["is_archived"] == 0:
+            cur_bal = _compute_people_balances(conn).get(person_id, 0.0)
+            if abs(cur_bal) >= 0.01:
+                raise ValueError(
+                    f"Cannot archive '{new_name}' with open balance (₹{cur_bal:.2f}). Settle up to ₹0.00 first."
+                )
+        conn.execute(
+            "UPDATE people SET name = ?, note = ?, is_archived = ? WHERE id = ?",
+            (new_name, new_note, new_arch, person_id),
+        )
+    return next(p for p in get_people(include_archived=True, db_path=db_path) if p["id"] == person_id)
+
+
+def create_split_group(name: str, member_ids: list[int], db_path: str | Path | None = None) -> dict[str, Any]:
+    name = name.strip()
+    if not name:
+        raise ValueError("Group name is required")
+    with atomic_tx(db_path) as conn:
+        cur = conn.execute(
+            "INSERT INTO split_groups (name, created_at) VALUES (?, ?)",
+            (name, _utc_iso()),
+        )
+        gid = cur.lastrowid
+        for pid in set(int(x) for x in member_ids):
+            conn.execute(
+                "INSERT OR IGNORE INTO split_group_members (group_id, person_id) VALUES (?, ?)",
+                (gid, pid),
+            )
+    return {"id": gid, "name": name, "member_ids": list(dict.fromkeys(int(x) for x in member_ids))}
+
+
+def update_split_group(group_id: int, name: str, member_ids: list[int], db_path: str | Path | None = None) -> dict[str, Any]:
+    name = name.strip()
+    if not name:
+        raise ValueError("Group name is required")
+    with atomic_tx(db_path) as conn:
+        if not conn.execute("SELECT 1 FROM split_groups WHERE id = ?", (group_id,)).fetchone():
+            raise ValueError("Group not found")
+        conn.execute("UPDATE split_groups SET name = ? WHERE id = ?", (name, group_id))
+        conn.execute("DELETE FROM split_group_members WHERE group_id = ?", (group_id,))
+        for pid in set(int(x) for x in member_ids):
+            conn.execute(
+                "INSERT OR IGNORE INTO split_group_members (group_id, person_id) VALUES (?, ?)",
+                (group_id, pid),
+            )
+    return {"id": group_id, "name": name, "member_ids": list(dict.fromkeys(int(x) for x in member_ids))}
+
+
+def delete_split_group(group_id: int, db_path: str | Path | None = None) -> None:
+    with atomic_tx(db_path) as conn:
+        conn.execute("DELETE FROM split_groups WHERE id = ?", (group_id,))
+
+
+def create_category(name: str, kind: str, db_path: str | Path | None = None) -> dict[str, Any]:
+    name = name.strip()
+    if not name:
+        raise ValueError("Category name is required")
+    if kind not in ("expense", "income"):
+        raise ValueError("Category kind must be 'expense' or 'income'")
+    with atomic_tx(db_path) as conn:
+        max_order = conn.execute(
+            "SELECT COALESCE(MAX(sort_order), 0) FROM categories WHERE kind = ?",
+            (kind,),
+        ).fetchone()[0]
+        cur = conn.execute(
+            "INSERT INTO categories (name, kind, sort_order) VALUES (?, ?, ?)",
+            (name, kind, max_order + 1),
+        )
+        return {"id": cur.lastrowid, "name": name, "kind": kind}
+
+
+def rename_category(cat_id: int, new_name: str, db_path: str | Path | None = None) -> dict[str, Any]:
+    new_name = new_name.strip()
+    if not new_name:
+        raise ValueError("Category name cannot be empty")
+    with atomic_tx(db_path) as conn:
+        row = conn.execute("SELECT * FROM categories WHERE id = ?", (cat_id,)).fetchone()
+        if not row:
+            raise ValueError("Category not found")
+        old_name = row["name"]
+        kind = row["kind"]
+        conn.execute("UPDATE categories SET name = ? WHERE id = ?", (new_name, cat_id))
+        conn.execute(
+            "UPDATE transactions SET category_name = ? WHERE category_name = ? AND action_type = ?",
+            (new_name, old_name, kind),
+        )
+        return {"id": cat_id, "name": new_name, "kind": kind}
+
+
+def delete_category(cat_id: int, db_path: str | Path | None = None) -> None:
+    with atomic_tx(db_path) as conn:
+        conn.execute("DELETE FROM categories WHERE id = ?", (cat_id,))
+
+
+# ---------------------------------------------------------------------------
+# Savings & Reserves (Strictly Isolated from Core Wallets / Net Worth / P&L)
+# ---------------------------------------------------------------------------
+
+def _compute_reserve_balances(conn: sqlite3.Connection) -> dict[int, float]:
+    rows = conn.execute(
+        """
+        SELECT reserve_id,
+               SUM(CASE WHEN entry_type = 'deposit' THEN amount ELSE -amount END) AS bal
+        FROM reserve_entries
+        GROUP BY reserve_id
+        """
+    ).fetchall()
+    return {r["reserve_id"]: round2(float(r["bal"] or 0.0)) for r in rows}
+
+
+def _list_reserves_summary(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    balances = _compute_reserve_balances(conn)
+    rows = conn.execute("SELECT * FROM reserves ORDER BY created_at ASC, id ASC").fetchall()
+    items: list[dict[str, Any]] = []
+    for r in rows:
+        cur = round2(max(0.0, balances.get(r["id"], 0.0)))
+        target = round2(float(r["target_amount"] or 0.0))
+        rem = round2(max(0.0, target - cur)) if target > 0 else 0.0
+        pct = round(min(100.0, (cur / target) * 100.0), 1) if target > 0 else 0.0
+        items.append(
+            {
+                "id": r["id"],
+                "name": r["name"],
+                "target_amount": target,
+                "current_amount": cur,
+                "remaining_amount": rem,
+                "progress_pct": pct,
+                "target_date": r["target_date"] or "",
+                "notes": r["notes"] or "",
+                "created_at": r["created_at"],
+                "updated_at": r["updated_at"],
+            }
+        )
+    return items
+
+
+def get_reserves_overview(db_path: str | Path | None = None) -> dict[str, Any]:
+    conn = get_connection(db_path)
+    try:
+        reserves = _list_reserves_summary(conn)
+        total_reserved = round2(sum(r["current_amount"] for r in reserves))
+        total_target = round2(sum(r["target_amount"] for r in reserves if r["target_amount"] > 0))
+        overall_pct = round((total_reserved / total_target) * 100.0, 1) if total_target > 0 else 0.0
+
+        entry_rows = conn.execute(
+            """
+            SELECT re.*, res.name AS reserve_name
+            FROM reserve_entries re
+            JOIN reserves res ON res.id = re.reserve_id
+            ORDER BY re.date DESC, re.id DESC
+            LIMIT 300
+            """
+        ).fetchall()
+        entries = [
+            {
+                "id": e["id"],
+                "reserve_id": e["reserve_id"],
+                "reserve_name": e["reserve_name"],
+                "date": e["date"],
+                "entry_type": e["entry_type"],
+                "amount": round2(float(e["amount"])),
+                "note": e["note"] or "",
+                "created_at": e["created_at"],
+            }
+            for e in entry_rows
+        ]
+        return {
+            "summary": {
+                "total_reserved": total_reserved,
+                "total_target": total_target,
+                "overall_pct": overall_pct,
+                "goal_count": len(reserves),
+            },
+            "reserves": reserves,
+            "entries": entries,
+        }
+    finally:
+        conn.close()
+
+
+def create_reserve(
+    name: str,
+    target_amount: float = 0.0,
+    initial_amount: float = 0.0,
+    target_date: str = "",
+    notes: str = "",
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    clean_name = name.strip()
+    if not clean_name:
+        raise ValueError("Goal / Reserve name is required")
+    target = round2(float(target_amount or 0.0))
+    initial = round2(float(initial_amount or 0.0))
+    if target < 0:
+        raise ValueError("Target amount cannot be negative")
+    if initial < 0:
+        raise ValueError("Initial amount cannot be negative")
+    tdate = (target_date or "").strip()
+    if tdate:
+        try:
+            date.fromisoformat(tdate)
+        except ValueError as exc:
+            raise ValueError("Invalid target date format (expected YYYY-MM-DD)") from exc
+    now = _utc_iso()
+    with atomic_tx(db_path) as conn:
+        dup = conn.execute("SELECT id FROM reserves WHERE LOWER(name) = LOWER(?)", (clean_name,)).fetchone()
+        if dup:
+            raise ValueError(f"Reserve '{clean_name}' already exists")
+        cur = conn.execute(
+            """
+            INSERT INTO reserves (name, target_amount, target_date, notes, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (clean_name, target, tdate, (notes or "").strip(), now, now),
+        )
+        res_id = cur.lastrowid
+        if initial > 0:
+            conn.execute(
+                """
+                INSERT INTO reserve_entries (reserve_id, date, entry_type, amount, note, created_at)
+                VALUES (?, ?, 'deposit', ?, ?, ?)
+                """,
+                (res_id, _today_str(), initial, "Initial balance", now),
+            )
+        items = [r for r in _list_reserves_summary(conn) if r["id"] == res_id]
+        return items[0]
+
+
+def update_reserve(
+    reserve_id: int,
+    name: str | None = None,
+    target_amount: float | None = None,
+    target_date: str | None = None,
+    notes: str | None = None,
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    with atomic_tx(db_path) as conn:
+        existing = conn.execute("SELECT * FROM reserves WHERE id = ?", (reserve_id,)).fetchone()
+        if not existing:
+            raise ValueError("Reserve not found")
+        new_name = existing["name"] if name is None else name.strip()
+        if not new_name:
+            raise ValueError("Goal / Reserve name cannot be empty")
+        dup = conn.execute(
+            "SELECT id FROM reserves WHERE LOWER(name) = LOWER(?) AND id != ?",
+            (new_name, reserve_id),
+        ).fetchone()
+        if dup:
+            raise ValueError(f"Reserve '{new_name}' already exists")
+        new_target = float(existing["target_amount"]) if target_amount is None else round2(float(target_amount))
+        if new_target < 0:
+            raise ValueError("Target amount cannot be negative")
+        new_date = existing["target_date"] if target_date is None else target_date.strip()
+        if new_date:
+            try:
+                date.fromisoformat(new_date)
+            except ValueError as exc:
+                raise ValueError("Invalid target date format (expected YYYY-MM-DD)") from exc
+        new_notes = existing["notes"] if notes is None else notes.strip()
+        conn.execute(
+            """
+            UPDATE reserves SET name = ?, target_amount = ?, target_date = ?, notes = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (new_name, new_target, new_date, new_notes, _utc_iso(), reserve_id),
+        )
+        items = [r for r in _list_reserves_summary(conn) if r["id"] == reserve_id]
+        return items[0]
+
+
+def delete_reserve(reserve_id: int, db_path: str | Path | None = None) -> None:
+    with atomic_tx(db_path) as conn:
+        existing = conn.execute("SELECT id FROM reserves WHERE id = ?", (reserve_id,)).fetchone()
+        if not existing:
+            raise ValueError("Reserve not found")
+        conn.execute("DELETE FROM reserves WHERE id = ?", (reserve_id,))
+
+
+def add_reserve_entry(
+    reserve_id: int,
+    entry_type: str,
+    amount: float,
+    entry_date: str | None = None,
+    note: str = "",
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    if entry_type not in ("deposit", "withdrawal"):
+        raise ValueError("Invalid reserve entry_type (must be deposit or withdrawal)")
+    amt = round2(float(amount or 0.0))
+    if amt <= 0:
+        raise ValueError("Amount must be greater than zero")
+    dt = (entry_date or _today_str()).strip()
+    try:
+        date.fromisoformat(dt)
+    except ValueError as exc:
+        raise ValueError("Invalid date format (expected YYYY-MM-DD)") from exc
+
+    with atomic_tx(db_path) as conn:
+        res_row = conn.execute("SELECT id, name FROM reserves WHERE id = ?", (reserve_id,)).fetchone()
+        if not res_row:
+            raise ValueError("Selected Goal / Reserve not found")
+        cur_bal = _compute_reserve_balances(conn).get(reserve_id, 0.0)
+        if entry_type == "withdrawal" and amt > cur_bal + 1e-6:
+            raise ValueError(f"Insufficient balance in '{res_row['name']}' (available ₹{cur_bal:.2f})")
+        now = _utc_iso()
+        cur = conn.execute(
+            """
+            INSERT INTO reserve_entries (reserve_id, date, entry_type, amount, note, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (reserve_id, dt, entry_type, amt, (note or "").strip(), now),
+        )
+        conn.execute("UPDATE reserves SET updated_at = ? WHERE id = ?", (now, reserve_id))
+        entry_id = cur.lastrowid
+        row = conn.execute(
+            """
+            SELECT re.*, res.name AS reserve_name
+            FROM reserve_entries re
+            JOIN reserves res ON res.id = re.reserve_id
+            WHERE re.id = ?
+            """,
+            (entry_id,),
+        ).fetchone()
+        return {
+            "id": row["id"],
+            "reserve_id": row["reserve_id"],
+            "reserve_name": row["reserve_name"],
+            "date": row["date"],
+            "entry_type": row["entry_type"],
+            "amount": round2(float(row["amount"])),
+            "note": row["note"] or "",
+            "created_at": row["created_at"],
+        }
+
+
+def delete_reserve_entry(entry_id: int, db_path: str | Path | None = None) -> None:
+    with atomic_tx(db_path) as conn:
+        row = conn.execute("SELECT * FROM reserve_entries WHERE id = ?", (entry_id,)).fetchone()
+        if not row:
+            raise ValueError("Reserve entry not found")
+        if row["entry_type"] == "deposit":
+            cur_bal = _compute_reserve_balances(conn).get(row["reserve_id"], 0.0)
+            if cur_bal - float(row["amount"]) < -1e-6:
+                raise ValueError("Cannot delete deposit because later withdrawals exceed the remaining balance")
+        conn.execute("DELETE FROM reserve_entries WHERE id = ?", (entry_id,))
+        conn.execute("UPDATE reserves SET updated_at = ? WHERE id = ?", (_utc_iso(), row["reserve_id"]))
+
+
+# ---------------------------------------------------------------------------
+# Backup & Restore
+# ---------------------------------------------------------------------------
+
+def backup_database_to_temp(dest_path: Path, db_path: str | Path | None = None) -> Path:
+    """Create a consistent SQLite online backup at dest_path."""
+    src_conn = get_connection(db_path)
+    dst_conn = sqlite3.connect(str(dest_path))
+    try:
+        src_conn.backup(dst_conn)
+    finally:
+        dst_conn.close()
+        src_conn.close()
+    return dest_path
+
+
+def restore_database_from_file(uploaded_path: Path, db_path: str | Path | None = None) -> None:
+    """Validate an uploaded SQLite backup and atomically replace the active database."""
+    target = get_db_path(db_path)
+    # Validate uploaded SQLite structure
+    check_conn = sqlite3.connect(str(uploaded_path))
+    try:
+        integrity = check_conn.execute("PRAGMA integrity_check").fetchone()
+        if not integrity or integrity[0] != "ok":
+            raise ValueError("Uploaded file failed SQLite integrity check")
+        tables = {
+            r[0]
+            for r in check_conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            ).fetchall()
+        }
+        required = {"app_settings", "wallets", "people", "transactions", "transaction_splits", "assets"}
+        if not required.issubset(tables):
+            raise ValueError("Uploaded file is not a valid personal finance backup")
+    finally:
+        check_conn.close()
+
+    # Copy via sqlite3.backup into target
+    src = sqlite3.connect(str(uploaded_path))
+    dst = sqlite3.connect(str(target))
+    try:
+        src.backup(dst)
+    finally:
+        dst.close()
+        src.close()
+    init_db(db_path)

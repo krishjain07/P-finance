@@ -1,0 +1,1151 @@
+"""
+Comprehensive automated verification suite for FinLedger Personal Finance App.
+Tests auth, wallets, 4 core actions, Smart Split Engine, reverse splits,
+investments (Silver/MF/Stocks), edit/delete rollbacks, conservation of net worth,
+and 4-sheet Excel export.
+"""
+
+from __future__ import annotations
+
+import os
+import tempfile
+import unittest
+from io import BytesIO
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+from openpyxl import load_workbook
+
+import database as db
+from app import app
+
+
+class FinanceAppTestSuite(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp_dir = tempfile.TemporaryDirectory()
+        self.db_path = Path(self._tmp_dir.name) / "test_finance.db"
+        os.environ["FINANCE_DB_PATH"] = str(self.db_path)
+        db.init_db(self.db_path)
+        self.client = TestClient(app)
+
+    def tearDown(self) -> None:
+        self.client.close()
+        os.environ.pop("FINANCE_DB_PATH", None)
+        self._tmp_dir.cleanup()
+
+    def _login(self, password: str = "1234", user_id: str = "admin", remember: bool = True) -> None:
+        r = self.client.post(
+            "/api/auth/login",
+            json={"user_id": user_id, "password": password, "remember": remember},
+        )
+        self.assertEqual(r.status_code, 200, r.text)
+
+    def _meta_maps(self):
+        meta = self.client.get("/api/meta").json()
+        wallets = {w["name"]: w["id"] for w in meta["wallets"]}
+        people = {p["name"]: p["id"] for p in meta["people"]}
+        return meta, wallets, people
+
+    def _assert_accounting_conservation(self, expected_extra_note: str = "") -> None:
+        """
+        Verify exact double-entry conservation of Net Worth to ₹0.00 error:
+        True Net Worth == Sum(opening_balances) + Sum(income) - Sum(my_share of expenses)
+                           + Sum(unrealized_pnl) + Sum(realized_pnl)
+        """
+        dash = self.client.get("/api/dashboard").json()
+        kpis = dash["kpis"]
+        computed_nw = round(
+            kpis["bank_cash_total"]
+            + kpis["credit_card_net"]
+            + kpis["net_friend_dues"]
+            + kpis["total_investment_value"],
+            2,
+        )
+        self.assertAlmostEqual(computed_nw, kpis["true_net_worth"], places=2, msg=expected_extra_note)
+
+        meta = self.client.get("/api/meta").json()
+        opening_sum = sum(w["opening_balance"] for w in meta["all_wallets"])
+        txs = self.client.get("/api/transactions?limit=2000").json()
+        income_sum = sum(t["amount"] for t in txs if t["action_type"] == "income")
+        my_expense_sum = sum(t["my_share"] for t in txs if t["action_type"] == "expense")
+        inv = self.client.get("/api/investments").json()
+        unrealized = inv["summary"]["unrealized_pnl"]
+        realized = sum(h["realized_pnl"] for h in inv["holdings"])
+
+        expected_nw = round(opening_sum + income_sum - my_expense_sum + unrealized + realized, 2)
+        self.assertAlmostEqual(
+            kpis["true_net_worth"],
+            expected_nw,
+            places=2,
+            msg=f"Net worth conservation failed ({expected_extra_note}): got {kpis['true_net_worth']} vs expected {expected_nw}",
+        )
+
+    # ------------------------------------------------------------------
+    # 1. Authentication, Lock Now, Change Password & Unauth Blocking
+    # ------------------------------------------------------------------
+    def test_01_auth_and_security(self) -> None:
+        # Unauthenticated requests must be blocked
+        for endpoint in ("/api/dashboard", "/api/meta", "/api/transactions", "/api/export/excel"):
+            r = self.client.get(endpoint)
+            self.assertEqual(r.status_code, 401, f"Endpoint {endpoint} leaked without auth")
+
+        status_before = self.client.get("/api/auth/status").json()
+        self.assertFalse(status_before["authenticated"])
+        self.assertFalse(status_before["default_pin_changed"])
+
+        # Wrong user_id or wrong password rejected
+        r_bad_uid = self.client.post(
+            "/api/auth/login",
+            json={"user_id": "wronguser", "password": "1234", "remember": False},
+        )
+        self.assertEqual(r_bad_uid.status_code, 401)
+        r = self.client.post(
+            "/api/auth/login",
+            json={"user_id": "admin", "password": "wrong", "remember": False},
+        )
+        self.assertEqual(r.status_code, 401)
+
+        # Default credentials (admin / 1234) succeed and set HttpOnly cookie
+        r = self.client.post(
+            "/api/auth/login",
+            json={"user_id": "admin", "password": "1234", "remember": True},
+        )
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["user_id"], "admin")
+        self.assertIn("pf_session", self.client.cookies)
+
+        # Authenticated dashboard works
+        self.assertEqual(self.client.get("/api/dashboard").status_code, 200)
+
+        # Change User ID and Password together
+        r = self.client.post(
+            "/api/auth/change-password",
+            json={
+                "current_password": "1234",
+                "new_user_id": "krish",
+                "new_password": "mysecurepin",
+            },
+        )
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["user_id"], "krish")
+
+        # Lock Now invalidates session
+        r = self.client.post("/api/auth/lock")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(self.client.get("/api/dashboard").status_code, 401)
+
+        # Old credentials rejected, new User ID + Password work
+        self.assertEqual(
+            self.client.post("/api/auth/login", json={"user_id": "admin", "password": "mysecurepin"}).status_code,
+            401,
+        )
+        self.assertEqual(
+            self.client.post("/api/auth/login", json={"user_id": "krish", "password": "1234"}).status_code,
+            401,
+        )
+        self._login("mysecurepin", user_id="Krish", remember=False)
+        status_after = self.client.get("/api/auth/status").json()
+        self.assertTrue(status_after["authenticated"])
+        self.assertEqual(status_after["user_id"], "krish")
+        self.assertTrue(status_after["default_pin_changed"])
+
+    # ------------------------------------------------------------------
+    # 2. Wallets, Income, Expenses, Transfers, Credit Card & Splits
+    # ------------------------------------------------------------------
+    def test_02_core_actions_and_smart_splits(self) -> None:
+        self._login()
+        _, wallets, people = self._meta_maps()
+
+        # Verify 5 pre-configured wallets
+        for name in ("ICICI", "SBI", "SBM", "Cash", "Axis Bank Credit Card"):
+            self.assertIn(name, wallets)
+
+        # Set opening balance of Cash = ₹2,000
+        r = self.client.patch(f"/api/wallets/{wallets['Cash']}", json={"opening_balance": 2000.0})
+        self.assertEqual(r.status_code, 200)
+
+        # 1. Income: ₹50,000 salary into ICICI
+        r = self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-01",
+                "action_type": "income",
+                "wallet_id": wallets["ICICI"],
+                "amount": 50000.0,
+                "category_name": "Salary",
+                "note": "Dec Salary",
+            },
+        )
+        self.assertEqual(r.status_code, 201)
+
+        # 2. Standard personal expense (Split OFF): ₹500 from Cash
+        r = self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-02",
+                "action_type": "expense",
+                "paid_by_type": "wallet",
+                "wallet_id": wallets["Cash"],
+                "amount": 500.0,
+                "category_name": "Groceries",
+                "note": "Vegetables",
+                "is_split": False,
+            },
+        )
+        self.assertEqual(r.status_code, 201)
+
+        # 3. Self-transfer: ICICI -> SBI ₹10,000
+        r = self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-03",
+                "action_type": "transfer",
+                "from_type": "wallet",
+                "from_id": wallets["ICICI"],
+                "to_type": "wallet",
+                "to_id": wallets["SBI"],
+                "amount": 10000.0,
+                "note": "Monthly UPI transfer",
+            },
+        )
+        self.assertEqual(r.status_code, 201)
+
+        # 4. Credit Card swipe: ₹3,000 on Axis Bank Credit Card (no split)
+        r = self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-04",
+                "action_type": "expense",
+                "paid_by_type": "wallet",
+                "wallet_id": wallets["Axis Bank Credit Card"],
+                "amount": 3000.0,
+                "category_name": "Shopping",
+                "note": "Shoes",
+                "is_split": False,
+            },
+        )
+        self.assertEqual(r.status_code, 201)
+
+        dash = self.client.get("/api/dashboard").json()
+        w_bal = {w["name"]: w["balance"] for w in dash["wallets"]}
+        self.assertAlmostEqual(w_bal["ICICI"], 40000.0)
+        self.assertAlmostEqual(w_bal["SBI"], 10000.0)
+        self.assertAlmostEqual(w_bal["Cash"], 1500.0)
+        self.assertAlmostEqual(w_bal["Axis Bank Credit Card"], -3000.0)
+        self.assertAlmostEqual(dash["kpis"]["axis_card_due"], 3000.0)
+
+        # 5. Pay Axis Bank Credit Card bill: ICICI -> Axis Bank Credit Card ₹3,000
+        r = self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-05",
+                "action_type": "transfer",
+                "from_type": "wallet",
+                "from_id": wallets["ICICI"],
+                "to_type": "wallet",
+                "to_id": wallets["Axis Bank Credit Card"],
+                "amount": 3000.0,
+                "note": "CC bill paid",
+            },
+        )
+        self.assertEqual(r.status_code, 201)
+
+        # 6. Equal Split (100.00 / 3 across Me, Lovepreet, Garvit) paid from SBI
+        r = self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-06",
+                "action_type": "expense",
+                "paid_by_type": "wallet",
+                "wallet_id": wallets["SBI"],
+                "amount": 100.0,
+                "category_name": "Food",
+                "note": "Chai snacks",
+                "is_split": True,
+                "split_mode": "equal",
+                "include_me": True,
+                "splits": [
+                    {"person_id": people["Lovepreet"]},
+                    {"person_id": people["Garvit"]},
+                ],
+            },
+        )
+        self.assertEqual(r.status_code, 201)
+        eq_tx = r.json()
+        self.assertAlmostEqual(eq_tx["my_share"], 33.34)
+        shares_sum = eq_tx["my_share"] + sum(s["share_amount"] for s in eq_tx["splits"])
+        self.assertAlmostEqual(shares_sum, 100.0, places=2)
+
+        # 7. Exact Split (include_me=False): ₹1,200 paid from ICICI for Hriday (700) + Anubhav (500)
+        r = self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-07",
+                "action_type": "expense",
+                "paid_by_type": "wallet",
+                "wallet_id": wallets["ICICI"],
+                "amount": 1200.0,
+                "category_name": "Pool / Outing",
+                "note": "Booked tickets for friends",
+                "is_split": True,
+                "split_mode": "exact",
+                "include_me": False,
+                "my_share": 0.0,
+                "splits": [
+                    {"person_id": people["Hriday"], "share_amount": 700.0},
+                    {"person_id": people["Anubhav"], "share_amount": 500.0},
+                ],
+            },
+        )
+        self.assertEqual(r.status_code, 201)
+
+        # Invalid exact split mismatch must fail with 400
+        r_bad = self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-07",
+                "action_type": "expense",
+                "paid_by_type": "wallet",
+                "wallet_id": wallets["ICICI"],
+                "amount": 500.0,
+                "category_name": "Food",
+                "is_split": True,
+                "split_mode": "exact",
+                "include_me": True,
+                "my_share": 200.0,
+                "splits": [{"person_id": people["Lovepreet"], "share_amount": 100.0}],
+            },
+        )
+        self.assertEqual(r_bad.status_code, 400)
+
+        # 8. Reverse "Paid by Friend" split: Lovepreet paid ₹900 for Me, Lovepreet, Garvit (equal -> my_share = 300)
+        r = self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-08",
+                "action_type": "expense",
+                "paid_by_type": "person",
+                "paid_by_person_id": people["Lovepreet"],
+                "amount": 900.0,
+                "category_name": "Rent",
+                "note": "WiFi + Electricity",
+                "is_split": True,
+                "split_mode": "equal",
+                "include_me": True,
+                "splits": [
+                    {"person_id": people["Lovepreet"]},
+                    {"person_id": people["Garvit"]},
+                ],
+            },
+        )
+        self.assertEqual(r.status_code, 201)
+        rev_tx = r.json()
+        self.assertAlmostEqual(rev_tx["my_share"], 300.0)
+
+        # Verify balances before settlements
+        dash = self.client.get("/api/dashboard").json()
+        w_bal = {w["name"]: w["balance"] for w in dash["wallets"]}
+        p_bal = {p["name"]: p["balance"] for p in self.client.get("/api/people").json()}
+
+        self.assertAlmostEqual(w_bal["ICICI"], 35800.0)  # 50000 - 10000 - 3000 - 1200
+        self.assertAlmostEqual(w_bal["SBI"], 9900.0)     # 10000 - 100
+        self.assertAlmostEqual(w_bal["Axis Bank Credit Card"], 0.0)
+        self.assertAlmostEqual(p_bal["Lovepreet"], -266.67)  # +33.33 - 300.00
+        self.assertAlmostEqual(p_bal["Garvit"], 33.33)
+        self.assertAlmostEqual(p_bal["Hriday"], 700.0)
+        self.assertAlmostEqual(p_bal["Anubhav"], 500.0)
+        self._assert_accounting_conservation("after reverse split")
+
+        # 9. Settle Lovepreet (I pay Lovepreet 266.67 from ICICI) and Garvit (Garvit pays 33.33 to SBI)
+        self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-09",
+                "action_type": "transfer",
+                "from_type": "wallet",
+                "from_id": wallets["ICICI"],
+                "to_type": "person",
+                "to_id": people["Lovepreet"],
+                "amount": 266.67,
+                "note": "Settle Lovepreet",
+            },
+        )
+        self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-09",
+                "action_type": "transfer",
+                "from_type": "person",
+                "from_id": people["Garvit"],
+                "to_type": "wallet",
+                "to_id": wallets["SBI"],
+                "amount": 33.33,
+                "note": "Garvit settled",
+            },
+        )
+        p_bal = {p["name"]: p["balance"] for p in self.client.get("/api/people").json()}
+        self.assertAlmostEqual(p_bal["Lovepreet"], 0.0)
+        self.assertAlmostEqual(p_bal["Garvit"], 0.0)
+        self._assert_accounting_conservation("after friend settlements")
+
+    # ------------------------------------------------------------------
+    # 3. Investments (Silver, Mutual Funds, Stocks) & Spot Updates
+    # ------------------------------------------------------------------
+    def test_03_investments_silver_mf_stock(self) -> None:
+        self._login()
+        _, wallets, _ = self._meta_maps()
+
+        # Fund ICICI
+        self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-01",
+                "action_type": "income",
+                "wallet_id": wallets["ICICI"],
+                "amount": 25000.0,
+                "category_name": "Salary",
+            },
+        )
+
+        # Buy 10g Silver @ ₹950 from ICICI
+        r = self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-02",
+                "action_type": "invest_buy",
+                "asset_type": "Silver",
+                "asset_name": "Silver",
+                "wallet_id": wallets["ICICI"],
+                "amount": 950.0,
+                "quantity": 10.0,
+                "note": "Silver lot 1",
+            },
+        )
+        self.assertEqual(r.status_code, 201)
+
+        # Buy 10g Silver @ ₹1150 from ICICI -> avg = ₹105/g, invested = ₹2100
+        r = self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-03",
+                "action_type": "invest_buy",
+                "asset_type": "Silver",
+                "asset_name": "Silver",
+                "wallet_id": wallets["ICICI"],
+                "amount": 1150.0,
+                "quantity": 10.0,
+                "note": "Silver lot 2",
+            },
+        )
+        self.assertEqual(r.status_code, 201)
+
+        inv = self.client.get("/api/investments").json()
+        silver = inv["silver"]
+        self.assertAlmostEqual(silver["quantity"], 20.0)
+        self.assertAlmostEqual(silver["avg_buy_price"], 105.0)
+        self.assertAlmostEqual(silver["invested_cost"], 2100.0)
+
+        # Update Silver spot price to ₹120/g -> value ₹2400, unrealized +₹300
+        self.client.patch(f"/api/assets/{silver['id']}/price", json={"current_price": 120.0})
+        inv = self.client.get("/api/investments").json()
+        self.assertAlmostEqual(inv["silver"]["current_value"], 2400.0)
+        self.assertAlmostEqual(inv["silver"]["unrealized_pnl"], 300.0)
+
+        # Sell 5g Silver @ ₹625 -> remaining 15g, cost 1575, realized +100, current val 1800, unrealized +225
+        r = self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-04",
+                "action_type": "invest_sell",
+                "asset_type": "Silver",
+                "asset_name": "Silver",
+                "wallet_id": wallets["SBI"],
+                "amount": 625.0,
+                "quantity": 5.0,
+                "note": "Partial profit",
+            },
+        )
+        self.assertEqual(r.status_code, 201)
+
+        # Overselling Silver (>15g) must fail
+        r_over = self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-05",
+                "action_type": "invest_sell",
+                "asset_type": "Silver",
+                "asset_name": "Silver",
+                "wallet_id": wallets["SBI"],
+                "amount": 2000.0,
+                "quantity": 20.0,
+            },
+        )
+        self.assertEqual(r_over.status_code, 400)
+
+        # Buy Mutual Fund + Stock
+        self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-05",
+                "action_type": "invest_buy",
+                "asset_type": "Mutual Fund",
+                "asset_name": "Parag Parikh Flexi Cap",
+                "wallet_id": wallets["ICICI"],
+                "amount": 5000.0,
+                "quantity": 50.0,
+            },
+        )
+        self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-05",
+                "action_type": "invest_buy",
+                "asset_type": "Stock",
+                "asset_name": "TCS",
+                "wallet_id": wallets["ICICI"],
+                "amount": 7000.0,
+                "quantity": 2.0,
+            },
+        )
+
+        inv = self.client.get("/api/investments").json()
+        self.assertAlmostEqual(inv["silver"]["quantity"], 15.0)
+        self.assertAlmostEqual(inv["silver"]["invested_cost"], 1575.0)
+        self.assertAlmostEqual(inv["silver"]["realized_pnl"], 100.0)
+        self.assertAlmostEqual(inv["silver"]["unrealized_pnl"], 225.0)
+        self.assertAlmostEqual(inv["summary"]["total_invested"], 13575.0)  # 1575 + 5000 + 7000
+        self.assertAlmostEqual(inv["summary"]["total_current_value"], 13800.0)  # 1800 + 5000 + 7000
+        self._assert_accounting_conservation("after investments")
+
+    # ------------------------------------------------------------------
+    # 4. Edit & Delete Rollback Integrity + Excel Export + Backup
+    # ------------------------------------------------------------------
+    def test_04_edit_delete_rollback_and_excel_export(self) -> None:
+        self._login()
+        _, wallets, people = self._meta_maps()
+
+        # Income 10,000 into ICICI
+        self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-01",
+                "action_type": "income",
+                "wallet_id": wallets["ICICI"],
+                "amount": 10000.0,
+                "category_name": "Salary",
+            },
+        )
+
+        # Create a split expense: ₹1,000 from ICICI split equally across Me + Lovepreet (500 each)
+        r = self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-02",
+                "action_type": "expense",
+                "paid_by_type": "wallet",
+                "wallet_id": wallets["ICICI"],
+                "amount": 1000.0,
+                "category_name": "Food",
+                "note": "Dinner",
+                "is_split": True,
+                "split_mode": "equal",
+                "include_me": True,
+                "splits": [{"person_id": people["Lovepreet"]}],
+            },
+        )
+        tx_id = r.json()["id"]
+
+        # Edit the split: move paid_by to SBI, amount 600, exact split Me=200, Garvit=400 (Lovepreet removed!)
+        r_upd = self.client.put(
+            f"/api/transactions/{tx_id}",
+            json={
+                "date": "2026-12-02",
+                "action_type": "expense",
+                "paid_by_type": "wallet",
+                "wallet_id": wallets["SBI"],
+                "amount": 600.0,
+                "category_name": "Food",
+                "note": "Dinner edited",
+                "is_split": True,
+                "split_mode": "exact",
+                "include_me": True,
+                "my_share": 200.0,
+                "splits": [{"person_id": people["Garvit"], "share_amount": 400.0}],
+            },
+        )
+        self.assertEqual(r_upd.status_code, 200)
+
+        w_bal = {w["name"]: w["balance"] for w in self.client.get("/api/dashboard").json()["wallets"]}
+        p_bal = {p["name"]: p["balance"] for p in self.client.get("/api/people").json()}
+        self.assertAlmostEqual(w_bal["ICICI"], 10000.0)  # cleanly rolled back
+        self.assertAlmostEqual(w_bal["SBI"], -600.0)
+        self.assertAlmostEqual(p_bal["Lovepreet"], 0.0)   # cleanly rolled back
+        self.assertAlmostEqual(p_bal["Garvit"], 400.0)
+        self._assert_accounting_conservation("after editing split")
+
+        # Delete the split transaction -> everything must return to pre-split state
+        r_del = self.client.delete(f"/api/transactions/{tx_id}")
+        self.assertEqual(r_del.status_code, 200)
+
+        w_bal = {w["name"]: w["balance"] for w in self.client.get("/api/dashboard").json()["wallets"]}
+        p_bal = {p["name"]: p["balance"] for p in self.client.get("/api/people").json()}
+        self.assertAlmostEqual(w_bal["ICICI"], 10000.0)
+        self.assertAlmostEqual(w_bal["SBI"], 0.0)
+        self.assertAlmostEqual(p_bal["Garvit"], 0.0)
+        self._assert_accounting_conservation("after deleting split")
+
+        # Excel export verification (4 sheets)
+        r_xl = self.client.get("/api/export/excel")
+        self.assertEqual(r_xl.status_code, 200)
+        wb = load_workbook(BytesIO(r_xl.content))
+        self.assertEqual(wb.sheetnames, ["Ledger", "Wallet_Balances", "People_Summary", "Investments"])
+        self.assertGreaterEqual(wb["Ledger"].max_row, 2)
+        self.assertGreaterEqual(wb["Wallet_Balances"].max_row, 6)
+
+        # Backup download & restore round-trip
+        r_bak = self.client.get("/api/backup/download")
+        self.assertEqual(r_bak.status_code, 200)
+        r_res = self.client.post(
+            "/api/backup/restore",
+            files={"file": ("finance.db", r_bak.content, "application/octet-stream")},
+        )
+        self.assertEqual(r_res.status_code, 200)
+
+        # Reset all data: wrong password fails, right password wipes txs & keeps auth
+        r_bad_reset = self.client.post("/api/settings/reset", json={"password": "wrong"})
+        self.assertEqual(r_bad_reset.status_code, 400)
+        r_ok_reset = self.client.post("/api/settings/reset", json={"password": "1234"})
+        self.assertEqual(r_ok_reset.status_code, 200)
+        self.assertEqual(len(self.client.get("/api/transactions").json()), 0)
+        self.assertEqual(len(self.client.get("/api/meta").json()["wallets"]), 5)
+
+    # ------------------------------------------------------------------
+    # 5. UI HTML / JS Contract & Static Integrity Verification
+    # ------------------------------------------------------------------
+    def test_05_ui_contract_and_dom_integrity(self) -> None:
+        import re
+
+        self._login()
+        r_idx = self.client.get("/")
+        self.assertEqual(r_idx.status_code, 200)
+        html = r_idx.text
+
+        r_js = self.client.get("/static/app.js")
+        self.assertEqual(r_js.status_code, 200)
+        js = r_js.text
+
+        # Required 5 screens, lock screen, modals, and 4 quick-add tabs
+        for required_id in (
+            "lock-screen",
+            "login-user-id",
+            "login-password",
+            "app-shell",
+            "header-user-badge",
+            "cp-user-id",
+            "screen-home",
+            "home-cc-reminders",
+            "screen-people",
+            "people-summary-strip",
+            "people-receivables-list",
+            "people-payables-list",
+            "screen-investments",
+            "screen-history",
+            "screen-settings",
+            "settings-menu",
+            "settings-detail-wrap",
+            "settings-back-btn",
+            "new-wallet-cc-fields",
+            "person-modal",
+            "edit-tx-modal",
+            "qa-form-container",
+            "chart-allocation",
+            "chart-expenses",
+        ):
+            self.assertIn(f'id="{required_id}"', html, f"Missing DOM element #{required_id}")
+
+        for tab in ("expense", "income", "transfer", "lend_borrow", "invest"):
+            self.assertIn(f'data-qa-tab="{tab}"', html, f"Missing Quick-Add tab {tab}")
+
+        for panel in ("profile", "appearance", "wallets", "people", "groups", "categories", "backup"):
+            self.assertIn(f'data-settings-open="{panel}"', html, f"Missing Settings menu item {panel}")
+            self.assertIn(f'data-settings-panel="{panel}"', html, f"Missing Settings panel {panel}")
+
+        # Verify every static #id referenced via $('#...') in app.js exists in index.html or app.js
+        html_ids = set(re.findall(r'id="([^"]+)"', html))
+        js_created_ids = set(re.findall(r'id="([^"]+)"', js))
+        all_known_ids = html_ids | js_created_ids
+        referenced_ids = set(re.findall(r"\$\(\s*'#([a-zA-Z0-9_-]+)'\s*\)", js))
+        missing_ids = referenced_ids - all_known_ids
+        self.assertEqual(missing_ids, set(), f"Broken DOM #id selectors in app.js: {missing_ids}")
+
+        # Verify every /api/... route called in app.js exists in FastAPI app.routes
+        route_patterns = [getattr(rt, "path", "") for rt in app.routes]
+        api_calls = set(re.findall(r"['\"`](/api/[^'\"`?]+)", js))
+        for call in api_calls:
+            base_call = call.split("?")[0]
+            # Convert ${...} JS template interpolations to regex segment matcher
+            regex_pat = "^" + re.sub(r"\$\{[^}]+\}", r"[^/]+", re.escape(base_call).replace(r"\$\{", "${").replace(r"\}", "}"))
+            # Simpler: replace ${...} first then match against FastAPI route templates
+            norm_call = re.sub(r"\$\{[^}]+\}", "1", base_call)
+            matched = False
+            for rpath in route_patterns:
+                if not rpath.startswith("/api/"):
+                    continue
+                r_regex = "^" + re.sub(r"\{[^}]+\}", "[^/]+", rpath) + "$"
+                if re.match(r_regex, norm_call):
+                    matched = True
+                    break
+            self.assertTrue(matched, f"Frontend calls unknown API route: {call}")
+
+        # Verify start_app.bat exists and references port 8000
+        bat_path = Path(__file__).resolve().parent / "start_app.bat"
+        self.assertTrue(bat_path.exists())
+        bat_text = bat_path.read_text(encoding="utf-8")
+        self.assertIn("http://localhost:8000", bat_text)
+        self.assertIn("app.py", bat_text)
+
+    # ------------------------------------------------------------------
+    # 6. Archive Guards, Split Groups CRUD & Person Ledger Accuracy
+    # ------------------------------------------------------------------
+    def test_06_archive_guards_groups_and_person_ledger(self) -> None:
+        self._login()
+        _, wallets, people = self._meta_maps()
+
+        # Non-zero wallet cannot be archived
+        self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-10",
+                "action_type": "income",
+                "wallet_id": wallets["SBM"],
+                "amount": 1500.0,
+                "category_name": "Gift",
+            },
+        )
+        r_arch_w_fail = self.client.patch(f"/api/wallets/{wallets['SBM']}", json={"is_archived": True})
+        self.assertEqual(r_arch_w_fail.status_code, 400)
+
+        # Reverse split paid by Lovepreet involving Garvit: Garvit's ledger must stay clean (0 entries)
+        self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-11",
+                "action_type": "expense",
+                "paid_by_type": "person",
+                "paid_by_person_id": people["Lovepreet"],
+                "amount": 600.0,
+                "category_name": "Food",
+                "is_split": True,
+                "split_mode": "equal",
+                "include_me": True,
+                "splits": [
+                    {"person_id": people["Lovepreet"]},
+                    {"person_id": people["Garvit"]},
+                ],
+            },
+        )
+        garvit_ledger = self.client.get(f"/api/people/{people['Garvit']}/ledger").json()
+        self.assertEqual(len(garvit_ledger["entries"]), 0)
+        self.assertAlmostEqual(garvit_ledger["person"]["balance"], 0.0)
+
+        lovepreet_ledger = self.client.get(f"/api/people/{people['Lovepreet']}/ledger").json()
+        self.assertEqual(len(lovepreet_ledger["entries"]), 1)
+        self.assertAlmostEqual(lovepreet_ledger["person"]["balance"], -200.0)
+
+        # Non-zero person cannot be archived
+        r_arch_p_fail = self.client.patch(f"/api/people/{people['Lovepreet']}", json={"is_archived": True})
+        self.assertEqual(r_arch_p_fail.status_code, 400)
+
+        # Settle Lovepreet and archive succeeds
+        self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-12",
+                "action_type": "transfer",
+                "from_type": "wallet",
+                "from_id": wallets["SBM"],
+                "to_type": "person",
+                "to_id": people["Lovepreet"],
+                "amount": 200.0,
+            },
+        )
+        r_arch_p_ok = self.client.patch(f"/api/people/{people['Lovepreet']}", json={"is_archived": True})
+        self.assertEqual(r_arch_p_ok.status_code, 200)
+
+        # Quick-Split Group Create, Update & Delete
+        g = self.client.post(
+            "/api/groups",
+            json={"name": "Weekend Trip", "member_ids": [people["Garvit"], people["Hriday"]]},
+        )
+        self.assertEqual(g.status_code, 201)
+        gid = g.json()["id"]
+        g_upd = self.client.put(
+            f"/api/groups/{gid}",
+            json={"name": "Goa Trip", "member_ids": [people["Garvit"], people["Anubhav"]]},
+        )
+        self.assertEqual(g_upd.status_code, 200)
+        self.assertEqual(g_upd.json()["name"], "Goa Trip")
+        self.assertEqual(set(g_upd.json()["member_ids"]), {people["Garvit"], people["Anubhav"]})
+        self.assertEqual(self.client.delete(f"/api/groups/{gid}").status_code, 200)
+
+        self._assert_accounting_conservation("end of test_06")
+
+    # ------------------------------------------------------------------
+    # 7. Credit Card Limit, Billing Cycle (16th -> 4th), Billed/Unbilled & Reminders
+    # ------------------------------------------------------------------
+    def test_07_credit_card_billing_cycle_limit_and_reminders(self) -> None:
+        from datetime import date
+
+        self._login()
+        _, wallets, _ = self._meta_maps()
+        cc_id = wallets["Axis Bank Credit Card"]
+        icici_id = wallets["ICICI"]
+
+        # Verify saving credit card config clears stray opening_balance and updates limit cleanly
+        self.client.patch(f"/api/wallets/{cc_id}", json={"opening_balance": 42000.0})
+        r_fix = self.client.patch(
+            f"/api/wallets/{cc_id}",
+            json={
+                "credit_limit": 42000.0,
+                "opening_billed": 0.0,
+                "opening_unbilled": 0.0,
+                "billing_day": 16,
+                "due_days": 19,
+            },
+        )
+        self.assertEqual(r_fix.status_code, 200)
+        fixed_w = r_fix.json()
+        self.assertAlmostEqual(fixed_w["opening_balance"], 0.0)
+        self.assertAlmostEqual(fixed_w["credit_limit"], 42000.0)
+
+        # Configure credit limit ₹1,00,000, billing day 16, due 19 days after bill (16 Dec -> 4 Jan)
+        r = self.client.patch(
+            f"/api/wallets/{cc_id}",
+            json={"credit_limit": 100000.0, "billing_day": 16, "due_days": 19},
+        )
+        self.assertEqual(r.status_code, 200)
+
+        # Fund ICICI
+        self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-01",
+                "action_type": "income",
+                "wallet_id": icici_id,
+                "amount": 50000.0,
+                "category_name": "Salary",
+            },
+        )
+
+        # Swipe before 16th Dec -> Billed on 16th Dec statement
+        self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-10",
+                "action_type": "expense",
+                "paid_by_type": "wallet",
+                "wallet_id": cc_id,
+                "amount": 8000.0,
+                "category_name": "Shopping",
+                "note": "Pre-bill swipe",
+            },
+        )
+        # Swipe on 16th Dec -> Unbilled (next cycle)
+        self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-16",
+                "action_type": "expense",
+                "paid_by_type": "wallet",
+                "wallet_id": cc_id,
+                "amount": 2500.0,
+                "category_name": "Food",
+                "note": "Post-bill swipe",
+            },
+        )
+
+        dash = db.get_dashboard(as_of_date=date(2026, 12, 16), db_path=self.db_path)
+        cc_wallet = next(w for w in dash["wallets"] if w["id"] == cc_id)
+        cc = cc_wallet["credit_card"]
+        self.assertEqual(cc["last_bill_date"], "2026-12-16")
+        self.assertEqual(cc["due_date"], "2027-01-04")
+        self.assertEqual(cc["days_until_due"], 19)
+        self.assertAlmostEqual(cc["billed_due"], 8000.0)
+        self.assertAlmostEqual(cc["unbilled_amount"], 2500.0)
+        self.assertAlmostEqual(cc["total_outstanding"], 10500.0)
+        self.assertAlmostEqual(cc["available_limit"], 89500.0)
+        self.assertAlmostEqual(cc["utilization_pct"], 10.5)
+        self.assertEqual(len(dash["card_reminders"]), 1)
+        self.assertEqual(dash["card_reminders"][0]["due_date"], "2027-01-04")
+
+        # Partial payment ₹5,000 reduces Billed first -> Billed ₹3,000, Unbilled ₹2,500
+        self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-20",
+                "action_type": "transfer",
+                "from_type": "wallet",
+                "from_id": icici_id,
+                "to_type": "wallet",
+                "to_id": cc_id,
+                "amount": 5000.0,
+            },
+        )
+        dash = db.get_dashboard(as_of_date=date(2026, 12, 20), db_path=self.db_path)
+        cc = next(w for w in dash["wallets"] if w["id"] == cc_id)["credit_card"]
+        self.assertAlmostEqual(cc["billed_due"], 3000.0)
+        self.assertAlmostEqual(cc["unbilled_amount"], 2500.0)
+        self.assertEqual(cc["days_until_due"], 15)
+
+        # Pay remaining Billed ₹3,000 -> Reminder clears, Unbilled ₹2,500 remains
+        self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2027-01-02",
+                "action_type": "transfer",
+                "from_type": "wallet",
+                "from_id": icici_id,
+                "to_type": "wallet",
+                "to_id": cc_id,
+                "amount": 3000.0,
+            },
+        )
+        dash = db.get_dashboard(as_of_date=date(2027, 1, 2), db_path=self.db_path)
+        cc = next(w for w in dash["wallets"] if w["id"] == cc_id)["credit_card"]
+        self.assertAlmostEqual(cc["billed_due"], 0.0)
+        self.assertAlmostEqual(cc["unbilled_amount"], 2500.0)
+        self.assertEqual(len(dash["card_reminders"]), 0)
+
+        # Also test setting Prev. Billed Due & Prev. Unbilled on a new Credit Card
+        r_cc2 = self.client.post(
+            "/api/wallets",
+            json={
+                "name": "HDFC Card",
+                "wallet_type": "credit_card",
+                "credit_limit": 50000.0,
+                "opening_billed": 4000.0,
+                "opening_unbilled": 1500.0,
+                "billing_day": 16,
+                "due_days": 19,
+            },
+        )
+        self.assertEqual(r_cc2.status_code, 201)
+        cc2 = r_cc2.json()["credit_card"]
+        self.assertAlmostEqual(cc2["billed_due"], 4000.0)
+        self.assertAlmostEqual(cc2["unbilled_amount"], 1500.0)
+        self.assertAlmostEqual(cc2["available_limit"], 44500.0)
+
+        # Verify automatic date rollover on next statement date (16 Jan 2027):
+        # All Dec unbilled amounts automatically roll into Jan 16 billed amount!
+        cc2_id = r_cc2.json()["id"]
+        self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-18",
+                "action_type": "expense",
+                "paid_by_type": "wallet",
+                "wallet_id": cc2_id,
+                "amount": 500.0,
+                "category_name": "Food",
+            },
+        )
+        dash_jan16 = db.get_dashboard(as_of_date=date(2027, 1, 16), db_path=self.db_path)
+        cc2_jan = next(w for w in dash_jan16["wallets"] if w["id"] == cc2_id)["credit_card"]
+        self.assertEqual(cc2_jan["last_bill_date"], "2027-01-16")
+        self.assertEqual(cc2_jan["due_date"], "2027-02-04")
+        self.assertAlmostEqual(cc2_jan["billed_due"], 6000.0)  # 4000 + 1500 + 500
+        self.assertAlmostEqual(cc2_jan["unbilled_amount"], 0.0)
+
+        self._assert_accounting_conservation("after credit card billing cycle test")
+
+    # ------------------------------------------------------------------
+    # 8. Lend / Borrow Tab Flow, Counterparty Balances & Conservation
+    # ------------------------------------------------------------------
+    def test_08_lend_and_borrow_flow(self) -> None:
+        self._login()
+        _, wallets, _ = self._meta_maps()
+
+        # Create a brand-new counterparty (as Lend/Borrow tab allows typing a new name)
+        p_new = self.client.post("/api/people", json={"name": "Rohit"}).json()
+        rohit_id = p_new["id"]
+
+        # Lend ₹2,000 from ICICI to Rohit -> ICICI -2000, Rohit +2000 (Receivable)
+        r_lend = self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-16",
+                "action_type": "transfer",
+                "from_type": "wallet",
+                "from_id": wallets["ICICI"],
+                "to_type": "person",
+                "to_id": rohit_id,
+                "amount": 2000.0,
+                "category_name": "Lend",
+                "note": "Emergency loan",
+            },
+        )
+        self.assertEqual(r_lend.status_code, 201)
+        self.assertEqual(r_lend.json()["category_name"], "Lend")
+        lend_id = r_lend.json()["id"]
+
+        # Borrow ₹500 from Rohit into Cash -> Cash +500, Rohit net +1500
+        r_borrow = self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-16",
+                "action_type": "transfer",
+                "from_type": "person",
+                "from_id": rohit_id,
+                "to_type": "wallet",
+                "to_id": wallets["Cash"],
+                "amount": 500.0,
+                "category_name": "Borrow",
+                "note": "Cab cash",
+            },
+        )
+        self.assertEqual(r_borrow.status_code, 201)
+        self.assertEqual(r_borrow.json()["category_name"], "Borrow")
+
+        dash = self.client.get("/api/dashboard").json()
+        w_bal = {w["name"]: w["balance"] for w in dash["wallets"]}
+        p_bal = {p["name"]: p["balance"] for p in self.client.get("/api/people").json()}
+        self.assertAlmostEqual(w_bal["ICICI"], -2000.0)
+        self.assertAlmostEqual(w_bal["Cash"], 500.0)
+        self.assertAlmostEqual(p_bal["Rohit"], 1500.0)
+        self._assert_accounting_conservation("after lend & borrow")
+
+        # Edit Lend from ₹2,000 to ₹1,200 via SBI -> ICICI rolls back to 0, SBI -1200, Rohit +700
+        r_edit = self.client.put(
+            f"/api/transactions/{lend_id}",
+            json={
+                "date": "2026-12-16",
+                "action_type": "transfer",
+                "from_type": "wallet",
+                "from_id": wallets["SBI"],
+                "to_type": "person",
+                "to_id": rohit_id,
+                "amount": 1200.0,
+                "category_name": "Lend",
+                "note": "Updated loan",
+            },
+        )
+        self.assertEqual(r_edit.status_code, 200)
+        w_bal = {w["name"]: w["balance"] for w in self.client.get("/api/dashboard").json()["wallets"]}
+        p_bal = {p["name"]: p["balance"] for p in self.client.get("/api/people").json()}
+        self.assertAlmostEqual(w_bal["ICICI"], 0.0)
+        self.assertAlmostEqual(w_bal["SBI"], -1200.0)
+        self.assertAlmostEqual(p_bal["Rohit"], 700.0)
+        self._assert_accounting_conservation("after editing lend")
+
+    def test_09_savings_and_reserves_isolation(self) -> None:
+        self._login()
+        _, wallets, _ = self._meta_maps()
+
+        # Seed a real baseline across bank, card, income, expense, friend due, and investment
+        self.client.post(
+            "/api/transactions",
+            json={"date": "2026-12-16", "action_type": "income", "wallet_id": wallets["ICICI"], "amount": 50000.0, "category_name": "Salary", "note": "Payday"},
+        )
+        self.client.post(
+            "/api/transactions",
+            json={"date": "2026-12-16", "action_type": "expense", "paid_by_type": "wallet", "wallet_id": wallets["SBI"], "amount": 1200.0, "category_name": "Food", "note": "Lunch", "is_split": False},
+        )
+        self.client.post(
+            "/api/transactions",
+            json={"date": "2026-12-16", "action_type": "invest_buy", "asset_type": "Silver", "asset_name": "Silver", "wallet_id": wallets["ICICI"], "amount": 5000.0, "quantity": 50.0, "note": "Bar"},
+        )
+
+        baseline_dash = self.client.get("/api/dashboard").json()
+        baseline_people = self.client.get("/api/people").json()
+        baseline_inv = self.client.get("/api/investments").json()
+        baseline_txs = self.client.get("/api/transactions").json()
+
+        # 1. Create Travel Fund (initial 5,000, target 20,000) & Emergency Reserve (target 50,000)
+        r_g1 = self.client.post(
+            "/api/reserves",
+            json={"name": "Travel Fund", "target_amount": 20000.0, "initial_amount": 5000.0, "target_date": "2027-06-01", "notes": "Vacation"},
+        )
+        self.assertEqual(r_g1.status_code, 201)
+        g1 = r_g1.json()
+        self.assertAlmostEqual(g1["current_amount"], 5000.0)
+        self.assertAlmostEqual(g1["remaining_amount"], 15000.0)
+        self.assertAlmostEqual(g1["progress_pct"], 25.0)
+
+        r_g2 = self.client.post(
+            "/api/reserves",
+            json={"name": "Emergency Reserve", "target_amount": 50000.0, "initial_amount": 0.0},
+        )
+        self.assertEqual(r_g2.status_code, 201)
+        g2 = r_g2.json()
+
+        # 2. Edit Travel Fund target & notes
+        r_edit = self.client.put(
+            f"/api/reserves/{g1['id']}",
+            json={"name": "Travel Fund", "target_amount": 25000.0, "notes": "Summer vacation"},
+        )
+        self.assertEqual(r_edit.status_code, 200)
+        self.assertAlmostEqual(r_edit.json()["target_amount"], 25000.0)
+
+        # 3. Simulate Quick-Add "Add to Reserve / Savings" allocation deposit (+7,500 to Travel Fund, +10,000 to Emergency)
+        r_dep1 = self.client.post(
+            f"/api/reserves/{g1['id']}/entries",
+            json={"date": "2026-12-16", "entry_type": "deposit", "amount": 7500.0, "note": "Dec savings"},
+        )
+        self.assertEqual(r_dep1.status_code, 201)
+        r_dep2 = self.client.post(
+            f"/api/reserves/{g2['id']}/entries",
+            json={"date": "2026-12-16", "entry_type": "deposit", "amount": 10000.0, "note": "Bonus allocation"},
+        )
+        self.assertEqual(r_dep2.status_code, 201)
+
+        # 4. Withdraw ₹2,500 from Travel Fund (5000 + 7500 - 2500 = 10,000 left)
+        r_wd = self.client.post(
+            f"/api/reserves/{g1['id']}/entries",
+            json={"date": "2026-12-16", "entry_type": "withdrawal", "amount": 2500.0, "note": "Train tickets"},
+        )
+        self.assertEqual(r_wd.status_code, 201)
+        wd_id = r_wd.json()["id"]
+
+        # Over-withdrawal must fail
+        r_over = self.client.post(
+            f"/api/reserves/{g1['id']}/entries",
+            json={"date": "2026-12-16", "entry_type": "withdrawal", "amount": 15000.0, "note": "Too high"},
+        )
+        self.assertEqual(r_over.status_code, 400)
+
+        # Verify overview summary & entries
+        ov = self.client.get("/api/reserves").json()
+        self.assertEqual(ov["summary"]["goal_count"], 2)
+        self.assertAlmostEqual(ov["summary"]["total_reserved"], 20000.0)
+        self.assertAlmostEqual(ov["summary"]["total_target"], 75000.0)
+        res_by_id = {x["id"]: x for x in ov["reserves"]}
+        self.assertAlmostEqual(res_by_id[g1["id"]]["current_amount"], 10000.0)
+        self.assertAlmostEqual(res_by_id[g1["id"]]["remaining_amount"], 15000.0)
+        self.assertAlmostEqual(res_by_id[g1["id"]]["progress_pct"], 40.0)
+        self.assertAlmostEqual(res_by_id[g2["id"]]["current_amount"], 10000.0)
+
+        # Verify /api/meta includes active reserves for Quick-Add dropdown
+        meta = self.client.get("/api/meta").json()
+        self.assertEqual(len(meta["reserves"]), 2)
+
+        # 5. CRITICAL ISOLATION CHECK: Core financials must be 100% IDENTICAL to baseline
+        after_dash = self.client.get("/api/dashboard").json()
+        after_people = self.client.get("/api/people").json()
+        after_inv = self.client.get("/api/investments").json()
+        after_txs = self.client.get("/api/transactions").json()
+        self.assertEqual(after_dash, baseline_dash)
+        self.assertEqual(after_people, baseline_people)
+        self.assertEqual(after_inv, baseline_inv)
+        self.assertEqual(after_txs, baseline_txs)
+
+        # 6. Delete withdrawal entry and delete Emergency goal cleanly
+        self.assertEqual(self.client.delete(f"/api/reserves/entries/{wd_id}").status_code, 200)
+        self.assertEqual(self.client.delete(f"/api/reserves/{g2['id']}").status_code, 200)
+        ov2 = self.client.get("/api/reserves").json()
+        self.assertEqual(ov2["summary"]["goal_count"], 1)
+        self.assertAlmostEqual(ov2["summary"]["total_reserved"], 12500.0)
+        self.assertEqual(self.client.get("/api/dashboard").json(), baseline_dash)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

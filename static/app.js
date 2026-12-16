@@ -1,0 +1,3313 @@
+/* FinLedger Personal Finance SPA */
+(function () {
+  'use strict';
+
+  // -------------------------------------------------------------------------
+  // State & Utilities
+  // -------------------------------------------------------------------------
+  const state = {
+    currentScreen: 'home',
+    qaTab: 'expense',
+    meta: null,
+    dashboard: null,
+    investments: null,
+    people: [],
+    reserves: null,
+    transactions: [],
+    charts: { allocation: null, expenses: null },
+    theme: localStorage.getItem('pf_theme') || 'dark',
+    privacyBlur: localStorage.getItem('pf_privacy_blur') === '1',
+    userId: 'admin',
+    lockEnabled: true,
+    defaultPinChanged: false,
+    settledExpanded: false,
+    editingGroupId: null,
+    settingsPanel: null,
+  };
+
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+
+  function esc(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function todayISO() {
+    const d = new Date();
+    const off = d.getTimezoneOffset();
+    const local = new Date(d.getTime() - off * 60000);
+    return local.toISOString().slice(0, 10);
+  }
+
+  function round2(n) {
+    return Math.round((Number(n) || 0) * 100) / 100;
+  }
+
+  function fmtINR(amount, withSign = false) {
+    const n = Number(amount) || 0;
+    const abs = Math.abs(n).toLocaleString('en-IN', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+    if (withSign) {
+      if (n > 0.005) return `+₹${abs}`;
+      if (n < -0.005) return `-₹${abs}`;
+      return `₹0.00`;
+    }
+    return n < -0.005 ? `-₹${abs}` : `₹${abs}`;
+  }
+
+  function moneySpan(amount, extraClass = '', withSign = false) {
+    return `<span class="money-val tabular-nums ${extraClass}">${esc(fmtINR(amount, withSign))}</span>`;
+  }
+
+  function showToast(msg, type = 'success') {
+    const container = $('#toast-container');
+    const el = document.createElement('div');
+    const colors =
+      type === 'error'
+        ? 'bg-rose-500/85 border border-rose-300/40 text-white'
+        : type === 'info'
+        ? 'bg-slate-900/85 border border-white/25 text-white'
+        : 'bg-emerald-500/85 border border-emerald-300/40 text-white';
+    el.className = `pointer-events-auto px-4 py-2.5 rounded-2xl backdrop-blur-xl shadow-xl text-xs sm:text-sm font-semibold ${colors} transition-all`;
+    el.textContent = msg;
+    container.appendChild(el);
+    setTimeout(() => {
+      el.style.opacity = '0';
+      setTimeout(() => el.remove(), 200);
+    }, 2800);
+  }
+
+  async function api(url, opts = {}) {
+    const fetchOpts = {
+      credentials: 'same-origin',
+      headers: { ...(opts.headers || {}) },
+      ...opts,
+    };
+    if (fetchOpts.body && !(fetchOpts.body instanceof FormData) && typeof fetchOpts.body !== 'string') {
+      fetchOpts.headers['Content-Type'] = 'application/json';
+      fetchOpts.body = JSON.stringify(fetchOpts.body);
+    }
+    const res = await fetch(url, fetchOpts);
+    if (res.status === 401) {
+      showLockScreen();
+      throw new Error('Authentication required');
+    }
+    if (!res.ok) {
+      let detail = `Request failed (${res.status})`;
+      try {
+        const data = await res.json();
+        if (data.detail) detail = data.detail;
+      } catch (_) {}
+      throw new Error(detail);
+    }
+    const ct = res.headers.get('content-type') || '';
+    if (ct.includes('application/json')) return res.json();
+    return res;
+  }
+
+  // -------------------------------------------------------------------------
+  // Theme & Privacy
+  // -------------------------------------------------------------------------
+  function applyTheme(theme) {
+    state.theme = theme || 'dark';
+    localStorage.setItem('pf_theme', state.theme);
+    const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+    const isDark = state.theme === 'dark' || (state.theme === 'system' && prefersDark);
+    document.documentElement.classList.toggle('dark', isDark);
+
+    $$('.theme-opt-btn').forEach((btn) => {
+      const active = btn.dataset.themeVal === state.theme;
+      btn.className = active
+        ? 'theme-opt-btn py-2 px-3 rounded-xl text-xs font-semibold glass-pill-active transition'
+        : 'theme-opt-btn py-2 px-3 rounded-xl text-xs font-semibold glass-btn-ghost transition';
+    });
+    if (state.dashboard) renderCharts();
+  }
+
+  function applyPrivacyBlur(enabled) {
+    state.privacyBlur = Boolean(enabled);
+    localStorage.setItem('pf_privacy_blur', state.privacyBlur ? '1' : '0');
+    document.body.classList.toggle('privacy-blurred', state.privacyBlur);
+    const toggle = $('#settings-privacy-toggle');
+    if (toggle) toggle.checked = state.privacyBlur;
+    const btn = $('#header-privacy-btn');
+    if (btn) {
+      btn.classList.toggle('glass-pill-active', state.privacyBlur);
+    }
+  }
+
+  document.addEventListener('click', (e) => {
+    const mv = e.target.closest('.money-val');
+    if (mv && state.privacyBlur) {
+      mv.classList.toggle('revealed');
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // Auth / Lock Screen
+  // -------------------------------------------------------------------------
+  function showLockScreen() {
+    $('#app-shell').classList.add('hidden');
+    $('#lock-screen').classList.remove('hidden');
+    $('#default-pin-hint').classList.toggle('hidden', state.defaultPinChanged);
+    $('#login-error').classList.add('hidden');
+    const uidInput = $('#login-user-id');
+    const pwdInput = $('#login-password');
+    pwdInput.value = '';
+    setTimeout(() => (uidInput.value ? pwdInput : uidInput).focus(), 50);
+  }
+
+  function showAppShell() {
+    $('#lock-screen').classList.add('hidden');
+    $('#app-shell').classList.remove('hidden');
+  }
+
+  async function initAuth() {
+    try {
+      const status = await api('/api/auth/status');
+      state.lockEnabled = status.lock_enabled;
+      state.defaultPinChanged = status.default_pin_changed;
+      if (status.user_id) state.userId = status.user_id;
+      applyTheme(status.theme || state.theme);
+      applyPrivacyBlur(status.privacy_blur);
+
+      if (!status.authenticated) {
+        showLockScreen();
+      } else {
+        showAppShell();
+        await refreshAll();
+      }
+    } catch (err) {
+      showLockScreen();
+    }
+  }
+
+  $('#login-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errEl = $('#login-error');
+    errEl.classList.add('hidden');
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          user_id: $('#login-user-id').value.trim(),
+          password: $('#login-password').value,
+          remember: $('#login-remember').checked,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        errEl.textContent = data.detail || 'Invalid User ID or password';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      if (data.user_id) state.userId = data.user_id;
+      state.defaultPinChanged = Boolean(data.default_pin_changed);
+      showAppShell();
+      await refreshAll();
+    } catch (err) {
+      errEl.textContent = 'Connection failed';
+      errEl.classList.remove('hidden');
+    }
+  });
+
+  async function lockAppNow() {
+    await fetch('/api/auth/lock', { method: 'POST', credentials: 'same-origin' });
+    showLockScreen();
+  }
+
+  $('#header-lock-btn').addEventListener('click', lockAppNow);
+  $('#settings-lock-now-btn').addEventListener('click', lockAppNow);
+
+  $('#pin-warning-pill').addEventListener('click', () => {
+    state.settingsPanel = 'profile';
+    navigateTo('settings');
+  });
+
+  $('#header-privacy-btn').addEventListener('click', async () => {
+    const next = !state.privacyBlur;
+    applyPrivacyBlur(next);
+    try {
+      await api('/api/settings/preferences', { method: 'PATCH', body: { privacy_blur: next } });
+    } catch (_) {}
+  });
+
+  // -------------------------------------------------------------------------
+  // Navigation
+  // -------------------------------------------------------------------------
+  const SCREEN_TITLES = {
+    home: 'Home & Quick Add',
+    people: 'People & Friend Dues',
+    investments: 'Investments Portfolio',
+    reserves: 'Savings & Reserves',
+    history: 'Transaction History',
+    settings: 'Settings & Backup',
+  };
+
+  function navigateTo(screen, opts = {}) {
+    state.currentScreen = screen;
+    $('#page-title').textContent = SCREEN_TITLES[screen] || 'FinLedger';
+
+    $$('.screen-section').forEach((sec) => {
+      sec.classList.toggle('hidden', sec.id !== `screen-${screen}`);
+    });
+
+    $$('.nav-btn').forEach((btn) => {
+      const active = btn.dataset.nav === screen;
+      btn.className = active
+        ? 'nav-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold glass-pill-active transition'
+        : 'nav-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-600 dark:text-[#94A3B8] hover:bg-slate-900/5 dark:hover:bg-white/[0.05] hover:text-slate-900 dark:hover:text-[#F8FAFC] border border-transparent transition';
+    });
+
+    $$('.nav-btn-mobile').forEach((btn) => {
+      const active = btn.dataset.nav === screen;
+      btn.className = active
+        ? 'nav-btn-mobile flex flex-col items-center justify-center py-2 text-[11px] font-semibold text-sky-600 dark:text-[#38BDF8]'
+        : 'nav-btn-mobile flex flex-col items-center justify-center py-2 text-[11px] font-medium text-slate-500 dark:text-[#94A3B8]';
+    });
+
+    if (screen === 'history') loadHistory();
+    if (screen === 'people') renderPeopleScreen();
+    if (screen === 'investments') renderInvestmentsScreen();
+    if (screen === 'reserves') renderReservesScreen();
+    if (screen === 'settings') renderSettingsScreen();
+    if (!opts.skipScroll) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }
+
+  $$('[data-nav]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      if (btn.dataset.nav === 'settings' && state.currentScreen === 'settings' && state.settingsPanel) {
+        state.settingsPanel = null;
+      } else if (btn.dataset.nav === 'settings' && state.currentScreen !== 'settings') {
+        state.settingsPanel = null;
+      }
+      navigateTo(btn.dataset.nav);
+    })
+  );
+  $$('[data-nav-link]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      if (btn.dataset.navLink === 'settings') {
+        state.settingsPanel = 'wallets';
+      }
+      navigateTo(btn.dataset.navLink);
+    })
+  );
+
+  // -------------------------------------------------------------------------
+  // Data Refresh
+  // -------------------------------------------------------------------------
+  async function refreshAll() {
+    const [meta, dashboard, investments, people, reserves] = await Promise.all([
+      api('/api/meta'),
+      api('/api/dashboard'),
+      api('/api/investments'),
+      api('/api/people'),
+      api('/api/reserves').catch((err) => {
+        if (err && err.message === 'Authentication required') throw err;
+        showToast('Restart app server (start_app.bat) to enable Savings & Reserves backend', 'info');
+        return { summary: { total_reserved: 0, total_target: 0, overall_pct: 0, goal_count: 0 }, reserves: [], entries: [] };
+      }),
+    ]);
+    state.meta = meta;
+    state.dashboard = dashboard;
+    state.investments = investments;
+    state.people = people;
+    state.reserves = reserves;
+
+    const prefs = meta.preferences || {};
+    state.userId = prefs.user_id || state.userId || 'admin';
+    state.lockEnabled = Boolean(prefs.lock_enabled);
+    state.defaultPinChanged = Boolean(prefs.default_pin_changed);
+    applyTheme(prefs.theme || 'dark');
+    applyPrivacyBlur(prefs.privacy_blur);
+
+    $('#header-user-badge').textContent = `@${state.userId}`;
+    $('#pin-warning-pill').classList.toggle('hidden', state.defaultPinChanged);
+
+    renderHomeScreen();
+    renderPeopleScreen();
+    renderInvestmentsScreen();
+    renderReservesScreen();
+    renderSettingsScreen();
+    populateHistoryFilters();
+    if (state.currentScreen === 'history') {
+      await loadHistory();
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // SCREEN 1: HOME (KPIs, Wallets, Quick-Add Form, Charts)
+  // -------------------------------------------------------------------------
+  function fmtShortDate(iso) {
+    if (!iso) return '';
+    const [y, m, d] = iso.split('-').map(Number);
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return `${String(d).padStart(2, '0')} ${months[(m || 1) - 1] || ''}`;
+  }
+
+  function renderHomeScreen() {
+    const { kpis, wallets, card_reminders = [] } = state.dashboard;
+
+    const remEl = $('#home-cc-reminders');
+    if (card_reminders.length === 0) {
+      remEl.classList.add('hidden');
+      remEl.innerHTML = '';
+    } else {
+      remEl.classList.remove('hidden');
+      remEl.innerHTML = card_reminders
+        .map((c) => {
+          const urgent = c.reminder_level === 'overdue' || c.reminder_level === 'due_today';
+          const soon = c.reminder_level === 'due_soon';
+          const wrapCls = urgent
+            ? 'glass-card border-rose-400/40 bg-rose-500/10 text-rose-900 dark:text-rose-100'
+            : soon
+            ? 'glass-card border-amber-400/40 bg-amber-500/10 text-amber-900 dark:text-amber-100'
+            : 'glass-card border-sky-400/35 bg-sky-500/10 text-slate-900 dark:text-[#F8FAFC]';
+          const btnCls = urgent
+            ? 'glass-btn-rose'
+            : soon
+            ? 'bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-800 dark:text-amber-200'
+            : 'glass-btn-primary';
+          return `
+            <div class="rounded-[20px] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${wrapCls}">
+              <div class="space-y-0.5">
+                <div class="text-xs sm:text-sm font-bold flex flex-wrap items-center gap-2">
+                  <span>Payment Reminder: ${esc(c.name)}</span>
+                  <span class="px-2.5 py-0.5 rounded-full bg-white/60 dark:bg-white/10 border border-slate-200/60 dark:border-white/15 text-[11px] font-bold">Billed Due: ${moneySpan(c.billed_due)}</span>
+                </div>
+                <div class="text-xs opacity-90">${esc(c.reminder_text)} • Unbilled (next bill ${esc(fmtShortDate(c.next_bill_date))}): ${moneySpan(c.unbilled_amount)}</div>
+              </div>
+              <button type="button" data-pay-card="${c.wallet_id}" data-pay-amount="${c.billed_due.toFixed(2)}" data-pay-kind="billed"
+                class="px-3.5 py-2 rounded-xl text-xs font-semibold shrink-0 transition ${btnCls}">
+                Pay Billed Due →
+              </button>
+            </div>`;
+        })
+        .join('');
+    }
+
+    const ccSub =
+      kpis.billed_card_due > 0 || kpis.unbilled_card_amount > 0
+        ? `Billed ₹${kpis.billed_card_due.toFixed(0)} • Unbilled ₹${kpis.unbilled_card_amount.toFixed(0)}`
+        : 'Zero dues';
+
+    const kpiCards = [
+      {
+        label: 'Total Bank & Cash',
+        val: kpis.bank_cash_total,
+        sub: 'Liquid accounts',
+        cls: 'text-slate-900 dark:text-[#F8FAFC]',
+      },
+      {
+        label: 'Axis Card Due',
+        val: kpis.axis_card_due,
+        sub: ccSub,
+        cls: kpis.axis_card_due > 0 ? 'text-rose-600 dark:text-[#F43F5E]' : 'text-emerald-600 dark:text-[#10B981]',
+      },
+      {
+        label: 'Net Friend Dues',
+        val: kpis.net_friend_dues,
+        withSign: true,
+        sub: `Owed ₹${kpis.owed_to_me.toFixed(0)} − Owe ₹${kpis.i_owe.toFixed(0)}`,
+        navTarget: 'people',
+        cls:
+          kpis.net_friend_dues > 0.005
+            ? 'text-emerald-600 dark:text-[#10B981]'
+            : kpis.net_friend_dues < -0.005
+            ? 'text-rose-600 dark:text-[#F43F5E]'
+            : 'text-slate-700 dark:text-[#F8FAFC]',
+      },
+      {
+        label: 'Investment Value',
+        val: kpis.total_investment_value,
+        sub: `Cost ${fmtINR(kpis.total_investment_cost)}`,
+        navTarget: 'investments',
+        cls: 'text-sky-600 dark:text-[#38BDF8]',
+      },
+      {
+        label: 'True Net Worth',
+        val: kpis.true_net_worth,
+        sub: 'Assets − Liabilities',
+        highlight: true,
+        cls: 'text-slate-900 dark:text-[#F8FAFC]',
+      },
+    ];
+
+    $('#home-kpi-strip').innerHTML = kpiCards
+      .map((c) => {
+        if (c.highlight) {
+          return `
+            <div class="col-span-2 sm:col-span-1 glass-card p-3.5 bg-gradient-to-br from-emerald-500/20 via-sky-500/15 to-transparent border-emerald-400/35">
+              <div class="text-[11px] font-medium text-emerald-700 dark:text-[#10B981]">${esc(c.label)}</div>
+              <div class="text-lg sm:text-xl font-bold mt-1">${moneySpan(c.val, c.cls, c.withSign)}</div>
+              <div class="text-[11px] text-slate-600 dark:text-[#94A3B8] mt-0.5">${esc(c.sub)}</div>
+            </div>`;
+        }
+        const navAttr = c.navTarget ? `data-kpi-nav="${c.navTarget}" role="button" tabindex="0"` : '';
+        const hoverCls = c.navTarget ? 'glass-card-interactive cursor-pointer' : '';
+        return `
+          <div ${navAttr} class="glass-card p-3.5 ${hoverCls}">
+            <div class="text-[11px] font-medium text-slate-500 dark:text-[#94A3B8]">${esc(c.label)}</div>
+            <div class="text-base sm:text-lg font-bold mt-1">${moneySpan(c.val, c.cls, c.withSign)}</div>
+            <div class="text-[11px] text-slate-400 dark:text-[#94A3B8]/80 mt-0.5 truncate">${esc(c.sub)}</div>
+          </div>`;
+      })
+      .join('');
+
+    $('#home-wallets-grid').innerHTML = wallets
+      .map((w) => {
+        const isCard = w.wallet_type === 'credit_card';
+        const cc = w.credit_card;
+        const badge = isCard ? 'Card' : w.wallet_type === 'cash' ? 'Cash' : 'Bank';
+        const badgeCls = isCard
+          ? 'bg-rose-500/15 text-rose-700 dark:text-[#F43F5E] border border-rose-500/25'
+          : w.wallet_type === 'cash'
+          ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/25'
+          : 'bg-sky-500/15 text-sky-700 dark:text-[#38BDF8] border border-sky-500/25';
+        const valCls =
+          w.balance < -0.005
+            ? 'text-rose-600 dark:text-[#F43F5E]'
+            : 'text-slate-900 dark:text-[#F8FAFC]';
+
+        if (isCard && cc) {
+          const hasDue = cc.total_outstanding >= 0.01;
+          const payAmt = cc.billed_due >= 0.01 ? cc.billed_due : cc.total_outstanding;
+          const payKind = cc.billed_due >= 0.01 ? 'billed' : 'total';
+          const hasLimit = cc.credit_limit > 0;
+          const limitBar = hasLimit
+            ? `<div class="mt-2">
+                <div class="w-full h-1.5 rounded-full bg-slate-200/70 dark:bg-white/10 overflow-hidden">
+                  <div class="h-full rounded-full ${cc.utilization_pct > 75 ? 'bg-[#F43F5E]' : 'bg-[#38BDF8]'}" style="width:${cc.utilization_pct}%"></div>
+                </div>
+              </div>`
+            : '';
+          const dueLabel =
+            cc.billed_due >= 0.01
+              ? `Due ${fmtShortDate(cc.due_date)} • ${cc.days_until_due >= 0 ? cc.days_until_due + ' days left' : 'Overdue ' + (-cc.days_until_due) + 'd'}`
+              : `Bill ${cc.billing_day}th • Next ${fmtShortDate(cc.next_bill_date)}`;
+
+          const dueText =
+            cc.credit_surplus >= 0.01
+              ? `<span class="text-emerald-600 dark:text-[#10B981]">Surplus ${moneySpan(cc.credit_surplus, '', true)}</span>`
+              : `<span class="text-[11px] font-medium text-slate-400 dark:text-[#94A3B8] mr-1">Total Due</span>${moneySpan(cc.total_outstanding, cc.total_outstanding > 0 ? 'text-rose-600 dark:text-[#F43F5E]' : 'text-emerald-600 dark:text-[#10B981]')}`;
+
+          return `
+            <div data-wallet-card="${w.id}" class="wallet-card glass-card glass-card-interactive cursor-pointer p-3.5">
+              <div class="flex items-center justify-between gap-1">
+                <span class="text-xs font-bold truncate">${esc(w.name)}</span>
+                <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full ${badgeCls}">${badge}</span>
+              </div>
+              <div class="text-base sm:text-lg font-bold mt-1.5">${dueText}</div>
+              <div class="grid grid-cols-2 gap-1.5 mt-2 text-[10px]">
+                <div class="glass-subcard px-2 py-1 rounded-lg">
+                  <div class="text-slate-500 dark:text-[#94A3B8]">Total Limit</div>
+                  <div class="font-bold">${hasLimit ? moneySpan(cc.credit_limit) : '<span class="text-slate-400 dark:text-[#94A3B8]">Not set</span>'}</div>
+                </div>
+                <div class="glass-subcard px-2 py-1 rounded-lg">
+                  <div class="text-slate-500 dark:text-[#94A3B8]">Remaining Limit</div>
+                  <div class="font-bold text-emerald-600 dark:text-[#10B981]">${hasLimit ? moneySpan(cc.available_limit) : '<span class="text-slate-400 dark:text-[#94A3B8]">Not set</span>'}</div>
+                </div>
+                <div class="glass-subcard px-2 py-1 rounded-lg">
+                  <div class="text-slate-500 dark:text-[#94A3B8]">Billed Amount</div>
+                  <div class="font-bold ${cc.billed_due > 0 ? 'text-rose-600 dark:text-[#F43F5E]' : ''}">${moneySpan(cc.billed_due)}</div>
+                </div>
+                <div class="glass-subcard px-2 py-1 rounded-lg">
+                  <div class="text-slate-500 dark:text-[#94A3B8]">Unbilled Amount</div>
+                  <div class="font-bold">${moneySpan(cc.unbilled_amount)}</div>
+                </div>
+              </div>
+              ${limitBar}
+              <div class="flex items-center justify-between gap-1 mt-1.5">
+                <span class="text-[10px] font-medium ${cc.billed_due > 0 ? 'text-amber-600 dark:text-amber-300' : 'text-slate-400 dark:text-[#94A3B8]'} truncate">${esc(dueLabel)}</span>
+                ${hasDue ? `<button type="button" data-pay-card="${w.id}" data-pay-amount="${payAmt.toFixed(2)}" data-pay-kind="${payKind}" class="text-[10px] font-bold text-sky-600 dark:text-[#38BDF8] hover:underline shrink-0">Pay →</button>` : ''}
+              </div>
+            </div>`;
+        }
+
+        return `
+          <div data-wallet-card="${w.id}" class="wallet-card glass-card glass-card-interactive cursor-pointer p-3.5">
+            <div class="flex items-center justify-between gap-1">
+              <span class="text-xs font-bold truncate">${esc(w.name)}</span>
+              <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full ${badgeCls}">${badge}</span>
+            </div>
+            <div class="text-base sm:text-lg font-bold mt-1.5">${moneySpan(w.balance, valCls)}</div>
+            <div class="flex items-center justify-between gap-1 mt-0.5">
+              <span class="text-[11px] text-slate-400 dark:text-[#94A3B8] truncate">${esc(w.description)}</span>
+            </div>
+          </div>`;
+      })
+      .join('');
+
+    renderQuickAddTabs();
+    renderCharts();
+  }
+
+  function renderQuickAddTabs() {
+    $$('.qa-tab-btn').forEach((btn) => {
+      const active = btn.dataset.qaTab === state.qaTab;
+      btn.className = active
+        ? 'qa-tab-btn py-2 px-2 rounded-xl text-xs sm:text-sm font-semibold glass-pill-active transition'
+        : 'qa-tab-btn py-2 px-2 rounded-xl text-xs sm:text-sm font-medium text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] border border-transparent transition';
+    });
+    renderTransactionForm($('#qa-form-container'), {
+      mode: 'create',
+      initialTab: state.qaTab,
+      onSuccess: async () => {
+        await refreshAll();
+      },
+    });
+  }
+
+  $$('.qa-tab-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.qaTab = btn.dataset.qaTab;
+      renderQuickAddTabs();
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // Unified Transaction Form Builder (Quick-Add + Edit Modal)
+  // -------------------------------------------------------------------------
+  function renderTransactionForm(container, options = {}) {
+    const meta = state.meta;
+    if (!meta) return;
+
+    const isEdit = options.mode === 'edit' && options.tx;
+    const tx = options.tx || null;
+
+    let tab = options.initialTab || 'expense';
+    if (isEdit) {
+      if (tx.action_type === 'invest_buy' || tx.action_type === 'invest_sell') tab = 'invest';
+      else if (tx.action_type === 'transfer' && (tx.category_name === 'Lend' || tx.category_name === 'Borrow')) tab = 'lend_borrow';
+      else tab = tx.action_type;
+    }
+
+    const wallets = [...meta.wallets];
+    const people = [...meta.people];
+    if (isEdit) {
+      const refWids = [tx.wallet_id, tx.from_type === 'wallet' ? tx.from_id : null, tx.to_type === 'wallet' ? tx.to_id : null].filter(Boolean);
+      refWids.forEach((wid) => {
+        if (!wallets.some((w) => w.id === wid)) {
+          const found = meta.all_wallets.find((w) => w.id === wid);
+          if (found) wallets.push(found);
+        }
+      });
+      const refPids = [
+        tx.paid_by_person_id,
+        tx.from_type === 'person' ? tx.from_id : null,
+        tx.to_type === 'person' ? tx.to_id : null,
+        ...(tx.splits || []).map((s) => s.person_id),
+      ].filter(Boolean);
+      refPids.forEach((pid) => {
+        if (!people.some((p) => p.id === pid)) {
+          const found = meta.all_people.find((p) => p.id === pid);
+          if (found) people.push(found);
+        }
+      });
+    }
+    const bankCashWallets = wallets.filter((w) => w.wallet_type !== 'credit_card');
+    const groups = meta.split_groups;
+
+    if (tab === 'expense') {
+      // Initial state for Expense + Smart Split
+      const defaultWalletId = wallets[0]?.id || '';
+      let paidByVal = `wallet:${defaultWalletId}`;
+      if (isEdit) {
+        if (tx.wallet_id) paidByVal = `wallet:${tx.wallet_id}`;
+        else if (tx.paid_by_person_id) paidByVal = `person:${tx.paid_by_person_id}`;
+      }
+
+      const expState = {
+        date: isEdit ? tx.date : todayISO(),
+        paidByVal,
+        amount: isEdit ? String(tx.amount) : '',
+        category: isEdit ? tx.category_name : meta.categories.expense[0]?.name || 'Food',
+        note: isEdit ? tx.note : '',
+        isSplit: isEdit ? Boolean(tx.is_split) : false,
+        splitMode: isEdit && tx.split_mode !== 'none' ? tx.split_mode : 'equal',
+        includeMe: isEdit ? Boolean(tx.include_me) : true,
+        myShare: isEdit ? Number(tx.my_share) : 0,
+        participants: isEdit
+          ? (tx.splits || []).map((s) => ({
+              person_id: s.person_id,
+              name: s.person_name,
+              share_amount: Number(s.share_amount),
+            }))
+          : [],
+        personSearch: '',
+      };
+
+      const paidByWalletOpts = wallets
+        .map((w) => `<option value="wallet:${w.id}">${esc(w.name)}</option>`)
+        .join('');
+      const paidByPeopleOpts = people
+        .map((p) => `<option value="person:${p.id}">${esc(p.name)} (Friend paid)</option>`)
+        .join('');
+      const expCats = [...meta.categories.expense];
+      if (isEdit && tx.category_name && !expCats.some((c) => c.name === tx.category_name)) {
+        expCats.push({ id: -1, name: tx.category_name });
+      }
+      const catOpts = expCats
+        .map((c) => `<option value="${esc(c.name)}">${esc(c.name)}</option>`)
+        .join('');
+
+      container.innerHTML = `
+        <form class="tx-expense-form space-y-4">
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+            <div>
+              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Date</label>
+              <input name="date" type="date" value="${esc(expState.date)}" required
+                class="w-full px-3 py-2 rounded-xl border text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Paid By</label>
+              <select name="paid_by" class="w-full px-3 py-2 rounded-xl border text-sm">
+                <optgroup label="My Wallets & Cards">${paidByWalletOpts}</optgroup>
+                <optgroup label="Paid by Friend / Family">${paidByPeopleOpts}</optgroup>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Total Amount (₹)</label>
+              <input name="amount" type="number" step="0.01" min="0.01" placeholder="0.00" value="${esc(expState.amount)}" required
+                class="w-full px-3 py-2 rounded-xl border text-sm font-semibold tabular-nums" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Category</label>
+              <select name="category" class="w-full px-3 py-2 rounded-xl border text-sm">
+                ${catOpts}
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Note</label>
+              <input name="note" type="text" placeholder="Dinner, Groceries..." value="${esc(expState.note)}"
+                class="w-full px-3 py-2 rounded-xl border text-sm" />
+            </div>
+          </div>
+
+          <!-- Smart Split Toggle -->
+          <div class="glass-subcard flex items-center justify-between px-3.5 py-2.5 rounded-xl">
+            <div>
+              <div class="text-sm font-semibold">Split this transaction?</div>
+              <div class="text-[11px] text-slate-500 dark:text-[#94A3B8]">Off = 100% personal expense • On = split equally or by exact ₹</div>
+            </div>
+            <label class="relative inline-flex items-center cursor-pointer">
+              <input type="checkbox" class="split-toggle sr-only peer" ${expState.isSplit ? 'checked' : ''} />
+              <div class="w-11 h-6 bg-slate-300/70 dark:bg-white/15 border border-white/20 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#38BDF8]"></div>
+            </label>
+          </div>
+
+          <!-- Expandable Smart Split Panel -->
+          <div class="split-panel ${expState.isSplit ? '' : 'hidden'} glass-subcard rounded-2xl border-sky-400/25 bg-sky-500/[0.06] p-3.5 sm:p-4 space-y-3.5">
+            <!-- Quick-Group Pills + Inline Add Person -->
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span class="text-[11px] font-semibold text-slate-500 dark:text-[#94A3B8] mr-1">Groups:</span>
+                ${groups
+                  .map(
+                    (g) => `<button type="button" data-group-id="${g.id}" class="quick-group-pill px-2.5 py-1 rounded-full glass-btn-ghost text-sky-600 dark:text-[#38BDF8] text-xs font-semibold transition">+ ${esc(g.name)}</button>`
+                  )
+                  .join('')}
+              </div>
+              <div class="flex items-center gap-1.5">
+                <input type="text" class="inline-person-name px-2.5 py-1 rounded-lg border text-xs w-32" placeholder="New person..." />
+                <button type="button" class="inline-person-add-btn px-2.5 py-1 rounded-lg glass-btn-ghost text-xs font-semibold">+ Add Person</button>
+              </div>
+            </div>
+
+            <!-- Split Mode Selector -->
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="glass-subcard inline-flex rounded-xl p-1">
+                <button type="button" data-split-mode="equal" class="split-mode-btn px-3 py-1 rounded-lg text-xs font-semibold transition">Equal Split (1/N)</button>
+                <button type="button" data-split-mode="exact" class="split-mode-btn px-3 py-1 rounded-lg text-xs font-semibold transition">Exact Amounts (₹)</button>
+              </div>
+              <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] paid-by-split-hint"></div>
+            </div>
+
+            <!-- Participant Rows -->
+            <div class="space-y-2">
+              <!-- Me Row -->
+              <div class="glass-subcard flex items-center justify-between gap-2 px-3 py-2 rounded-xl">
+                <label class="flex items-center gap-2 text-xs sm:text-sm font-semibold cursor-pointer">
+                  <input type="checkbox" class="include-me-check w-4 h-4 rounded text-[#38BDF8]" ${expState.includeMe ? 'checked' : ''} />
+                  <span>Me (My Share)</span>
+                </label>
+                <div class="flex items-center gap-1.5">
+                  <span class="text-xs text-slate-400 dark:text-[#94A3B8]">₹</span>
+                  <input type="number" step="0.01" min="0" class="my-share-input w-24 px-2.5 py-1 rounded-lg border text-xs sm:text-sm text-right font-semibold tabular-nums" value="${expState.myShare.toFixed(2)}" />
+                </div>
+              </div>
+
+              <!-- Selected Friends List -->
+              <div class="split-participants-list space-y-2"></div>
+
+              <!-- Searchable Pre-Populated Picker -->
+              <div class="glass-subcard p-2.5 rounded-xl border-dashed space-y-2">
+                <div class="flex flex-col sm:flex-row gap-2">
+                  <input type="text" class="person-filter-input flex-1 px-2.5 py-1.5 rounded-lg border text-xs" placeholder="Search friends/family to add..." />
+                  <select class="person-picker-select flex-1 px-2.5 py-1.5 rounded-lg border text-xs"></select>
+                  <button type="button" class="add-picked-person-btn px-3 py-1.5 rounded-lg glass-btn-primary text-xs font-semibold">Add to Split</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Live Validation Bar -->
+            <div class="split-validation-bar flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold"></div>
+          </div>
+
+          <div class="flex items-center justify-end gap-2 pt-1">
+            ${isEdit ? `<button type="button" class="cancel-edit-btn px-4 py-2.5 rounded-xl glass-btn-ghost text-sm font-semibold">Cancel</button>` : ''}
+            <button type="submit" class="save-tx-btn px-5 py-2.5 rounded-xl glass-btn-primary disabled:opacity-45 disabled:cursor-not-allowed text-sm font-semibold transition">
+              ${isEdit ? 'Save Changes' : 'Save Expense'}
+            </button>
+          </div>
+        </form>`;
+
+      const form = $('.tx-expense-form', container);
+      form.paid_by.value = expState.paidByVal;
+      form.category.value = expState.category;
+
+      const splitToggle = $('.split-toggle', form);
+      const splitPanel = $('.split-panel', form);
+      const includeMeCheck = $('.include-me-check', form);
+      const myShareInput = $('.my-share-input', form);
+      const participantsList = $('.split-participants-list', form);
+      const personFilter = $('.person-filter-input', form);
+      const personPicker = $('.person-picker-select', form);
+      const valBar = $('.split-validation-bar', form);
+      const saveBtn = $('.save-tx-btn', form);
+      const hintEl = $('.paid-by-split-hint', form);
+
+      function renderPersonPicker() {
+        const q = expState.personSearch.trim().toLowerCase();
+        const chosenIds = new Set(expState.participants.map((p) => p.person_id));
+        const available = state.meta.people.filter(
+          (p) => !chosenIds.has(p.id) && (!q || p.name.toLowerCase().includes(q))
+        );
+        if (available.length === 0) {
+          personPicker.innerHTML = `<option value="">${chosenIds.size === state.meta.people.length ? 'All people added' : 'No matching people'}</option>`;
+        } else {
+          personPicker.innerHTML = available
+            .map((p) => `<option value="${p.id}">${esc(p.name)}</option>`)
+            .join('');
+        }
+      }
+
+      function recalcSplit() {
+        const total = round2(parseFloat(form.amount.value) || 0);
+        const isPaidByFriend = form.paid_by.value.startsWith('person:');
+        hintEl.textContent = isPaidByFriend
+          ? 'Friend paid: only Your Share becomes payable to them.'
+          : 'You paid: each friend share becomes receivable to you.';
+
+        $$('.split-mode-btn', form).forEach((btn) => {
+          const active = btn.dataset.splitMode === expState.splitMode;
+          btn.className = active
+            ? 'split-mode-btn px-3 py-1 rounded-lg text-xs font-semibold glass-pill-active transition'
+            : 'split-mode-btn px-3 py-1 rounded-lg text-xs font-semibold text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] border border-transparent transition';
+        });
+
+        if (!expState.isSplit) {
+          saveBtn.disabled = false;
+          return;
+        }
+
+        if (expState.splitMode === 'equal') {
+          const n = expState.participants.length + (expState.includeMe ? 1 : 0);
+          if (n > 0 && total > 0) {
+            const totalPaise = Math.round(total * 100);
+            const base = Math.floor(totalPaise / n);
+            let rem = totalPaise % n;
+            if (expState.includeMe) {
+              expState.myShare = (base + (rem > 0 ? 1 : 0)) / 100;
+              if (rem > 0) rem -= 1;
+            } else {
+              expState.myShare = 0;
+            }
+            expState.participants.forEach((p, idx) => {
+              p.share_amount = (base + (idx < rem ? 1 : 0)) / 100;
+            });
+          } else {
+            expState.myShare = 0;
+            expState.participants.forEach((p) => {
+              p.share_amount = 0;
+            });
+          }
+          myShareInput.value = expState.myShare.toFixed(2);
+          myShareInput.readOnly = true;
+          myShareInput.classList.add('opacity-75');
+        } else {
+          if (!expState.includeMe) {
+            expState.myShare = 0;
+            myShareInput.value = '0.00';
+            myShareInput.readOnly = true;
+            myShareInput.classList.add('opacity-75');
+          } else {
+            myShareInput.readOnly = false;
+            myShareInput.classList.remove('opacity-75');
+          }
+        }
+
+        renderParticipantsRows();
+        updateValidationBar();
+      }
+
+      function renderParticipantsRows() {
+        if (expState.participants.length === 0) {
+          participantsList.innerHTML = `<div class="text-xs text-slate-400 italic px-1">Select a group pill above or add friends below.</div>`;
+        } else {
+          participantsList.innerHTML = expState.participants
+            .map(
+              (p, idx) => `
+              <div class="glass-subcard flex items-center justify-between gap-2 px-3 py-2 rounded-xl">
+                <span class="text-xs sm:text-sm font-medium truncate">${esc(p.name)}</span>
+                <div class="flex items-center gap-2">
+                  <span class="text-xs text-slate-400 dark:text-[#94A3B8]">₹</span>
+                  <input type="number" step="0.01" min="0" data-part-idx="${idx}"
+                    class="part-share-input w-24 px-2.5 py-1 rounded-lg border text-xs sm:text-sm text-right font-semibold tabular-nums ${expState.splitMode === 'equal' ? 'opacity-75' : ''}"
+                    value="${Number(p.share_amount).toFixed(2)}" ${expState.splitMode === 'equal' ? 'readonly' : ''} />
+                  <button type="button" data-remove-idx="${idx}" class="remove-part-btn text-slate-400 hover:text-[#F43F5E] text-sm px-1">✕</button>
+                </div>
+              </div>`
+            )
+            .join('');
+        }
+        renderPersonPicker();
+      }
+
+      function updateValidationBar() {
+        if (!expState.isSplit) {
+          saveBtn.disabled = false;
+          return;
+        }
+        const total = round2(parseFloat(form.amount.value) || 0);
+        const allocated = round2(
+          (expState.includeMe ? Number(expState.myShare) : 0) +
+            expState.participants.reduce((acc, p) => acc + (Number(p.share_amount) || 0), 0)
+        );
+        const remaining = round2(total - allocated);
+        const hasPeople = expState.includeMe || expState.participants.length > 0;
+        const valid = total > 0 && hasPeople && Math.abs(remaining) <= 0.01;
+
+        if (valid) {
+          valBar.className =
+            'split-validation-bar flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold bg-emerald-500/15 border border-emerald-400/35 text-emerald-700 dark:text-[#10B981]';
+          valBar.innerHTML = `<span>Remaining to allocate: ₹0.00</span><span>Ready ✓</span>`;
+        } else {
+          valBar.className =
+            'split-validation-bar flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold bg-amber-500/15 border border-amber-400/35 text-amber-800 dark:text-amber-300';
+          valBar.innerHTML = `<span>Remaining to allocate: ${fmtINR(remaining)}</span><span>${
+            total <= 0 ? 'Enter Total Amount' : !hasPeople ? 'Select participants' : 'Must equal Total'
+          }</span>`;
+        }
+        saveBtn.disabled = !valid;
+      }
+
+      splitToggle.addEventListener('change', () => {
+        expState.isSplit = splitToggle.checked;
+        splitPanel.classList.toggle('hidden', !expState.isSplit);
+        recalcSplit();
+      });
+
+      form.amount.addEventListener('input', () => recalcSplit());
+      form.paid_by.addEventListener('change', () => recalcSplit());
+
+      includeMeCheck.addEventListener('change', () => {
+        expState.includeMe = includeMeCheck.checked;
+        recalcSplit();
+      });
+
+      myShareInput.addEventListener('input', () => {
+        if (expState.splitMode === 'exact') {
+          expState.myShare = round2(parseFloat(myShareInput.value) || 0);
+          updateValidationBar();
+        }
+      });
+
+      $$('.split-mode-btn', form).forEach((btn) => {
+        btn.addEventListener('click', () => {
+          expState.splitMode = btn.dataset.splitMode;
+          recalcSplit();
+        });
+      });
+
+      participantsList.addEventListener('input', (e) => {
+        const inp = e.target.closest('.part-share-input');
+        if (!inp || expState.splitMode !== 'exact') return;
+        const idx = Number(inp.dataset.partIdx);
+        expState.participants[idx].share_amount = round2(parseFloat(inp.value) || 0);
+        updateValidationBar();
+      });
+
+      participantsList.addEventListener('click', (e) => {
+        const btn = e.target.closest('.remove-part-btn');
+        if (!btn) return;
+        const idx = Number(btn.dataset.removeIdx);
+        expState.participants.splice(idx, 1);
+        recalcSplit();
+      });
+
+      personFilter.addEventListener('input', () => {
+        expState.personSearch = personFilter.value;
+        renderPersonPicker();
+      });
+
+      $('.add-picked-person-btn', form).addEventListener('click', () => {
+        const pid = Number(personPicker.value);
+        if (!pid) return;
+        const p = state.meta.people.find((x) => x.id === pid);
+        if (!p) return;
+        expState.participants.push({ person_id: p.id, name: p.name, share_amount: 0 });
+        expState.personSearch = '';
+        personFilter.value = '';
+        recalcSplit();
+      });
+
+      $$('.quick-group-pill', form).forEach((pill) => {
+        pill.addEventListener('click', () => {
+          const gid = Number(pill.dataset.groupId);
+          const group = state.meta.split_groups.find((g) => g.id === gid);
+          if (!group) return;
+          const existing = new Set(expState.participants.map((p) => p.person_id));
+          group.member_ids.forEach((pid) => {
+            if (!existing.has(pid)) {
+              const p = state.meta.people.find((x) => x.id === pid);
+              if (p) expState.participants.push({ person_id: p.id, name: p.name, share_amount: 0 });
+            }
+          });
+          recalcSplit();
+        });
+      });
+
+      $('.inline-person-add-btn', form).addEventListener('click', async () => {
+        const inp = $('.inline-person-name', form);
+        const name = inp.value.trim();
+        if (!name) return;
+        try {
+          const created = await api('/api/people', { method: 'POST', body: { name } });
+          if (!state.meta.people.some((x) => x.id === created.id)) state.meta.people.push(created);
+          if (!state.meta.all_people.some((x) => x.id === created.id)) state.meta.all_people.push(created);
+          if (!state.people.some((x) => x.id === created.id)) state.people.push(created);
+          // Also add to Paid By friend optgroup in the active form
+          const friendOptGroup = form.paid_by?.querySelectorAll('optgroup')?.[1];
+          if (friendOptGroup && !friendOptGroup.querySelector(`option[value="person:${created.id}"]`)) {
+            const opt = document.createElement('option');
+            opt.value = `person:${created.id}`;
+            opt.textContent = `${created.name} (Friend paid)`;
+            friendOptGroup.appendChild(opt);
+          }
+          if (!expState.participants.some((p) => p.person_id === created.id)) {
+            expState.participants.push({ person_id: created.id, name: created.name, share_amount: 0 });
+          }
+          inp.value = '';
+          recalcSplit();
+          renderPeopleScreen();
+          renderSettingsScreen();
+          populateHistoryFilters();
+          showToast(`Added ${created.name}`);
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      });
+
+      if (isEdit && $('.cancel-edit-btn', form)) {
+        $('.cancel-edit-btn', form).addEventListener('click', () => options.onCancel?.());
+      }
+
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const [pbType, pbIdStr] = form.paid_by.value.split(':');
+        const payload = {
+          date: form.date.value,
+          action_type: 'expense',
+          amount: round2(parseFloat(form.amount.value)),
+          paid_by_type: pbType,
+          wallet_id: pbType === 'wallet' ? Number(pbIdStr) : null,
+          paid_by_person_id: pbType === 'person' ? Number(pbIdStr) : null,
+          category_name: form.category.value,
+          note: form.note.value.trim(),
+          is_split: expState.isSplit,
+          split_mode: expState.isSplit ? expState.splitMode : 'none',
+          include_me: expState.isSplit ? expState.includeMe : true,
+          my_share: expState.isSplit ? round2(expState.myShare) : round2(parseFloat(form.amount.value)),
+          splits: expState.isSplit
+            ? expState.participants.map((p) => ({
+                person_id: p.person_id,
+                share_amount: round2(p.share_amount),
+              }))
+            : [],
+        };
+
+        try {
+          if (isEdit) {
+            await api(`/api/transactions/${tx.id}`, { method: 'PUT', body: payload });
+            showToast('Expense updated');
+          } else {
+            await api('/api/transactions', { method: 'POST', body: payload });
+            showToast('Expense recorded');
+          }
+          await options.onSuccess?.();
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      });
+
+      recalcSplit();
+      return;
+    }
+
+    if (tab === 'income') {
+      const walletOpts = (bankCashWallets.length ? bankCashWallets : wallets)
+        .map((w) => `<option value="${w.id}">${esc(w.name)}</option>`)
+        .join('');
+      const incCats = [...meta.categories.income];
+      if (isEdit && tx.category_name && !incCats.some((c) => c.name === tx.category_name)) {
+        incCats.push({ id: -1, name: tx.category_name });
+      }
+      const catOpts = incCats
+        .map((c) => `<option value="${esc(c.name)}">${esc(c.name)}</option>`)
+        .join('');
+
+      container.innerHTML = `
+        <form class="tx-income-form space-y-4">
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+            <div>
+              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Date</label>
+              <input name="date" type="date" value="${esc(isEdit ? tx.date : todayISO())}" required
+                class="w-full px-3 py-2 rounded-xl border text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Wallet</label>
+              <select name="wallet_id" class="w-full px-3 py-2 rounded-xl border text-sm">
+                ${walletOpts}
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Amount (₹)</label>
+              <input name="amount" type="number" step="0.01" min="0.01" placeholder="0.00" value="${esc(isEdit ? tx.amount : '')}" required
+                class="w-full px-3 py-2 rounded-xl border text-sm font-semibold tabular-nums" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Category</label>
+              <select name="category" class="w-full px-3 py-2 rounded-xl border text-sm">
+                ${catOpts}
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Note</label>
+              <input name="note" type="text" placeholder="Salary, Cashback..." value="${esc(isEdit ? tx.note : '')}"
+                class="w-full px-3 py-2 rounded-xl border text-sm" />
+            </div>
+          </div>
+          <div class="flex justify-end gap-2">
+            ${isEdit ? `<button type="button" class="cancel-edit-btn px-4 py-2.5 rounded-xl glass-btn-ghost text-sm font-semibold">Cancel</button>` : ''}
+            <button type="submit" class="px-5 py-2.5 rounded-xl glass-btn-emerald text-sm font-semibold transition">
+              ${isEdit ? 'Save Changes' : 'Save Income'}
+            </button>
+          </div>
+        </form>`;
+
+      const form = $('.tx-income-form', container);
+      if (isEdit && tx.wallet_id) form.wallet_id.value = String(tx.wallet_id);
+      if (isEdit && tx.category_name) form.category.value = tx.category_name;
+      if (isEdit && $('.cancel-edit-btn', form)) {
+        $('.cancel-edit-btn', form).addEventListener('click', () => options.onCancel?.());
+      }
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const payload = {
+          date: form.date.value,
+          action_type: 'income',
+          wallet_id: Number(form.wallet_id.value),
+          amount: round2(parseFloat(form.amount.value)),
+          category_name: form.category.value,
+          note: form.note.value.trim(),
+        };
+        try {
+          if (isEdit) {
+            await api(`/api/transactions/${tx.id}`, { method: 'PUT', body: payload });
+            showToast('Income updated');
+          } else {
+            await api('/api/transactions', { method: 'POST', body: payload });
+            showToast('Income added');
+          }
+          await options.onSuccess?.();
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      });
+      return;
+    }
+
+    if (tab === 'transfer') {
+      const prefill = options.prefill || {};
+      const walletOpts = wallets
+        .map((w) => {
+          const hint = w.wallet_type === 'credit_card' && w.balance < 0 ? ` (Due ₹${Math.abs(w.balance).toFixed(0)})` : '';
+          return `<option value="wallet:${w.id}">${esc(w.name)}${hint}</option>`;
+        })
+        .join('');
+      const peopleOpts = people
+        .map((p) => {
+          const hint = p.balance > 0.005 ? ` (+₹${p.balance.toFixed(0)})` : p.balance < -0.005 ? ` (-₹${Math.abs(p.balance).toFixed(0)})` : '';
+          return `<option value="person:${p.id}">${esc(p.name)}${hint}</option>`;
+        })
+        .join('');
+
+      const initFrom = isEdit
+        ? `${tx.from_type}:${tx.from_id}`
+        : prefill.fromVal || `wallet:${wallets[0]?.id || ''}`;
+      const initTo = isEdit
+        ? `${tx.to_type}:${tx.to_id}`
+        : prefill.toVal || `wallet:${wallets[1]?.id || wallets[0]?.id || ''}`;
+
+      container.innerHTML = `
+        <form class="tx-transfer-form space-y-4">
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+            <div>
+              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Date</label>
+              <input name="date" type="date" value="${esc(isEdit ? tx.date : todayISO())}" required
+                class="w-full px-3 py-2 rounded-xl border text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">From</label>
+              <select name="from_ref" class="w-full px-3 py-2 rounded-xl border text-sm">
+                <optgroup label="My Wallets & Cards">${walletOpts}</optgroup>
+                <optgroup label="Friends & Family">${peopleOpts}</optgroup>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">To</label>
+              <select name="to_ref" class="w-full px-3 py-2 rounded-xl border text-sm">
+                <optgroup label="My Wallets & Cards">${walletOpts}</optgroup>
+                <optgroup label="Friends & Family">${peopleOpts}</optgroup>
+              </select>
+            </div>
+            <div>
+              <div class="flex items-center justify-between gap-1 mb-1">
+                <label class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Amount (₹)</label>
+                <div class="flex items-center gap-1">
+                  <button type="button" class="billed-due-btn hidden text-[10px] font-bold px-2 py-0.5 rounded-full glass-btn-rose"></button>
+                  <button type="button" class="full-due-btn hidden text-[10px] font-bold px-2 py-0.5 rounded-full glass-btn-primary"></button>
+                </div>
+              </div>
+              <input name="amount" type="number" step="0.01" min="0.01" placeholder="0.00" value="${esc(isEdit ? tx.amount : prefill.amount || '')}" required
+                class="w-full px-3 py-2 rounded-xl border text-sm font-semibold tabular-nums" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Note</label>
+              <input name="note" type="text" placeholder="Card bill, Settle up..." value="${esc(isEdit ? tx.note : prefill.note || '')}"
+                class="w-full px-3 py-2 rounded-xl border text-sm" />
+            </div>
+          </div>
+          <div class="flex justify-end gap-2">
+            ${isEdit ? `<button type="button" class="cancel-edit-btn px-4 py-2.5 rounded-xl glass-btn-ghost text-sm font-semibold">Cancel</button>` : ''}
+            <button type="submit" class="px-5 py-2.5 rounded-xl glass-btn-primary text-sm font-semibold transition">
+              ${isEdit ? 'Save Changes' : 'Record Transfer'}
+            </button>
+          </div>
+        </form>`;
+
+      const form = $('.tx-transfer-form', container);
+      form.from_ref.value = initFrom;
+      form.to_ref.value = initTo;
+      const fullDueBtn = $('.full-due-btn', form);
+      const billedDueBtn = $('.billed-due-btn', form);
+      let suggestedDue = 0;
+      let suggestedBilled = 0;
+
+      function updateFullDueButton() {
+        const fromVal = form.from_ref.value;
+        const toVal = form.to_ref.value;
+        suggestedDue = 0;
+        suggestedBilled = 0;
+
+        // Check destination credit card due (e.g. ICICI -> Axis Bank Credit Card)
+        if (toVal.startsWith('wallet:')) {
+          const wid = Number(toVal.split(':')[1]);
+          const w = wallets.find((x) => x.id === wid);
+          if (w && w.wallet_type === 'credit_card' && w.balance < -0.005) {
+            suggestedDue = round2(-w.balance);
+            if (w.credit_card && w.credit_card.billed_due >= 0.01 && Math.abs(w.credit_card.billed_due - suggestedDue) >= 0.01) {
+              suggestedBilled = round2(w.credit_card.billed_due);
+            }
+          }
+        }
+        // Check person open dues
+        if (!suggestedDue && fromVal.startsWith('person:')) {
+          const pid = Number(fromVal.split(':')[1]);
+          const p = people.find((x) => x.id === pid);
+          if (p && Math.abs(p.balance) > 0.005) suggestedDue = round2(Math.abs(p.balance));
+        }
+        if (!suggestedDue && toVal.startsWith('person:')) {
+          const pid = Number(toVal.split(':')[1]);
+          const p = people.find((x) => x.id === pid);
+          if (p && Math.abs(p.balance) > 0.005) suggestedDue = round2(Math.abs(p.balance));
+        }
+
+        if (suggestedBilled > 0) {
+          billedDueBtn.textContent = `Billed ₹${suggestedBilled.toFixed(0)}`;
+          billedDueBtn.classList.remove('hidden');
+        } else {
+          billedDueBtn.classList.add('hidden');
+        }
+
+        if (suggestedDue > 0) {
+          fullDueBtn.textContent = suggestedBilled > 0 ? `Total ₹${suggestedDue.toFixed(0)}` : `Full Due ₹${suggestedDue.toFixed(2)}`;
+          fullDueBtn.classList.remove('hidden');
+        } else {
+          fullDueBtn.classList.add('hidden');
+        }
+      }
+
+      billedDueBtn.addEventListener('click', () => {
+        if (suggestedBilled > 0) form.amount.value = suggestedBilled.toFixed(2);
+      });
+      fullDueBtn.addEventListener('click', () => {
+        if (suggestedDue > 0) form.amount.value = suggestedDue.toFixed(2);
+      });
+      form.from_ref.addEventListener('change', updateFullDueButton);
+      form.to_ref.addEventListener('change', updateFullDueButton);
+      updateFullDueButton();
+
+      if (isEdit && $('.cancel-edit-btn', form)) {
+        $('.cancel-edit-btn', form).addEventListener('click', () => options.onCancel?.());
+      }
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const [fType, fId] = form.from_ref.value.split(':');
+        const [tType, tId] = form.to_ref.value.split(':');
+        const payload = {
+          date: form.date.value,
+          action_type: 'transfer',
+          from_type: fType,
+          from_id: Number(fId),
+          to_type: tType,
+          to_id: Number(tId),
+          amount: round2(parseFloat(form.amount.value)),
+          note: form.note.value.trim(),
+        };
+        try {
+          if (isEdit) {
+            await api(`/api/transactions/${tx.id}`, { method: 'PUT', body: payload });
+            showToast('Transfer updated');
+          } else {
+            await api('/api/transactions', { method: 'POST', body: payload });
+            showToast('Transfer recorded');
+          }
+          await options.onSuccess?.();
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      });
+      return;
+    }
+
+    if (tab === 'invest') {
+      const walletOpts = (bankCashWallets.length ? bankCashWallets : wallets)
+        .map((w) => `<option value="${w.id}">${esc(w.name)}</option>`)
+        .join('');
+      const existingAssetNames = meta.assets.map((a) => `<option value="${esc(a.name)}">`).join('');
+
+      container.innerHTML = `
+        <form class="tx-invest-form space-y-4">
+          <datalist id="asset-name-suggestions">${existingAssetNames}</datalist>
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div>
+              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Date</label>
+              <input name="date" type="date" value="${esc(isEdit ? tx.date : todayISO())}" required
+                class="w-full px-3 py-2 rounded-xl border text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Action</label>
+              <select name="invest_action" class="w-full px-3 py-2 rounded-xl border text-sm">
+                <option value="invest_buy">Buy</option>
+                <option value="invest_sell">Sell / Redeem</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Asset Type</label>
+              <select name="asset_type" class="w-full px-3 py-2 rounded-xl border text-sm">
+                <option value="Silver">Silver</option>
+                <option value="Mutual Fund">Mutual Fund</option>
+                <option value="Stock">Stock</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Asset Name / Symbol</label>
+              <input name="asset_name" list="asset-name-suggestions" type="text" value="${esc(isEdit ? tx.asset_name : 'Silver')}" required
+                class="w-full px-3 py-2 rounded-xl border text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Wallet</label>
+              <select name="wallet_id" class="w-full px-3 py-2 rounded-xl border text-sm">
+                ${walletOpts}
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Amount (₹)</label>
+              <input name="amount" type="number" step="0.01" min="0.01" placeholder="0.00" value="${esc(isEdit ? tx.amount : '')}" required
+                class="w-full px-3 py-2 rounded-xl border text-sm font-semibold tabular-nums" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Quantity (Grams / Units)</label>
+              <input name="quantity" type="number" step="0.0001" min="0.0001" placeholder="10.0" value="${esc(isEdit ? tx.quantity : '')}" required
+                class="w-full px-3 py-2 rounded-xl border text-sm tabular-nums" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Note</label>
+              <input name="note" type="text" placeholder="SIP, Spot buy..." value="${esc(isEdit ? tx.note : '')}"
+                class="w-full px-3 py-2 rounded-xl border text-sm" />
+            </div>
+          </div>
+          <div class="flex justify-end gap-2">
+            ${isEdit ? `<button type="button" class="cancel-edit-btn px-4 py-2.5 rounded-xl glass-btn-ghost text-sm font-semibold">Cancel</button>` : ''}
+            <button type="submit" class="px-5 py-2.5 rounded-xl glass-btn-primary text-sm font-semibold transition">
+              ${isEdit ? 'Save Changes' : 'Record Investment'}
+            </button>
+          </div>
+        </form>`;
+
+      const form = $('.tx-invest-form', container);
+      if (isEdit) {
+        form.elements['invest_action'].value = tx.action_type;
+        form.asset_type.value = tx.asset_type || 'Silver';
+        form.asset_name.value = tx.asset_name || 'Silver';
+        if (tx.wallet_id) form.wallet_id.value = String(tx.wallet_id);
+      }
+
+      function syncSilverName() {
+        if (form.asset_type.value === 'Silver') {
+          form.asset_name.value = 'Silver';
+          form.asset_name.readOnly = true;
+          form.asset_name.classList.add('opacity-75');
+        } else {
+          if (form.asset_name.value === 'Silver') form.asset_name.value = '';
+          form.asset_name.readOnly = false;
+          form.asset_name.classList.remove('opacity-75');
+        }
+      }
+      form.asset_type.addEventListener('change', syncSilverName);
+      syncSilverName();
+
+      if (isEdit && $('.cancel-edit-btn', form)) {
+        $('.cancel-edit-btn', form).addEventListener('click', () => options.onCancel?.());
+      }
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const payload = {
+          date: form.date.value,
+          action_type: form.elements['invest_action'].value,
+          asset_type: form.asset_type.value,
+          asset_name: form.asset_name.value.trim(),
+          wallet_id: Number(form.wallet_id.value),
+          amount: round2(parseFloat(form.amount.value)),
+          quantity: Number(form.quantity.value),
+          note: form.note.value.trim(),
+        };
+        try {
+          if (isEdit) {
+            await api(`/api/transactions/${tx.id}`, { method: 'PUT', body: payload });
+            showToast('Investment updated');
+          } else {
+            await api('/api/transactions', { method: 'POST', body: payload });
+            showToast('Investment recorded');
+          }
+          await options.onSuccess?.();
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      });
+      return;
+    }
+
+    if (tab === 'lend_borrow') {
+      const walletOpts = wallets
+        .map((w) => `<option value="${w.id}">${esc(w.name)}</option>`)
+        .join('');
+      const peopleListOpts = people
+        .map((p) => `<option value="${esc(p.name)}"></option>`)
+        .join('');
+
+      let initKind = 'lend';
+      let initCounterparty = '';
+      let initWalletId = wallets[0]?.id || '';
+      if (isEdit) {
+        initKind = tx.category_name === 'Borrow' ? 'borrow' : 'lend';
+        if (initKind === 'lend') {
+          initWalletId = tx.from_id || initWalletId;
+          initCounterparty = tx.to_name || '';
+        } else {
+          initWalletId = tx.to_id || initWalletId;
+          initCounterparty = tx.from_name || '';
+        }
+      }
+
+      container.innerHTML = `
+        <form class="tx-lb-form space-y-4">
+          <datalist id="lb-counterparty-list">${peopleListOpts}</datalist>
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+            <div>
+              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Date</label>
+              <input name="date" type="date" value="${esc(isEdit ? tx.date : todayISO())}" required
+                class="w-full px-3 py-2 rounded-xl border text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Type</label>
+              <select name="lb_kind" class="w-full px-3 py-2 rounded-xl border text-sm font-semibold">
+                <option value="lend">Lend (I Gave)</option>
+                <option value="borrow">Borrow (I Took)</option>
+              </select>
+            </div>
+            <div>
+              <div class="flex items-center justify-between gap-1 mb-1">
+                <label class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Counterparty</label>
+                <span class="lb-person-hint text-[10px] font-semibold"></span>
+              </div>
+              <input name="counterparty" list="lb-counterparty-list" type="text" placeholder="Type or pick name..." value="${esc(initCounterparty)}" required
+                class="w-full px-3 py-2 rounded-xl border text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Account / Wallet</label>
+              <select name="wallet_id" class="w-full px-3 py-2 rounded-xl border text-sm">
+                ${walletOpts}
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Amount (₹)</label>
+              <input name="amount" type="number" step="0.01" min="0.01" placeholder="0.00" value="${esc(isEdit ? tx.amount : '')}" required
+                class="w-full px-3 py-2 rounded-xl border text-sm font-semibold tabular-nums" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Note</label>
+              <input name="note" type="text" placeholder="Reason, return date..." value="${esc(isEdit ? tx.note : '')}"
+                class="w-full px-3 py-2 rounded-xl border text-sm" />
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="lb-effect-hint text-xs text-slate-500 dark:text-[#94A3B8]"></span>
+            <div class="flex items-center gap-2">
+              ${isEdit ? `<button type="button" class="cancel-edit-btn px-4 py-2.5 rounded-xl glass-btn-ghost text-sm font-semibold">Cancel</button>` : ''}
+              <button type="submit" class="px-5 py-2.5 rounded-xl glass-btn-primary text-sm font-semibold transition">
+                ${isEdit ? 'Save Changes' : 'Save Lend / Borrow'}
+              </button>
+            </div>
+          </div>
+        </form>`;
+
+      const form = $('.tx-lb-form', container);
+      form.elements['lb_kind'].value = initKind;
+      if (initWalletId) form.wallet_id.value = String(initWalletId);
+
+      const personHint = $('.lb-person-hint', form);
+      const effectHint = $('.lb-effect-hint', form);
+
+      function updateHints() {
+        const kind = form.elements['lb_kind'].value;
+        const cname = form.counterparty.value.trim();
+        const wName = form.wallet_id.selectedOptions[0]?.textContent || 'Wallet';
+        const match = state.people.find((p) => p.name.toLowerCase() === cname.toLowerCase());
+        if (match && Math.abs(match.balance) >= 0.01) {
+          personHint.textContent = match.balance > 0 ? `Owes ₹${match.balance.toFixed(0)}` : `You owe ₹${(-match.balance).toFixed(0)}`;
+          personHint.className = `lb-person-hint text-[10px] font-semibold ${match.balance > 0 ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]'}`;
+        } else if (cname && !match) {
+          personHint.textContent = 'New contact';
+          personHint.className = 'lb-person-hint text-[10px] font-semibold text-sky-600 dark:text-[#38BDF8]';
+        } else {
+          personHint.textContent = '';
+        }
+
+        if (kind === 'lend') {
+          effectHint.textContent = `Deducts from ${wName} and adds to ${cname || 'counterparty'}'s Receivable (+₹ owed to you).`;
+        } else {
+          effectHint.textContent = `Credits ${wName} and adds to ${cname || 'counterparty'}'s Payable (-₹ you owe them).`;
+        }
+      }
+
+      form.elements['lb_kind'].addEventListener('change', updateHints);
+      form.counterparty.addEventListener('input', updateHints);
+      form.wallet_id.addEventListener('change', updateHints);
+      updateHints();
+
+      if (isEdit && $('.cancel-edit-btn', form)) {
+        $('.cancel-edit-btn', form).addEventListener('click', () => options.onCancel?.());
+      }
+
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const cname = form.counterparty.value.trim();
+        if (!cname) return;
+        try {
+          let person = state.meta.all_people.find((p) => p.name.toLowerCase() === cname.toLowerCase());
+          if (!person || person.is_archived) {
+            person = await api('/api/people', { method: 'POST', body: { name: cname } });
+          }
+          const kind = form.elements['lb_kind'].value;
+          const wid = Number(form.wallet_id.value);
+          const payload = {
+            date: form.date.value,
+            action_type: 'transfer',
+            from_type: kind === 'lend' ? 'wallet' : 'person',
+            from_id: kind === 'lend' ? wid : person.id,
+            to_type: kind === 'lend' ? 'person' : 'wallet',
+            to_id: kind === 'lend' ? person.id : wid,
+            amount: round2(parseFloat(form.amount.value)),
+            category_name: kind === 'lend' ? 'Lend' : 'Borrow',
+            note: form.note.value.trim(),
+          };
+          if (isEdit) {
+            await api(`/api/transactions/${tx.id}`, { method: 'PUT', body: payload });
+            showToast(kind === 'lend' ? 'Lend entry updated' : 'Borrow entry updated');
+          } else {
+            await api('/api/transactions', { method: 'POST', body: payload });
+            showToast(kind === 'lend' ? `Lent to ${person.name}` : `Borrowed from ${person.name}`);
+          }
+          await options.onSuccess?.();
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      });
+      return;
+    }
+
+    if (tab === 'reserve') {
+      const reserves = state.reserves?.reserves || meta.reserves || [];
+      const reserveOpts = reserves.length
+        ? reserves
+            .map((r) => `<option value="${r.id}">${esc(r.name)} (Saved: ${fmtINR(r.current_amount)})</option>`)
+            .join('')
+        : `<option value="">No goals created yet</option>`;
+
+      container.innerHTML = `
+        <form class="tx-reserve-form space-y-4">
+          <div class="glass-subcard px-3.5 py-2.5 rounded-xl flex flex-wrap items-center justify-between gap-2 border-emerald-400/25 bg-emerald-500/[0.06]">
+            <div class="text-xs text-slate-600 dark:text-[#CBD5E1]">
+              <span class="font-bold text-emerald-700 dark:text-[#10B981]">Isolated Reserve Allocation:</span>
+              Increases the selected Goal / Reserve only — does <strong>not</strong> alter Bank, Card, Cash, Income, Expense, or Net Worth.
+            </div>
+            <button type="button" class="qa-new-reserve-btn px-2.5 py-1 rounded-lg glass-btn-ghost text-xs font-semibold shrink-0">+ New Goal</button>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div>
+              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Date</label>
+              <input name="date" type="date" value="${esc(todayISO())}" required
+                class="w-full px-3 py-2 rounded-xl border text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Select Goal / Reserve</label>
+              <select name="reserve_id" required class="w-full px-3 py-2 rounded-xl border text-sm">
+                ${reserveOpts}
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Amount (₹)</label>
+              <input name="amount" type="number" step="0.01" min="0.01" placeholder="0.00" required
+                class="w-full px-3 py-2 rounded-xl border text-sm font-semibold tabular-nums" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Note / Description</label>
+              <input name="note" type="text" placeholder="Monthly saving, bonus stash..."
+                class="w-full px-3 py-2 rounded-xl border text-sm" />
+            </div>
+          </div>
+          <div class="flex justify-end gap-2">
+            <button type="submit" ${reserves.length === 0 ? 'disabled' : ''} class="px-5 py-2.5 rounded-xl glass-btn-emerald disabled:opacity-45 disabled:cursor-not-allowed text-sm font-semibold transition">
+              Add to Reserve
+            </button>
+          </div>
+        </form>`;
+
+      const form = $('.tx-reserve-form', container);
+      $('.qa-new-reserve-btn', form)?.addEventListener('click', () => {
+        openReserveGoalModal(null);
+      });
+
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const rid = Number(form.reserve_id.value);
+        if (!rid) {
+          showToast('Please create and select a Goal / Reserve first', 'error');
+          return;
+        }
+        const payload = {
+          date: form.date.value,
+          entry_type: 'deposit',
+          amount: round2(parseFloat(form.amount.value)),
+          note: form.note.value.trim(),
+        };
+        try {
+          await api(`/api/reserves/${rid}/entries`, { method: 'POST', body: payload });
+          showToast('Added to Reserve (isolated from main accounts)');
+          await options.onSuccess?.();
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      });
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Chart.js Visuals
+  // -------------------------------------------------------------------------
+  function renderCharts() {
+    if (typeof Chart === 'undefined' || !state.dashboard) return;
+    const isDark = document.documentElement.classList.contains('dark');
+    const textColor = isDark ? '#94A3B8' : '#334155';
+    const gridColor = isDark ? 'rgba(255, 255, 255, 0.07)' : 'rgba(15, 23, 42, 0.08)';
+    const tooltipPlugin = {
+      backgroundColor: isDark ? 'rgba(15, 23, 42, 0.86)' : 'rgba(255, 255, 255, 0.92)',
+      titleColor: isDark ? '#F8FAFC' : '#0F172A',
+      bodyColor: isDark ? '#CBD5E1' : '#334155',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.2)' : 'rgba(15, 23, 42, 0.12)',
+      borderWidth: 1,
+      padding: 10,
+      cornerRadius: 12,
+      displayColors: true,
+    };
+
+    // 1. Asset Allocation Donut
+    const alloc = (state.dashboard.charts.allocation || []).filter((x) => x.value > 0);
+    const allocCanvas = $('#chart-allocation');
+    const allocEmpty = $('#chart-allocation-empty');
+    if (state.charts.allocation) {
+      state.charts.allocation.destroy();
+      state.charts.allocation = null;
+    }
+    if (alloc.length === 0) {
+      allocCanvas.classList.add('hidden');
+      allocEmpty.classList.remove('hidden');
+    } else {
+      allocCanvas.classList.remove('hidden');
+      allocEmpty.classList.add('hidden');
+      state.charts.allocation = new Chart(allocCanvas, {
+        type: 'doughnut',
+        data: {
+          labels: alloc.map((a) => a.label),
+          datasets: [
+            {
+              data: alloc.map((a) => a.value),
+              backgroundColor: ['#38BDF8', '#10B981', '#CBD5E1', '#F43F5E'],
+              borderColor: isDark ? 'rgba(8, 11, 16, 0.6)' : 'rgba(255, 255, 255, 0.8)',
+              borderWidth: 2,
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          cutout: '66%',
+          plugins: {
+            tooltip: tooltipPlugin,
+            legend: { position: 'bottom', labels: { color: textColor, boxWidth: 12, padding: 14, font: { size: 11 } } },
+          },
+        },
+      });
+    }
+
+    // 2. Expense Breakdown Bar
+    const expData = state.dashboard.charts.expense_breakdown || [];
+    $('#chart-expense-scope').textContent = state.dashboard.charts.expense_scope || '';
+    const expCanvas = $('#chart-expenses');
+    const expEmpty = $('#chart-expenses-empty');
+    if (state.charts.expenses) {
+      state.charts.expenses.destroy();
+      state.charts.expenses = null;
+    }
+    if (expData.length === 0) {
+      expCanvas.classList.add('hidden');
+      expEmpty.classList.remove('hidden');
+    } else {
+      expCanvas.classList.remove('hidden');
+      expEmpty.classList.add('hidden');
+      state.charts.expenses = new Chart(expCanvas, {
+        type: 'bar',
+        data: {
+          labels: expData.map((x) => x.category),
+          datasets: [
+            {
+              label: 'My Spend (₹)',
+              data: expData.map((x) => x.amount),
+              backgroundColor: 'rgba(56, 189, 248, 0.78)',
+              hoverBackgroundColor: '#38BDF8',
+              borderColor: '#38BDF8',
+              borderWidth: 1,
+              borderRadius: 8,
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { display: false },
+            tooltip: tooltipPlugin,
+          },
+          scales: {
+            x: { ticks: { color: textColor, font: { size: 11 } }, grid: { display: false }, border: { display: false } },
+            y: {
+              ticks: { color: textColor, font: { size: 11 } },
+              grid: { color: gridColor },
+              border: { display: false, dash: [4, 4] },
+            },
+          },
+        },
+      });
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // SCREEN 2: PEOPLE
+  // -------------------------------------------------------------------------
+  function startSettleWithPerson(person) {
+    const defaultWallet = state.meta.wallets.find((w) => w.wallet_type !== 'credit_card') || state.meta.wallets[0];
+    if (!defaultWallet) return;
+    const owesMe = person.balance > 0;
+    navigateTo('home', { skipScroll: true });
+    state.qaTab = 'transfer';
+    $$('.qa-tab-btn').forEach((b) => {
+      const active = b.dataset.qaTab === 'transfer';
+      b.className = active
+        ? 'qa-tab-btn py-2 px-2 rounded-xl text-xs sm:text-sm font-semibold glass-pill-active transition'
+        : 'qa-tab-btn py-2 px-2 rounded-xl text-xs sm:text-sm font-medium text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] border border-transparent transition';
+    });
+    renderTransactionForm($('#qa-form-container'), {
+      mode: 'create',
+      initialTab: 'transfer',
+      prefill: {
+        fromVal: owesMe ? `person:${person.id}` : `wallet:${defaultWallet.id}`,
+        toVal: owesMe ? `wallet:${defaultWallet.id}` : `person:${person.id}`,
+        amount: Math.abs(person.balance).toFixed(2),
+        note: `Settled up with ${person.name}`,
+      },
+      onSuccess: () => refreshAll(),
+    });
+    $('#qa-form-container').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+
+  function renderPeopleScreen() {
+    const allReceivables = state.people.filter((p) => p.balance >= 0.01).sort((a, b) => b.balance - a.balance);
+    const allPayables = state.people.filter((p) => p.balance <= -0.01).sort((a, b) => a.balance - b.balance);
+    const allSettled = state.people.filter((p) => Math.abs(p.balance) < 0.01);
+
+    const totalReceivables = round2(allReceivables.reduce((s, p) => s + p.balance, 0));
+    const totalPayables = round2(allPayables.reduce((s, p) => s + (-p.balance), 0));
+    const netBalance = round2(totalReceivables - totalPayables);
+
+    const netCls =
+      netBalance > 0.005
+        ? 'text-emerald-600 dark:text-[#10B981]'
+        : netBalance < -0.005
+        ? 'text-rose-600 dark:text-[#F43F5E]'
+        : 'text-slate-700 dark:text-[#F8FAFC]';
+
+    $('#people-summary-strip').innerHTML = `
+      <div class="glass-card p-4 border-emerald-400/25">
+        <div class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Total Receivables</div>
+        <div class="text-xl font-bold mt-1">${moneySpan(totalReceivables, 'text-emerald-600 dark:text-[#10B981]', true)}</div>
+        <div class="text-[11px] text-slate-400 dark:text-[#94A3B8] mt-0.5">${allReceivables.length} person(s) owe you</div>
+      </div>
+      <div class="glass-card p-4 border-rose-400/25">
+        <div class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Total Payables</div>
+        <div class="text-xl font-bold mt-1">${moneySpan(-totalPayables, 'text-rose-600 dark:text-[#F43F5E]', totalPayables > 0)}</div>
+        <div class="text-[11px] text-slate-400 dark:text-[#94A3B8] mt-0.5">You owe ${allPayables.length} person(s)</div>
+      </div>
+      <div class="glass-card p-4 bg-gradient-to-br from-sky-500/20 via-emerald-500/15 to-transparent border-sky-400/35">
+        <div class="text-xs font-medium text-sky-700 dark:text-[#38BDF8]">Net Balance</div>
+        <div class="text-xl font-bold mt-1">${moneySpan(netBalance, netCls, true)}</div>
+        <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-0.5">${netBalance > 0.005 ? 'Overall owed to you' : netBalance < -0.005 ? 'Overall you owe' : 'All squared up'}</div>
+      </div>`;
+
+    const q = ($('#people-search')?.value || '').trim().toLowerCase();
+    const receivables = q ? allReceivables.filter((p) => p.name.toLowerCase().includes(q)) : allReceivables;
+    const payables = q ? allPayables.filter((p) => p.name.toLowerCase().includes(q)) : allPayables;
+    const settledPeople = q ? allSettled.filter((p) => p.name.toLowerCase().includes(q)) : allSettled;
+
+    const renderCard = (p, isReceivable) => {
+      const initial = esc((p.name || '?').charAt(0).toUpperCase());
+      const borderAccent = isReceivable ? 'border-l-[3px] border-l-[#10B981]' : 'border-l-[3px] border-l-[#F43F5E]';
+      const avatarCls = isReceivable
+        ? 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/25'
+        : 'bg-rose-500/15 text-rose-700 dark:text-[#F43F5E] border border-rose-500/25';
+      const valCls = isReceivable ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]';
+      const quickBtnCls = isReceivable ? 'glass-btn-emerald' : 'glass-btn-rose';
+      const quickLabel = isReceivable ? 'Settle' : 'Pay';
+      return `
+        <div data-person-id="${p.id}" role="button" tabindex="0"
+          class="person-card glass-subcard cursor-pointer rounded-xl p-3 ${borderAccent} hover:border-[#38BDF8]/50 transition flex items-center justify-between gap-3">
+          <div class="flex items-center gap-3 min-w-0">
+            <div class="w-9 h-9 rounded-full ${avatarCls} flex items-center justify-center font-bold text-xs shrink-0">${initial}</div>
+            <div class="min-w-0">
+              <div class="font-bold text-sm truncate">${esc(p.name)}</div>
+              <div class="text-[11px] text-slate-400 dark:text-[#94A3B8]">Tap for ledger →</div>
+            </div>
+          </div>
+          <div class="flex items-center gap-2.5 shrink-0">
+            <div class="text-right">
+              <div class="text-sm sm:text-base font-bold">${moneySpan(p.balance, valCls, true)}</div>
+            </div>
+            <button type="button" data-quick-settle="${p.id}" class="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold ${quickBtnCls} transition">
+              ${quickLabel}
+            </button>
+          </div>
+        </div>`;
+    };
+
+    const recEl = $('#people-receivables-list');
+    recEl.innerHTML =
+      receivables.length === 0
+        ? `<div class="py-6 text-center text-xs text-slate-400 dark:text-[#94A3B8]">No receivables${q ? ' matching search' : ''}.</div>`
+        : receivables.map((p) => renderCard(p, true)).join('');
+
+    const payEl = $('#people-payables-list');
+    payEl.innerHTML =
+      payables.length === 0
+        ? `<div class="py-6 text-center text-xs text-slate-400 dark:text-[#94A3B8]">No payables${q ? ' matching search' : ''}.</div>`
+        : payables.map((p) => renderCard(p, false)).join('');
+
+    $('#settled-people-count').textContent = `(${settledPeople.length})`;
+    const settledEl = $('#people-settled-list');
+    settledEl.classList.toggle('hidden', !state.settledExpanded);
+    $('#settled-chevron').textContent = state.settledExpanded ? 'Hide' : 'Show';
+
+    settledEl.innerHTML = settledPeople
+      .map(
+        (p) => `
+        <button type="button" data-person-id="${p.id}" class="person-card glass-subcard text-left px-3.5 py-2.5 rounded-xl hover:border-[#38BDF8]/40 flex items-center justify-between text-xs transition">
+          <span class="font-semibold">${esc(p.name)}</span>
+          <span class="text-slate-400 dark:text-[#94A3B8] font-medium">${moneySpan(0)}</span>
+        </button>`
+      )
+      .join('');
+  }
+
+  $('#people-search').addEventListener('input', () => renderPeopleScreen());
+
+  $('#toggle-settled-people').addEventListener('click', () => {
+    state.settledExpanded = !state.settledExpanded;
+    renderPeopleScreen();
+  });
+
+  $('#people-quick-add-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const inp = $('#people-quick-add-name');
+    const name = inp.value.trim();
+    if (!name) return;
+    try {
+      await api('/api/people', { method: 'POST', body: { name } });
+      inp.value = '';
+      await refreshAll();
+      showToast(`Added ${name}`);
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  document.addEventListener('click', async (e) => {
+    const settleQuick = e.target.closest('[data-quick-settle]');
+    if (settleQuick) {
+      e.stopPropagation();
+      const pid = Number(settleQuick.dataset.quickSettle);
+      const person = state.people.find((p) => p.id === pid);
+      if (person) startSettleWithPerson(person);
+      return;
+    }
+
+    const card = e.target.closest('.person-card');
+    if (!card) return;
+    if (e.target.closest('.money-val') && state.privacyBlur) return;
+    const pid = Number(card.dataset.personId);
+    try {
+      const data = await api(`/api/people/${pid}/ledger`);
+      openPersonModal(data);
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  function openPersonModal(data) {
+    const { person, entries } = data;
+    $('#pm-name').textContent = person.name;
+    const balEl = $('#pm-balance-label');
+    if (person.balance > 0.005) {
+      balEl.innerHTML = `<span class="text-emerald-600 dark:text-[#10B981]">Owes you ${fmtINR(person.balance)}</span>`;
+    } else if (person.balance < -0.005) {
+      balEl.innerHTML = `<span class="text-rose-600 dark:text-[#F43F5E]">You owe ${fmtINR(-person.balance)}</span>`;
+    } else {
+      balEl.innerHTML = `<span class="text-slate-400 dark:text-[#94A3B8]">All settled (₹0.00)</span>`;
+    }
+
+    const settleBtn = $('#pm-settle-btn');
+    if (Math.abs(person.balance) >= 0.01) {
+      settleBtn.classList.remove('hidden');
+      settleBtn.onclick = () => {
+        $('#person-modal').classList.add('hidden');
+        startSettleWithPerson(person);
+      };
+    } else {
+      settleBtn.classList.add('hidden');
+    }
+
+    const listEl = $('#pm-entries');
+    if (entries.length === 0) {
+      listEl.innerHTML = `<div class="text-xs text-slate-400 dark:text-[#94A3B8] text-center py-6">No transactions recorded with ${esc(person.name)} yet.</div>`;
+    } else {
+      listEl.innerHTML = entries
+        .map((en) => {
+          const cls = en.delta >= 0 ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]';
+          return `
+            <div class="glass-subcard p-3 rounded-xl flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <div class="text-xs font-semibold truncate">${esc(en.summary)}</div>
+                <div class="text-[11px] text-slate-400 dark:text-[#94A3B8]">${esc(en.date)}${en.note ? ' • ' + esc(en.note) : ''}</div>
+              </div>
+              <div class="text-xs sm:text-sm font-bold ${cls} tabular-nums">${fmtINR(en.delta, true)}</div>
+            </div>`;
+        })
+        .join('');
+    }
+    $('#person-modal').classList.remove('hidden');
+  }
+
+  $('#pm-close-btn').addEventListener('click', () => $('#person-modal').classList.add('hidden'));
+
+  // -------------------------------------------------------------------------
+  // SCREEN 3: INVESTMENTS
+  // -------------------------------------------------------------------------
+  function renderInvestmentsScreen() {
+    if (!state.investments) return;
+    const { summary, silver, silver_logs, mf_stocks } = state.investments;
+
+    const pnlCls = summary.unrealized_pnl >= 0 ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]';
+    $('#inv-summary-strip').innerHTML = `
+      <div class="glass-card p-4">
+        <div class="text-xs text-slate-500 dark:text-[#94A3B8]">Total Invested Cost</div>
+        <div class="text-lg font-bold mt-1">${moneySpan(summary.total_invested)}</div>
+      </div>
+      <div class="glass-card p-4">
+        <div class="text-xs text-slate-500 dark:text-[#94A3B8]">Current Market Value</div>
+        <div class="text-lg font-bold mt-1">${moneySpan(summary.total_current_value, 'text-sky-600 dark:text-[#38BDF8]')}</div>
+      </div>
+      <div class="glass-card p-4">
+        <div class="text-xs text-slate-500 dark:text-[#94A3B8]">Unrealized P&amp;L</div>
+        <div class="text-lg font-bold mt-1">${moneySpan(summary.unrealized_pnl, pnlCls, true)} <span class="text-xs font-semibold ${pnlCls}">(${summary.unrealized_pnl_pct >= 0 ? '+' : ''}${summary.unrealized_pnl_pct.toFixed(2)}%)</span></div>
+      </div>`;
+
+    if (silver) {
+      const sPnlCls = silver.unrealized_pnl >= 0 ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]';
+      const logsHtml =
+        silver_logs.length === 0
+          ? `<div class="text-xs text-slate-400 dark:text-[#94A3B8] py-2">No Silver buys/sells logged yet. Use "Invest / Redeem" on Home.</div>`
+          : `<div class="overflow-x-auto">
+              <table class="w-full text-left text-xs">
+                <thead class="text-slate-500 dark:text-[#94A3B8] border-b border-slate-200/70 dark:border-white/[0.08]">
+                  <tr>
+                    <th class="py-1.5 pr-3">Date</th>
+                    <th class="py-1.5 pr-3">Action</th>
+                    <th class="py-1.5 pr-3 text-right">Grams</th>
+                    <th class="py-1.5 pr-3 text-right">Amount ₹</th>
+                    <th class="py-1.5 pr-3 text-right">Rate ₹/g</th>
+                    <th class="py-1.5">Wallet</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${silver_logs
+                    .map(
+                      (l) => `
+                    <tr class="glass-table-row">
+                      <td class="py-1.5 pr-3">${esc(l.date)}</td>
+                      <td class="py-1.5 pr-3 font-semibold ${l.action_type === 'invest_buy' ? 'text-sky-600 dark:text-[#38BDF8]' : 'text-amber-500'}">${l.action_type === 'invest_buy' ? 'Buy' : 'Sell'}</td>
+                      <td class="py-1.5 pr-3 text-right tabular-nums">${l.quantity} g</td>
+                      <td class="py-1.5 pr-3 text-right tabular-nums">${moneySpan(l.amount)}</td>
+                      <td class="py-1.5 pr-3 text-right tabular-nums">₹${l.rate_per_gram.toFixed(2)}/g</td>
+                      <td class="py-1.5 text-slate-500 dark:text-[#94A3B8]">${esc(l.wallet_name)}</td>
+                    </tr>`
+                    )
+                    .join('')}
+                </tbody>
+              </table>
+            </div>`;
+
+      $('#inv-silver-card').innerHTML = `
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="px-2.5 py-0.5 rounded-full bg-slate-200/80 dark:bg-white/10 border border-slate-300/60 dark:border-white/25 text-[11px] font-bold silver-text">SILVER</span>
+              <h3 class="text-base font-bold silver-text">Silver Holdings (Personal)</h3>
+            </div>
+            <p class="text-xs text-slate-500 dark:text-[#94A3B8] mt-0.5">Weighted Avg Buy Rate: ₹${silver.avg_buy_price.toFixed(2)}/g</p>
+          </div>
+          <form id="silver-spot-form" class="flex items-center gap-2">
+            <label class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Spot Price (₹/g):</label>
+            <input id="silver-spot-input" type="number" step="0.01" min="0" value="${silver.current_price}"
+              class="w-28 px-2.5 py-1.5 rounded-xl border text-xs sm:text-sm font-semibold text-right tabular-nums" />
+            <button type="submit" class="px-3 py-1.5 rounded-xl glass-btn-primary text-xs font-semibold">Update</button>
+          </form>
+        </div>
+
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
+          <div class="glass-subcard p-3 rounded-xl">
+            <div class="text-[11px] text-slate-500 dark:text-[#94A3B8]">Total Grams Held</div>
+            <div class="text-sm sm:text-base font-bold mt-0.5 tabular-nums">${silver.quantity} g</div>
+          </div>
+          <div class="glass-subcard p-3 rounded-xl">
+            <div class="text-[11px] text-slate-500 dark:text-[#94A3B8]">Invested Cost</div>
+            <div class="text-sm sm:text-base font-bold mt-0.5">${moneySpan(silver.invested_cost)}</div>
+          </div>
+          <div class="glass-subcard p-3 rounded-xl">
+            <div class="text-[11px] text-slate-500 dark:text-[#94A3B8]">Current Value</div>
+            <div class="text-sm sm:text-base font-bold mt-0.5">${moneySpan(silver.current_value, 'text-sky-600 dark:text-[#38BDF8]')}</div>
+          </div>
+          <div class="glass-subcard p-3 rounded-xl">
+            <div class="text-[11px] text-slate-500 dark:text-[#94A3B8]">Silver P&amp;L</div>
+            <div class="text-sm sm:text-base font-bold mt-0.5">${moneySpan(silver.unrealized_pnl, sPnlCls, true)} <span class="text-[11px] ${sPnlCls}">(${silver.unrealized_pnl_pct.toFixed(1)}%)</span></div>
+          </div>
+        </div>
+
+        <div class="pt-2 border-t border-slate-200/70 dark:border-white/[0.07]">
+          <div class="text-xs font-semibold text-slate-500 dark:text-[#94A3B8] mb-2">Silver Activity Log</div>
+          ${logsHtml}
+        </div>`;
+
+      $('#silver-spot-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const price = round2(parseFloat($('#silver-spot-input').value) || 0);
+        try {
+          await api(`/api/assets/${silver.id}/price`, { method: 'PATCH', body: { current_price: price } });
+          await refreshAll();
+          showToast('Silver spot price updated');
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      });
+    }
+
+    const tbody = $('#inv-mf-tbody');
+    if (mf_stocks.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="8" class="px-4 py-6 text-center text-xs text-slate-400 dark:text-[#94A3B8]">No Mutual Funds or Stocks added yet. Use "Invest / Redeem" on Home.</td></tr>`;
+    } else {
+      tbody.innerHTML = mf_stocks
+        .map((a) => {
+          const pCls = a.unrealized_pnl >= 0 ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]';
+          return `
+            <tr class="glass-table-row transition">
+              <td class="px-4 py-3 font-semibold">${esc(a.name)}</td>
+              <td class="px-3 py-3 text-xs text-slate-500 dark:text-[#94A3B8]">${esc(a.asset_type)}</td>
+              <td class="px-3 py-3 text-right tabular-nums">${a.quantity}</td>
+              <td class="px-3 py-3 text-right tabular-nums">₹${a.avg_buy_price.toFixed(2)}</td>
+              <td class="px-3 py-3 text-right">${moneySpan(a.invested_cost)}</td>
+              <td class="px-3 py-3 text-right">
+                <div class="inline-flex items-center gap-1">
+                  <input type="number" step="0.01" min="0" value="${a.current_price}" data-asset-price-input="${a.id}"
+                    class="w-20 px-2 py-1 rounded-lg border text-xs text-right tabular-nums" />
+                  <button type="button" data-save-asset-price="${a.id}" class="px-2 py-1 rounded-lg glass-btn-primary text-[11px] font-semibold">Save</button>
+                </div>
+              </td>
+              <td class="px-3 py-3 text-right">${moneySpan(a.current_value, 'font-semibold')}</td>
+              <td class="px-4 py-3 text-right ${pCls} font-semibold tabular-nums">
+                ${moneySpan(a.unrealized_pnl, '', true)} <span class="text-[11px]">(${a.unrealized_pnl_pct.toFixed(1)}%)</span>
+              </td>
+            </tr>`;
+        })
+        .join('');
+    }
+  }
+
+  document.addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-save-asset-price]');
+    if (!btn) return;
+    const aid = Number(btn.dataset.saveAssetPrice);
+    const inp = $(`[data-asset-price-input="${aid}"]`);
+    if (!inp) return;
+    try {
+      await api(`/api/assets/${aid}/price`, {
+        method: 'PATCH',
+        body: { current_price: round2(parseFloat(inp.value) || 0) },
+      });
+      await refreshAll();
+      showToast('Price / NAV updated');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // SCREEN 3B: SAVINGS & RESERVES (Strictly Isolated)
+  // -------------------------------------------------------------------------
+  function renderReservesScreen() {
+    const overview = state.reserves;
+    if (!overview) return;
+    const { summary, reserves, entries } = overview;
+
+    const barPct = summary.total_target > 0 ? Math.min(100, Math.max(0, summary.overall_pct)) : 0;
+    const remTotal = round2(Math.max(0, summary.total_target - summary.total_reserved));
+
+    $('#reserves-summary-strip').innerHTML = `
+      <div class="glass-card p-4 sm:p-5 bg-gradient-to-br from-emerald-500/20 via-sky-500/10 to-transparent border-emerald-400/35 flex flex-col justify-between gap-2">
+        <div>
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-medium text-emerald-700 dark:text-[#10B981]">Total Reserved Funds</span>
+            <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/25 text-emerald-700 dark:text-[#10B981]">Excluded from Net Worth</span>
+          </div>
+          <div class="text-2xl sm:text-3xl font-bold mt-1.5 text-slate-900 dark:text-[#F8FAFC]">${moneySpan(summary.total_reserved)}</div>
+        </div>
+        <div class="text-xs text-slate-500 dark:text-[#94A3B8]">Across ${summary.goal_count} active goal(s) / sinking fund(s)</div>
+      </div>
+
+      <div class="glass-card p-4 sm:p-5 flex flex-col justify-between gap-3">
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <div class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Total Target Amount &amp; Overall Progress</div>
+            <div class="text-xl sm:text-2xl font-bold mt-1 text-sky-600 dark:text-[#38BDF8]">
+              ${summary.total_target > 0 ? moneySpan(summary.total_target) : '<span class="text-slate-400 dark:text-[#94A3B8] text-base">No targets set</span>'}
+            </div>
+          </div>
+          <span class="px-2.5 py-1 rounded-full glass-pill-active text-xs font-bold tabular-nums">
+            ${summary.total_target > 0 ? `${summary.overall_pct.toFixed(1)}%` : 'Open'}
+          </span>
+        </div>
+        <div class="space-y-1.5">
+          <div class="w-full h-2 rounded-full bg-slate-200/70 dark:bg-white/10 overflow-hidden">
+            <div class="h-full rounded-full bg-gradient-to-r from-[#10B981] to-[#38BDF8] transition-all duration-300" style="width:${barPct}%"></div>
+          </div>
+          <div class="flex items-center justify-between text-[11px] text-slate-500 dark:text-[#94A3B8]">
+            <span>${summary.total_target > 0 ? `Remaining: ${fmtINR(remTotal)}` : 'Set target amounts on goals to track progress'}</span>
+            <span>${summary.total_target > 0 ? `${fmtINR(summary.total_reserved)} / ${fmtINR(summary.total_target)}` : ''}</span>
+          </div>
+        </div>
+      </div>`;
+
+    const grid = $('#reserves-goals-grid');
+    if (reserves.length === 0) {
+      grid.innerHTML = `
+        <div class="md:col-span-2 lg:col-span-3 glass-card p-8 text-center space-y-3">
+          <div class="text-sm font-semibold">No Savings Goals or Reserves yet</div>
+          <p class="text-xs text-slate-500 dark:text-[#94A3B8] max-w-md mx-auto">
+            Create separate sinking funds like Travel Fund, Emergency Reserve, or Gadget Upgrade. All balances here stay completely separate from your bank accounts and Net Worth.
+          </p>
+          <button type="button" id="reserves-empty-new-btn" class="px-4 py-2 rounded-xl glass-btn-primary text-xs font-semibold">
+            + New Goal / Reserve
+          </button>
+        </div>`;
+      $('#reserves-empty-new-btn')?.addEventListener('click', () => openReserveGoalModal(null));
+    } else {
+      grid.innerHTML = reserves
+        .map((r) => {
+          const hasTarget = r.target_amount > 0;
+          const pctWidth = hasTarget ? Math.min(100, Math.max(0, r.progress_pct)) : 0;
+          const completed = hasTarget && r.current_amount >= r.target_amount - 0.005;
+          return `
+            <div class="glass-card glass-card-interactive p-4 sm:p-5 flex flex-col justify-between gap-3.5">
+              <div class="space-y-3">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="min-w-0">
+                    <h4 class="text-sm sm:text-base font-bold truncate">${esc(r.name)}</h4>
+                    ${r.target_date ? `<div class="text-[11px] text-sky-600 dark:text-[#38BDF8] font-medium mt-0.5">Target Date: ${esc(fmtShortDate(r.target_date))} (${esc(r.target_date)})</div>` : ''}
+                  </div>
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                    completed
+                      ? 'bg-emerald-500/20 border border-emerald-400/40 text-emerald-700 dark:text-[#10B981]'
+                      : hasTarget
+                      ? 'glass-pill-active'
+                      : 'bg-slate-500/15 border border-white/10 text-slate-600 dark:text-[#94A3B8]'
+                  }">
+                    ${completed ? 'Funded ✓' : hasTarget ? `${r.progress_pct.toFixed(1)}%` : 'Open Fund'}
+                  </span>
+                </div>
+
+                <div class="grid grid-cols-3 gap-2 text-[11px]">
+                  <div class="glass-subcard p-2.5 rounded-xl">
+                    <div class="text-slate-500 dark:text-[#94A3B8]">Saved</div>
+                    <div class="text-xs sm:text-sm font-bold mt-0.5 text-emerald-600 dark:text-[#10B981]">${moneySpan(r.current_amount)}</div>
+                  </div>
+                  <div class="glass-subcard p-2.5 rounded-xl">
+                    <div class="text-slate-500 dark:text-[#94A3B8]">Target</div>
+                    <div class="text-xs sm:text-sm font-bold mt-0.5">${hasTarget ? moneySpan(r.target_amount) : '<span class="text-slate-400 dark:text-[#94A3B8] font-normal">None</span>'}</div>
+                  </div>
+                  <div class="glass-subcard p-2.5 rounded-xl">
+                    <div class="text-slate-500 dark:text-[#94A3B8]">Remaining</div>
+                    <div class="text-xs sm:text-sm font-bold mt-0.5 text-sky-600 dark:text-[#38BDF8]">${hasTarget ? moneySpan(r.remaining_amount) : '<span class="text-slate-400 dark:text-[#94A3B8] font-normal">—</span>'}</div>
+                  </div>
+                </div>
+
+                ${
+                  hasTarget
+                    ? `<div class="w-full h-2 rounded-full bg-slate-200/70 dark:bg-white/10 overflow-hidden">
+                        <div class="h-full rounded-full ${completed ? 'bg-[#10B981]' : 'bg-gradient-to-r from-[#10B981] to-[#38BDF8]'} transition-all duration-300" style="width:${pctWidth}%"></div>
+                      </div>`
+                    : ''
+                }
+                ${r.notes ? `<p class="text-xs text-slate-500 dark:text-[#94A3B8] line-clamp-2">${esc(r.notes)}</p>` : ''}
+              </div>
+
+              <div class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-900/10 dark:border-white/[0.08]">
+                <button type="button" data-res-deposit="${r.id}" class="flex-1 px-2.5 py-1.5 rounded-xl glass-btn-emerald text-[11px] font-semibold">
+                  + Deposit
+                </button>
+                <button type="button" data-res-withdraw="${r.id}" ${r.current_amount <= 0 ? 'disabled' : ''}
+                  class="flex-1 px-2.5 py-1.5 rounded-xl glass-btn-rose disabled:opacity-40 disabled:cursor-not-allowed text-[11px] font-semibold">
+                  Withdraw
+                </button>
+                <button type="button" data-res-edit="${r.id}" class="px-2.5 py-1.5 rounded-xl glass-btn-ghost text-[11px] font-semibold">
+                  Edit
+                </button>
+                <button type="button" data-res-delete="${r.id}" class="px-2.5 py-1.5 rounded-xl glass-btn-ghost text-rose-600 dark:text-[#F43F5E] text-[11px] font-semibold">
+                  Delete
+                </button>
+              </div>
+            </div>`;
+        })
+        .join('');
+    }
+
+    $('#reserves-log-count').textContent = `${entries.length} entr${entries.length === 1 ? 'y' : 'ies'}`;
+    const tbody = $('#reserves-log-tbody');
+    if (entries.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="6" class="px-4 py-6 text-center text-xs text-slate-400 dark:text-[#94A3B8]">No reserve deposits or withdrawals yet.</td></tr>`;
+    } else {
+      tbody.innerHTML = entries
+        .map((en) => {
+          const isDep = en.entry_type === 'deposit';
+          const badgeCls = isDep
+            ? 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/25'
+            : 'bg-rose-500/15 text-rose-700 dark:text-[#F43F5E] border border-rose-500/25';
+          const amtCls = isDep ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]';
+          return `
+            <tr class="glass-table-row">
+              <td class="px-4 py-2.5 whitespace-nowrap">${esc(en.date)}</td>
+              <td class="px-3 py-2.5 font-semibold">${esc(en.reserve_name)}</td>
+              <td class="px-3 py-2.5">
+                <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${badgeCls}">${isDep ? 'Deposit' : 'Withdrawal'}</span>
+              </td>
+              <td class="px-3 py-2.5 text-right font-bold ${amtCls}">${moneySpan(isDep ? en.amount : -en.amount, '', true)}</td>
+              <td class="px-3 py-2.5 text-xs text-slate-500 dark:text-[#94A3B8]">${esc(en.note || '—')}</td>
+              <td class="px-4 py-2.5 text-right">
+                <button type="button" data-del-res-entry="${en.id}" class="px-2 py-1 rounded-lg glass-btn-rose text-[11px] font-semibold">Delete</button>
+              </td>
+            </tr>`;
+        })
+        .join('');
+    }
+  }
+
+  function openReserveGoalModal(reserve = null) {
+    const isEdit = Boolean(reserve);
+    $('#rgm-id').value = isEdit ? String(reserve.id) : '';
+    $('#rgm-title').textContent = isEdit ? `Edit Goal: ${reserve.name}` : 'New Goal / Reserve';
+    $('#rgm-submit-btn').textContent = isEdit ? 'Save Changes' : 'Create Goal';
+    $('#rgm-name').value = isEdit ? reserve.name : '';
+    $('#rgm-target').value = isEdit ? String(reserve.target_amount || 0) : '0';
+    $('#rgm-initial').value = '0';
+    $('#rgm-initial-wrap').classList.toggle('hidden', isEdit);
+    $('#rgm-date').value = isEdit ? reserve.target_date || '' : '';
+    $('#rgm-notes').value = isEdit ? reserve.notes || '' : '';
+    $('#reserve-goal-modal').classList.remove('hidden');
+    $('#rgm-name').focus();
+  }
+
+  function openReserveEntryModal(reserve, entryType = 'withdrawal') {
+    const isDep = entryType === 'deposit';
+    $('#rem-reserve-id').value = String(reserve.id);
+    $('#rem-entry-type').value = entryType;
+    $('#rem-title').textContent = isDep ? `Deposit to ${reserve.name}` : `Withdraw / Spend from ${reserve.name}`;
+    $('#rem-subtitle').textContent = `Available reserve balance: ${fmtINR(reserve.current_amount)} (isolated from main wallets)`;
+    $('#rem-date').value = todayISO();
+    $('#rem-amount').value = '';
+    if (!isDep) {
+      $('#rem-amount').max = String(reserve.current_amount);
+      $('#rem-max-hint').textContent = `Max withdrawable: ${fmtINR(reserve.current_amount)}`;
+    } else {
+      $('#rem-amount').removeAttribute('max');
+      $('#rem-max-hint').textContent = 'Adds only to this reserve goal (does not affect Bank/Cash balances).';
+    }
+    $('#rem-note').value = '';
+    const subBtn = $('#rem-submit-btn');
+    subBtn.textContent = isDep ? 'Add Deposit' : 'Confirm Withdrawal';
+    subBtn.className = isDep
+      ? 'px-5 py-2 rounded-xl glass-btn-emerald text-xs sm:text-sm font-semibold'
+      : 'px-5 py-2 rounded-xl glass-btn-rose text-xs sm:text-sm font-semibold';
+    $('#reserve-entry-modal').classList.remove('hidden');
+    $('#rem-amount').focus();
+  }
+
+  $('#reserves-new-btn').addEventListener('click', () => openReserveGoalModal(null));
+  $('#rgm-close-btn').addEventListener('click', () => $('#reserve-goal-modal').classList.add('hidden'));
+  $('#rgm-cancel-btn').addEventListener('click', () => $('#reserve-goal-modal').classList.add('hidden'));
+  $('#rem-close-btn').addEventListener('click', () => $('#reserve-entry-modal').classList.add('hidden'));
+  $('#rem-cancel-btn').addEventListener('click', () => $('#reserve-entry-modal').classList.add('hidden'));
+
+  $('#rgm-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const rid = $('#rgm-id').value;
+    const body = {
+      name: $('#rgm-name').value.trim(),
+      target_amount: round2(parseFloat($('#rgm-target').value) || 0),
+      target_date: $('#rgm-date').value || '',
+      notes: $('#rgm-notes').value.trim(),
+    };
+    try {
+      if (rid) {
+        await api(`/api/reserves/${rid}`, { method: 'PUT', body });
+        showToast('Goal / Reserve updated');
+      } else {
+        body.initial_amount = round2(parseFloat($('#rgm-initial').value) || 0);
+        await api('/api/reserves', { method: 'POST', body });
+        showToast('Goal / Reserve created');
+      }
+      $('#reserve-goal-modal').classList.add('hidden');
+      await refreshAll();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  $('#rem-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const rid = $('#rem-reserve-id').value;
+    const entryType = $('#rem-entry-type').value;
+    const payload = {
+      date: $('#rem-date').value,
+      entry_type: entryType,
+      amount: round2(parseFloat($('#rem-amount').value)),
+      note: $('#rem-note').value.trim(),
+    };
+    try {
+      await api(`/api/reserves/${rid}/entries`, { method: 'POST', body: payload });
+      $('#reserve-entry-modal').classList.add('hidden');
+      showToast(entryType === 'deposit' ? 'Deposit recorded in Reserve' : 'Withdrawal recorded from Reserve');
+      await refreshAll();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  document.addEventListener('click', async (e) => {
+    const depBtn = e.target.closest('[data-res-deposit]');
+    if (depBtn) {
+      const r = state.reserves?.reserves.find((x) => x.id === Number(depBtn.dataset.resDeposit));
+      if (r) openReserveEntryModal(r, 'deposit');
+      return;
+    }
+    const wdBtn = e.target.closest('[data-res-withdraw]');
+    if (wdBtn) {
+      const r = state.reserves?.reserves.find((x) => x.id === Number(wdBtn.dataset.resWithdraw));
+      if (r) openReserveEntryModal(r, 'withdrawal');
+      return;
+    }
+    const editBtn = e.target.closest('[data-res-edit]');
+    if (editBtn) {
+      const r = state.reserves?.reserves.find((x) => x.id === Number(editBtn.dataset.resEdit));
+      if (r) openReserveGoalModal(r);
+      return;
+    }
+    const delBtn = e.target.closest('[data-res-delete]');
+    if (delBtn) {
+      const r = state.reserves?.reserves.find((x) => x.id === Number(delBtn.dataset.resDelete));
+      if (!r) return;
+      if (!confirm(`Delete goal "${r.name}" and all its reserve activity entries? (Main bank/wallet balances remain unchanged.)`)) return;
+      try {
+        await api(`/api/reserves/${r.id}`, { method: 'DELETE' });
+        showToast('Goal / Reserve deleted');
+        await refreshAll();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+      return;
+    }
+    const delEntryBtn = e.target.closest('[data-del-res-entry]');
+    if (delEntryBtn) {
+      const eid = Number(delEntryBtn.dataset.delResEntry);
+      if (!confirm('Delete this reserve entry? Only this Goal / Reserve balance will be adjusted.')) return;
+      try {
+        await api(`/api/reserves/entries/${eid}`, { method: 'DELETE' });
+        showToast('Reserve entry deleted');
+        await refreshAll();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // SCREEN 4: HISTORY
+  // -------------------------------------------------------------------------
+  function populateHistoryFilters() {
+    if (!state.meta) return;
+    const wSel = $('#hist-filter-wallet');
+    const prevW = wSel.value;
+    wSel.innerHTML =
+      `<option value="">All Wallets</option>` +
+      state.meta.all_wallets.map((w) => `<option value="${w.id}">${esc(w.name)}</option>`).join('');
+    wSel.value = prevW;
+
+    const pSel = $('#hist-filter-person');
+    const prevP = pSel.value;
+    pSel.innerHTML =
+      `<option value="">All People</option>` +
+      state.meta.all_people.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
+    pSel.value = prevP;
+
+    const cSel = $('#hist-filter-category');
+    const prevC = cSel.value;
+    const allCats = [
+      ...state.meta.categories.expense.map((c) => c.name),
+      ...state.meta.categories.income.map((c) => c.name),
+      'Lend',
+      'Borrow',
+      'Transfer',
+      'Invest (Silver)',
+      'Invest (Mutual Fund)',
+      'Invest (Stock)',
+    ];
+    const uniq = Array.from(new Set(allCats));
+    cSel.innerHTML =
+      `<option value="">All Categories</option>` +
+      uniq.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+    cSel.value = prevC;
+  }
+
+  async function loadHistory() {
+    const params = new URLSearchParams();
+    const search = $('#hist-search').value.trim();
+    const action = $('#hist-filter-action').value;
+    const wallet = $('#hist-filter-wallet').value;
+    const person = $('#hist-filter-person').value;
+    const cat = $('#hist-filter-category').value;
+    const splitsOnly = $('#hist-splits-only').checked;
+
+    if (search) params.set('search', search);
+    if (action && action !== 'reserve_allocation') params.set('action_type', action);
+    if (wallet) params.set('wallet_id', wallet);
+    if (person) params.set('person_id', person);
+    if (cat) params.set('category', cat);
+    if (splitsOnly) params.set('splits_only', 'true');
+
+    let txs = [];
+    if (action !== 'reserve_allocation') {
+      txs = await api(`/api/transactions?${params.toString()}`);
+    }
+
+    const canShowReserves = !wallet && !person && !cat && !splitsOnly && (!action || action === 'reserve_allocation');
+    if (canShowReserves) {
+      const resData = state.reserves || (await api('/api/reserves'));
+      const q = search.toLowerCase();
+      const resItems = (resData.entries || [])
+        .filter((en) => !q || en.reserve_name.toLowerCase().includes(q) || (en.note || '').toLowerCase().includes(q) || en.date.includes(q))
+        .map((en) => ({
+          _isReserveEntry: true,
+          id: en.id,
+          date: en.date,
+          action_type: 'reserve_allocation',
+          entry_type: en.entry_type,
+          reserve_name: en.reserve_name,
+          amount: en.amount,
+          note: en.note,
+        }));
+      txs = [...txs, ...resItems].sort((a, b) => {
+        if (a.date !== b.date) return b.date.localeCompare(a.date);
+        return b.id - a.id;
+      });
+    }
+
+    state.transactions = txs;
+    renderHistoryList();
+  }
+
+  function renderHistoryList() {
+    const el = $('#history-list');
+    if (!state.transactions.length) {
+      el.innerHTML = `<div class="glass-card p-8 text-center text-sm text-slate-400 dark:text-[#94A3B8]">No matching transactions found.</div>`;
+      return;
+    }
+
+    const badgeMap = {
+      expense: ['Expense', 'bg-rose-500/15 text-rose-700 dark:text-[#F43F5E] border border-rose-500/25'],
+      income: ['Income', 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/25'],
+      transfer: ['Transfer', 'bg-sky-500/15 text-sky-700 dark:text-[#38BDF8] border border-sky-500/25'],
+      invest_buy: ['Invest Buy', 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border border-cyan-500/25'],
+      invest_sell: ['Invest Sell', 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/25'],
+    };
+
+    el.innerHTML = state.transactions
+      .map((tx) => {
+        if (tx._isReserveEntry) {
+          const isDep = tx.entry_type === 'deposit';
+          const badgeLbl = isDep ? 'Reserve Allocation' : 'Reserve Withdrawal';
+          const badgeCls = isDep
+            ? 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/25'
+            : 'bg-rose-500/15 text-rose-700 dark:text-[#F43F5E] border border-rose-500/25';
+          const title = isDep ? `Allocated to ${tx.reserve_name}` : `Withdrawn from ${tx.reserve_name}`;
+          return `
+            <div class="glass-card glass-card-interactive p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div class="min-w-0">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${badgeCls}">${badgeLbl}</span>
+                  <span class="text-[10px] px-2 py-0.5 rounded-full bg-white/10 border border-white/15 text-slate-500 dark:text-[#94A3B8]">Excluded from Net Worth</span>
+                  <span class="text-xs text-slate-400 dark:text-[#94A3B8]">${esc(tx.date)}</span>
+                </div>
+                <div class="text-sm font-semibold mt-1">${esc(title)}</div>
+                ${tx.note ? `<div class="text-xs text-slate-500 dark:text-[#94A3B8] mt-0.5">${esc(tx.note)}</div>` : ''}
+              </div>
+              <div class="flex sm:flex-col items-center sm:items-end justify-between gap-2 shrink-0">
+                <div class="text-base font-bold ${isDep ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]'}">${moneySpan(tx.amount)}</div>
+                <div class="flex items-center gap-1.5">
+                  <button type="button" data-del-res-entry="${tx.id}" class="px-2.5 py-1 rounded-lg glass-btn-rose text-xs font-semibold">Delete</button>
+                </div>
+              </div>
+            </div>`;
+        }
+        let [label, bCls] = badgeMap[tx.action_type] || [tx.action_type, 'bg-slate-500/15 text-slate-700 dark:text-[#94A3B8]'];
+        let title = '';
+        if (tx.action_type === 'expense') {
+          title = `${tx.category_name} • Paid by ${tx.paid_by_label}`;
+        } else if (tx.action_type === 'income') {
+          title = `${tx.category_name} → ${tx.wallet_name}`;
+        } else if (tx.action_type === 'transfer') {
+          if (tx.category_name === 'Lend') {
+            label = 'Lend';
+            bCls = 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/25';
+            title = `Lent to ${tx.to_name} via ${tx.from_name}`;
+          } else if (tx.category_name === 'Borrow') {
+            label = 'Borrow';
+            bCls = 'bg-purple-500/15 text-purple-800 dark:text-purple-300 border border-purple-500/25';
+            title = `Borrowed from ${tx.from_name} → ${tx.to_name}`;
+          } else {
+            title = `${tx.from_name} → ${tx.to_name}`;
+          }
+        } else if (tx.action_type === 'invest_buy') {
+          title = `Buy ${tx.quantity} ${tx.asset_type === 'Silver' ? 'g ' : ''}${tx.asset_name} via ${tx.wallet_name}`;
+        } else {
+          title = `Sell ${tx.quantity} ${tx.asset_type === 'Silver' ? 'g ' : ''}${tx.asset_name} → ${tx.wallet_name}`;
+        }
+
+        const splitPills = tx.is_split
+          ? `<div class="flex flex-wrap gap-1 mt-1.5">
+              <span class="text-[10px] px-2 py-0.5 rounded-full bg-sky-500/15 border border-sky-500/25 text-sky-700 dark:text-[#38BDF8] font-semibold">My share: ₹${tx.my_share.toFixed(2)}</span>
+              ${tx.splits
+                .map(
+                  (s) => `<span class="text-[10px] px-2 py-0.5 rounded-full bg-slate-200/70 dark:bg-white/[0.06] border border-slate-300/60 dark:border-white/10 text-slate-700 dark:text-[#CBD5E1]">${esc(s.person_name)}: ₹${s.share_amount.toFixed(2)}</span>`
+                )
+                .join('')}
+            </div>`
+          : '';
+
+        return `
+          <div class="glass-card glass-card-interactive p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${bCls}">${label}</span>
+                ${tx.is_split ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-violet-500/15 border border-violet-500/25 text-violet-700 dark:text-violet-300">Split</span>` : ''}
+                <span class="text-xs text-slate-400 dark:text-[#94A3B8]">${esc(tx.date)}</span>
+              </div>
+              <div class="text-sm font-semibold mt-1">${esc(title)}</div>
+              ${tx.note ? `<div class="text-xs text-slate-500 dark:text-[#94A3B8] mt-0.5">${esc(tx.note)}</div>` : ''}
+              ${splitPills}
+            </div>
+            <div class="flex sm:flex-col items-center sm:items-end justify-between gap-2 shrink-0">
+              <div class="text-base font-bold">${moneySpan(tx.amount)}</div>
+              <div class="flex items-center gap-1.5">
+                <button type="button" data-edit-tx="${tx.id}" class="px-2.5 py-1 rounded-lg glass-btn-ghost text-xs font-semibold">Edit</button>
+                <button type="button" data-delete-tx="${tx.id}" class="px-2.5 py-1 rounded-lg glass-btn-rose text-xs font-semibold">Delete</button>
+              </div>
+            </div>
+          </div>`;
+      })
+      .join('');
+  }
+
+  ['#hist-search', '#hist-filter-action', '#hist-filter-wallet', '#hist-filter-person', '#hist-filter-category', '#hist-splits-only'].forEach((sel) => {
+    $(sel).addEventListener(sel === '#hist-search' ? 'input' : 'change', () => loadHistory());
+  });
+
+  document.addEventListener('click', async (e) => {
+    const delBtn = e.target.closest('[data-delete-tx]');
+    if (delBtn) {
+      const id = Number(delBtn.dataset.deleteTx);
+      if (!confirm('Delete this transaction? All affected wallet balances, friend dues, and investments will recalculate cleanly.')) return;
+      try {
+        await api(`/api/transactions/${id}`, { method: 'DELETE' });
+        showToast('Transaction deleted');
+        await refreshAll();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+      return;
+    }
+
+    const editBtn = e.target.closest('[data-edit-tx]');
+    if (editBtn) {
+      const id = Number(editBtn.dataset.editTx);
+      try {
+        const tx = await api(`/api/transactions/${id}`);
+        $('#edit-tx-modal').classList.remove('hidden');
+        renderTransactionForm($('#etm-body'), {
+          mode: 'edit',
+          tx,
+          onCancel: () => $('#edit-tx-modal').classList.add('hidden'),
+          onSuccess: async () => {
+            $('#edit-tx-modal').classList.add('hidden');
+            await refreshAll();
+          },
+        });
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    }
+  });
+
+  $('#etm-close-btn').addEventListener('click', () => $('#edit-tx-modal').classList.add('hidden'));
+
+  // -------------------------------------------------------------------------
+  // SCREEN 5: SETTINGS
+  // -------------------------------------------------------------------------
+  const SETTINGS_PANEL_TITLES = {
+    profile: 'Profile & Security',
+    appearance: 'Appearance & Privacy',
+    wallets: 'Manage Wallets & Bank Accounts',
+    people: 'Manage Friends & Family',
+    groups: 'Quick-Split Groups',
+    categories: 'Manage Categories',
+    backup: 'Data Backup & Export',
+  };
+
+  function syncSettingsView() {
+    const active = state.settingsPanel;
+    const menuEl = $('#settings-menu');
+    const detailEl = $('#settings-detail-wrap');
+    if (!active) {
+      menuEl.classList.remove('hidden');
+      detailEl.classList.add('hidden');
+      return;
+    }
+    menuEl.classList.add('hidden');
+    detailEl.classList.remove('hidden');
+    $('#settings-detail-title').textContent = SETTINGS_PANEL_TITLES[active] || 'Settings';
+    $$('.settings-panel').forEach((p) => {
+      p.classList.toggle('hidden', p.dataset.settingsPanel !== active);
+    });
+  }
+
+  $$('[data-settings-open]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.settingsPanel = btn.dataset.settingsOpen;
+      syncSettingsView();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  });
+
+  $('#settings-back-btn').addEventListener('click', () => {
+    state.settingsPanel = null;
+    syncSettingsView();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+
+  function renderSettingsScreen() {
+    if (!state.meta) return;
+    const uid = state.userId || 'admin';
+    const initial = uid.charAt(0).toUpperCase() || 'A';
+    $('#settings-profile-avatar').textContent = initial;
+    $('#settings-detail-avatar').textContent = initial;
+    $('#settings-profile-name').textContent = `@${uid}`;
+    $('#settings-sub-profile').textContent = `@${uid} • ${state.lockEnabled ? 'Lock Enabled' : 'Lock Disabled'}`;
+    const themeName = state.theme.charAt(0).toUpperCase() + state.theme.slice(1);
+    $('#settings-sub-appearance').textContent = `Theme: ${themeName} • Privacy Blur: ${state.privacyBlur ? 'On' : 'Off'}`;
+    const activeW = state.meta.wallets.length;
+    const archW = state.meta.all_wallets.length - activeW;
+    $('#settings-sub-wallets').textContent = `${activeW} active${archW > 0 ? ` • ${archW} archived` : ''}`;
+    const activeP = state.meta.people.length;
+    const archP = state.meta.all_people.length - activeP;
+    $('#settings-sub-people').textContent = `${activeP} contacts${archP > 0 ? ` • ${archP} archived` : ''}`;
+    $('#settings-sub-groups').textContent = `${state.meta.split_groups.length} preset group(s)`;
+    $('#settings-sub-categories').textContent = `${state.meta.categories.expense.length} expense • ${state.meta.categories.income.length} income`;
+    $('#settings-origin-url').textContent = window.location.origin;
+
+    $('#settings-lock-toggle').checked = state.lockEnabled;
+    $('#settings-privacy-toggle').checked = state.privacyBlur;
+    $('#cp-user-id').value = uid;
+    syncSettingsView();
+
+    // Wallets
+    const walletTypeLabels = { bank: 'Bank', cash: 'Cash', credit_card: 'Credit Card' };
+    $('#settings-wallets-list').innerHTML = state.meta.all_wallets
+      .map((w) => {
+        const isCard = w.wallet_type === 'credit_card';
+        const cc = w.credit_card;
+        const typeLabel = walletTypeLabels[w.wallet_type] || w.wallet_type;
+
+        if (isCard) {
+          const totalLim = cc ? cc.credit_limit : Number(w.credit_limit || 0);
+          const remLim = cc && cc.available_limit !== null ? fmtINR(cc.available_limit) : totalLim > 0 ? fmtINR(Math.max(0, totalLim + w.balance)) : 'Not set';
+          const billedAmt = cc ? cc.billed_due : Math.max(0, -w.balance);
+          const unbilledAmt = cc ? cc.unbilled_amount : 0;
+          const remText = cc ? cc.reminder_text : `Bill Day ${w.billing_day || 16} • Due +${w.due_days || 19} days`;
+
+          return `
+          <div class="glass-subcard p-3.5 rounded-xl space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div class="flex items-center gap-2">
+                  <span class="text-xs sm:text-sm font-bold">${esc(w.name)}</span>
+                  <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-rose-500/15 border border-rose-500/25 text-rose-700 dark:text-[#F43F5E]">${typeLabel}</span>
+                  ${w.is_archived ? '<span class="text-[10px] text-amber-500 font-semibold">(Archived)</span>' : ''}
+                </div>
+                <div class="text-[11px] text-sky-600 dark:text-[#38BDF8] mt-0.5 font-medium">${esc(remText)}</div>
+              </div>
+              <div class="flex items-center gap-2">
+                <button type="button" data-save-w-open="${w.id}" class="px-3 py-1.5 rounded-lg glass-btn-primary text-xs font-semibold">Save</button>
+                <button type="button" data-toggle-w-arch="${w.id}" data-arch-state="${w.is_archived ? '1' : '0'}" class="px-2.5 py-1.5 rounded-lg glass-btn-ghost text-xs font-semibold">
+                  ${w.is_archived ? 'Restore' : 'Archive'}
+                </button>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+              <div class="glass-subcard px-2.5 py-1.5 rounded-lg">
+                <div class="text-slate-500 dark:text-[#94A3B8]">Total Limit</div>
+                <div class="font-bold tabular-nums">${totalLim > 0 ? fmtINR(totalLim) : 'Not set'}</div>
+              </div>
+              <div class="glass-subcard px-2.5 py-1.5 rounded-lg">
+                <div class="text-slate-500 dark:text-[#94A3B8]">Remaining Limit</div>
+                <div class="font-bold text-emerald-600 dark:text-[#10B981] tabular-nums">${remLim}</div>
+              </div>
+              <div class="glass-subcard px-2.5 py-1.5 rounded-lg">
+                <div class="text-slate-500 dark:text-[#94A3B8]">Billed Amount</div>
+                <div class="font-bold ${billedAmt > 0 ? 'text-rose-600 dark:text-[#F43F5E]' : ''} tabular-nums">${fmtINR(billedAmt)}</div>
+              </div>
+              <div class="glass-subcard px-2.5 py-1.5 rounded-lg">
+                <div class="text-slate-500 dark:text-[#94A3B8]">Unbilled Amount</div>
+                <div class="font-bold tabular-nums">${fmtINR(unbilledAmt)}</div>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-1">
+              <div>
+                <label class="block text-[10px] text-slate-500 dark:text-[#94A3B8] mb-1">Total Limit (₹)</label>
+                <input type="number" step="100" min="0" value="${w.credit_limit || 0}" data-w-limit="${w.id}"
+                  class="w-full px-2.5 py-1.5 rounded-lg border text-xs text-right tabular-nums" />
+              </div>
+              <div>
+                <label class="block text-[10px] text-slate-500 dark:text-[#94A3B8] mb-1">Prev. Billed Due (₹)</label>
+                <input type="number" step="0.01" min="0" value="${w.opening_billed ?? (w.opening_balance < 0 ? -w.opening_balance : 0)}" data-w-obilled="${w.id}"
+                  class="w-full px-2.5 py-1.5 rounded-lg border text-xs text-right tabular-nums" />
+              </div>
+              <div>
+                <label class="block text-[10px] text-slate-500 dark:text-[#94A3B8] mb-1">Prev. Unbilled (₹)</label>
+                <input type="number" step="0.01" min="0" value="${w.opening_unbilled ?? 0}" data-w-ounbilled="${w.id}"
+                  class="w-full px-2.5 py-1.5 rounded-lg border text-xs text-right tabular-nums" />
+              </div>
+              <div>
+                <label class="block text-[10px] text-slate-500 dark:text-[#94A3B8] mb-1">Bill Day (1–31)</label>
+                <input type="number" min="1" max="31" value="${w.billing_day || 16}" data-w-bday="${w.id}"
+                  class="w-full px-2.5 py-1.5 rounded-lg border text-xs text-right tabular-nums" />
+              </div>
+              <div>
+                <label class="block text-[10px] text-slate-500 dark:text-[#94A3B8] mb-1">Due Days After Bill</label>
+                <input type="number" min="1" max="60" value="${w.due_days || 19}" data-w-ddays="${w.id}"
+                  class="w-full px-2.5 py-1.5 rounded-lg border text-xs text-right tabular-nums" />
+              </div>
+            </div>
+          </div>`;
+        }
+
+        return `
+        <div class="glass-subcard p-3 rounded-xl flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div class="text-xs sm:text-sm font-bold">${esc(w.name)} ${w.is_archived ? '<span class="text-[10px] text-amber-500">(Archived)</span>' : ''}</div>
+            <div class="text-[11px] text-slate-500 dark:text-[#94A3B8]">${esc(typeLabel)} • ${esc(w.description)} • Balance: ${fmtINR(w.balance)}</div>
+          </div>
+          <div class="flex items-center gap-2">
+            <label class="text-[11px] text-slate-500 dark:text-[#94A3B8]">Opening ₹:</label>
+            <input type="number" step="0.01" value="${w.opening_balance}" data-w-open="${w.id}"
+              class="w-24 px-2 py-1 rounded-lg border text-xs text-right tabular-nums" />
+            <button type="button" data-save-w-open="${w.id}" class="px-2.5 py-1 rounded-lg glass-btn-primary text-xs font-semibold">Save</button>
+            <button type="button" data-toggle-w-arch="${w.id}" data-arch-state="${w.is_archived ? '1' : '0'}" class="px-2.5 py-1 rounded-lg glass-btn-ghost text-xs font-semibold">
+              ${w.is_archived ? 'Restore' : 'Archive'}
+            </button>
+          </div>
+        </div>`;
+      })
+      .join('');
+
+    // People
+    $('#settings-people-list').innerHTML = state.meta.all_people
+      .map(
+        (p) => `
+        <div class="glass-subcard px-3 py-2 rounded-xl flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <span class="text-xs font-semibold">${esc(p.name)}</span>
+            ${p.is_archived ? '<span class="text-[10px] text-amber-500 ml-1">(Archived)</span>' : ''}
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button type="button" data-rename-person="${p.id}" data-cur-name="${esc(p.name)}" class="px-2 py-1 rounded-lg glass-btn-ghost text-[11px] font-semibold">Rename</button>
+            <button type="button" data-toggle-p-arch="${p.id}" data-arch-state="${p.is_archived ? '1' : '0'}" class="px-2 py-1 rounded-lg glass-btn-ghost text-[11px] font-semibold">
+              ${p.is_archived ? 'Restore' : 'Archive'}
+            </button>
+          </div>
+        </div>`
+      )
+      .join('');
+
+    // Groups
+    const peopleById = Object.fromEntries(state.meta.all_people.map((p) => [p.id, p.name]));
+    $('#settings-groups-list').innerHTML = state.meta.split_groups
+      .map(
+        (g) => `
+        <div class="glass-subcard px-3 py-2 rounded-xl flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <div class="text-xs font-bold">${esc(g.name)}</div>
+            <div class="text-[11px] text-slate-400 dark:text-[#94A3B8] truncate">${g.member_ids.map((id) => esc(peopleById[id] || '')).filter(Boolean).join(', ') || 'No members'}</div>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button type="button" data-edit-group="${g.id}" class="px-2 py-1 rounded-lg glass-btn-ghost text-[11px] font-semibold">Edit</button>
+            <button type="button" data-delete-group="${g.id}" class="px-2 py-1 rounded-lg glass-btn-rose text-[11px] font-semibold">Delete</button>
+          </div>
+        </div>`
+      )
+      .join('');
+
+    $('#new-group-members-checks').innerHTML = state.meta.people
+      .map(
+        (p) => `
+        <label class="glass-subcard inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] cursor-pointer">
+          <input type="checkbox" value="${p.id}" class="new-grp-member-cb rounded text-[#38BDF8]" />
+          <span>${esc(p.name)}</span>
+        </label>`
+      )
+      .join('');
+    syncGroupFormMode();
+
+    // Categories
+    const renderCatRows = (cats) =>
+      cats
+        .map(
+          (c) => `
+          <div class="glass-subcard px-3 py-1.5 rounded-xl flex items-center justify-between gap-2 text-xs">
+            <span class="font-medium">${esc(c.name)}</span>
+            <div class="flex items-center gap-1.5">
+              <button type="button" data-rename-cat="${c.id}" data-cur-cat="${esc(c.name)}" class="px-2 py-0.5 rounded glass-btn-ghost text-[11px]">Rename</button>
+              <button type="button" data-delete-cat="${c.id}" class="px-2 py-0.5 rounded glass-btn-rose text-[11px]">Delete</button>
+            </div>
+          </div>`
+        )
+        .join('');
+
+    $('#settings-exp-cats').innerHTML = renderCatRows(state.meta.categories.expense);
+    $('#settings-inc-cats').innerHTML = renderCatRows(state.meta.categories.income);
+  }
+
+  // Theme selector
+  $$('.theme-opt-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const theme = btn.dataset.themeVal;
+      applyTheme(theme);
+      try {
+        await api('/api/settings/preferences', { method: 'PATCH', body: { theme } });
+      } catch (_) {}
+    });
+  });
+
+  $('#settings-privacy-toggle').addEventListener('change', async (e) => {
+    const privacy_blur = e.target.checked;
+    applyPrivacyBlur(privacy_blur);
+    try {
+      await api('/api/settings/preferences', { method: 'PATCH', body: { privacy_blur } });
+    } catch (_) {}
+  });
+
+  $('#settings-lock-toggle').addEventListener('change', async (e) => {
+    const lock_enabled = e.target.checked;
+    try {
+      await api('/api/settings/preferences', { method: 'PATCH', body: { lock_enabled } });
+      state.lockEnabled = lock_enabled;
+      showToast(lock_enabled ? 'App lock enabled' : 'App lock disabled');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  $('#change-password-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const newUid = $('#cp-user-id').value.trim();
+    const newPwd = $('#cp-new').value;
+    try {
+      const res = await api('/api/auth/change-password', {
+        method: 'POST',
+        body: {
+          current_password: $('#cp-current').value,
+          new_user_id: newUid || null,
+          new_password: newPwd || null,
+        },
+      });
+      if (res.user_id) state.userId = res.user_id;
+      $('#cp-current').value = '';
+      $('#cp-new').value = '';
+      state.defaultPinChanged = true;
+      $('#pin-warning-pill').classList.add('hidden');
+      $('#header-user-badge').textContent = `@${state.userId}`;
+      showToast('Login credentials updated');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  // Add Wallet
+  $('#new-wallet-type').addEventListener('change', (e) => {
+    $('#new-wallet-cc-fields').classList.toggle('hidden', e.target.value !== 'credit_card');
+  });
+
+  $('#settings-add-wallet-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const wtype = $('#new-wallet-type').value;
+    try {
+      await api('/api/wallets', {
+        method: 'POST',
+        body: {
+          name: $('#new-wallet-name').value.trim(),
+          wallet_type: wtype,
+          description: $('#new-wallet-desc').value.trim(),
+          opening_balance: round2(parseFloat($('#new-wallet-opening').value) || 0),
+          credit_limit: wtype === 'credit_card' ? round2(parseFloat($('#new-wallet-limit').value) || 0) : 0,
+          billing_day: wtype === 'credit_card' ? Number($('#new-wallet-bday').value || 16) : 16,
+          due_days: wtype === 'credit_card' ? Number($('#new-wallet-ddays').value || 19) : 19,
+        },
+      });
+      $('#new-wallet-name').value = '';
+      $('#new-wallet-desc').value = '';
+      $('#new-wallet-opening').value = '0';
+      await refreshAll();
+      showToast('Wallet added');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  // Add Person (Settings)
+  $('#settings-add-person-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api('/api/people', {
+        method: 'POST',
+        body: {
+          name: $('#new-person-name').value.trim(),
+          note: $('#new-person-note').value.trim(),
+        },
+      });
+      $('#new-person-name').value = '';
+      $('#new-person-note').value = '';
+      await refreshAll();
+      showToast('Person added');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  function syncGroupFormMode() {
+    const form = $('#settings-add-group-form');
+    const submitBtn = $('button[type="submit"]', form);
+    if (state.editingGroupId) {
+      const grp = state.meta?.split_groups.find((g) => g.id === state.editingGroupId);
+      if (grp) {
+        $('#new-group-name').value = grp.name;
+        const mset = new Set(grp.member_ids);
+        $$('.new-grp-member-cb').forEach((cb) => {
+          cb.checked = mset.has(Number(cb.value));
+        });
+        submitBtn.textContent = 'Save Group';
+        return;
+      }
+      state.editingGroupId = null;
+    }
+    submitBtn.textContent = '+ Create Group';
+  }
+
+  // Add / Edit Split Group
+  $('#settings-add-group-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const member_ids = $$('.new-grp-member-cb:checked').map((cb) => Number(cb.value));
+    try {
+      if (state.editingGroupId) {
+        await api(`/api/groups/${state.editingGroupId}`, {
+          method: 'PUT',
+          body: { name: $('#new-group-name').value.trim(), member_ids },
+        });
+        state.editingGroupId = null;
+        showToast('Quick-Split Group updated');
+      } else {
+        await api('/api/groups', {
+          method: 'POST',
+          body: { name: $('#new-group-name').value.trim(), member_ids },
+        });
+        showToast('Quick-Split Group created');
+      }
+      $('#new-group-name').value = '';
+      await refreshAll();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  // Add Categories
+  $('#add-exp-cat-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api('/api/categories', {
+        method: 'POST',
+        body: { name: $('#new-exp-cat-name').value.trim(), kind: 'expense' },
+      });
+      $('#new-exp-cat-name').value = '';
+      await refreshAll();
+      showToast('Expense category added');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  $('#add-inc-cat-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api('/api/categories', {
+        method: 'POST',
+        body: { name: $('#new-inc-cat-name').value.trim(), kind: 'income' },
+      });
+      $('#new-inc-cat-name').value = '';
+      await refreshAll();
+      showToast('Income category added');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  // Settings delegated clicks (wallets, people, groups, categories)
+  document.addEventListener('click', async (e) => {
+    const saveW = e.target.closest('[data-save-w-open]');
+    if (saveW) {
+      const wid = Number(saveW.dataset.saveWOpen);
+      const inp = $(`[data-w-open="${wid}"]`);
+      const limitInp = $(`[data-w-limit="${wid}"]`);
+      const obilledInp = $(`[data-w-obilled="${wid}"]`);
+      const ounbilledInp = $(`[data-w-ounbilled="${wid}"]`);
+      const bdayInp = $(`[data-w-bday="${wid}"]`);
+      const ddaysInp = $(`[data-w-ddays="${wid}"]`);
+      const body = {};
+      if (inp) body.opening_balance = round2(parseFloat(inp.value) || 0);
+      if (limitInp) body.credit_limit = round2(parseFloat(limitInp.value) || 0);
+      if (obilledInp) body.opening_billed = round2(parseFloat(obilledInp.value) || 0);
+      if (ounbilledInp) body.opening_unbilled = round2(parseFloat(ounbilledInp.value) || 0);
+      if (bdayInp) body.billing_day = Number(bdayInp.value || 16);
+      if (ddaysInp) body.due_days = Number(ddaysInp.value || 19);
+      try {
+        await api(`/api/wallets/${wid}`, { method: 'PATCH', body });
+        await refreshAll();
+        showToast('Wallet settings updated');
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+      return;
+    }
+
+    const archW = e.target.closest('[data-toggle-w-arch]');
+    if (archW) {
+      const wid = Number(archW.dataset.toggleWArch);
+      const isArch = archW.dataset.archState === '1';
+      try {
+        await api(`/api/wallets/${wid}`, { method: 'PATCH', body: { is_archived: !isArch } });
+        await refreshAll();
+        showToast(isArch ? 'Wallet restored' : 'Wallet archived');
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+      return;
+    }
+
+    const renP = e.target.closest('[data-rename-person]');
+    if (renP) {
+      const pid = Number(renP.dataset.renamePerson);
+      const next = prompt('Rename person:', renP.dataset.curName);
+      if (!next || !next.trim()) return;
+      try {
+        await api(`/api/people/${pid}`, { method: 'PATCH', body: { name: next.trim() } });
+        await refreshAll();
+        showToast('Person renamed');
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+      return;
+    }
+
+    const archP = e.target.closest('[data-toggle-p-arch]');
+    if (archP) {
+      const pid = Number(archP.dataset.togglePArch);
+      const isArch = archP.dataset.archState === '1';
+      try {
+        await api(`/api/people/${pid}`, { method: 'PATCH', body: { is_archived: !isArch } });
+        await refreshAll();
+        showToast(isArch ? 'Person restored' : 'Person archived');
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+      return;
+    }
+
+    const editG = e.target.closest('[data-edit-group]');
+    if (editG) {
+      state.editingGroupId = Number(editG.dataset.editGroup);
+      syncGroupFormMode();
+      $('#new-group-name').focus();
+      return;
+    }
+
+    const delG = e.target.closest('[data-delete-group]');
+    if (delG) {
+      const gid = Number(delG.dataset.deleteGroup);
+      if (state.editingGroupId === gid) state.editingGroupId = null;
+      try {
+        await api(`/api/groups/${gid}`, { method: 'DELETE' });
+        await refreshAll();
+        showToast('Group deleted');
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+      return;
+    }
+
+    const renC = e.target.closest('[data-rename-cat]');
+    if (renC) {
+      const cid = Number(renC.dataset.renameCat);
+      const next = prompt('Rename category:', renC.dataset.curCat);
+      if (!next || !next.trim()) return;
+      try {
+        await api(`/api/categories/${cid}`, { method: 'PATCH', body: { name: next.trim() } });
+        await refreshAll();
+        showToast('Category renamed');
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+      return;
+    }
+
+    const delC = e.target.closest('[data-delete-cat]');
+    if (delC) {
+      const cid = Number(delC.dataset.deleteCat);
+      try {
+        await api(`/api/categories/${cid}`, { method: 'DELETE' });
+        await refreshAll();
+        showToast('Category deleted');
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    }
+  });
+
+  // Export Excel & Backup / Restore / Reset
+  function triggerDownload(url) {
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = '';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
+  $('#sidebar-export-btn').addEventListener('click', () => triggerDownload('/api/export/excel'));
+  $('#settings-export-excel-btn').addEventListener('click', () => triggerDownload('/api/export/excel'));
+  $('#settings-download-db-btn').addEventListener('click', () => triggerDownload('/api/backup/download'));
+
+  $('#settings-restore-file').addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    if (!confirm(`Restore database from "${file.name}"? Current data will be replaced.`)) {
+      e.target.value = '';
+      return;
+    }
+    const fd = new FormData();
+    fd.append('file', file);
+    try {
+      await api('/api/backup/restore', { method: 'POST', body: fd });
+      e.target.value = '';
+      await refreshAll();
+      showToast('Backup restored successfully');
+    } catch (err) {
+      showToast(err.message, 'error');
+      e.target.value = '';
+    }
+  });
+
+  $('#settings-reset-btn').addEventListener('click', async () => {
+    const password = prompt('Enter your current PIN / password to RESET ALL DATA:');
+    if (!password) return;
+    try {
+      await api('/api/settings/reset', { method: 'POST', body: { password } });
+      await refreshAll();
+      showToast('All data reset to clean defaults');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  // Interlinked Navigation Helpers (KPI cards, Wallet cards, Pay Card, Invest quick link)
+  document.addEventListener('click', (e) => {
+    const payCardBtn = e.target.closest('[data-pay-card]');
+    if (payCardBtn) {
+      e.stopPropagation();
+      const cardId = Number(payCardBtn.dataset.payCard);
+      const payAmt = payCardBtn.dataset.payAmount;
+      const payKind = payCardBtn.dataset.payKind || 'total';
+      const card = state.dashboard?.wallets.find((w) => w.id === cardId);
+      const defaultBank = state.meta?.wallets.find((w) => w.wallet_type === 'bank') || state.meta?.wallets[0];
+      if (!card || !defaultBank) return;
+      state.qaTab = 'transfer';
+      renderQuickAddTabs();
+      renderTransactionForm($('#qa-form-container'), {
+        mode: 'create',
+        initialTab: 'transfer',
+        prefill: {
+          fromVal: `wallet:${defaultBank.id}`,
+          toVal: `wallet:${card.id}`,
+          amount: payAmt || Math.max(0, -card.balance).toFixed(2),
+          note: payKind === 'billed' ? `${card.name} Statement Bill Payment` : `${card.name} Bill Payment`,
+        },
+        onSuccess: () => refreshAll(),
+      });
+      $('#qa-form-container').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+
+    const walletCard = e.target.closest('.wallet-card');
+    if (walletCard) {
+      if (e.target.closest('.money-val') && state.privacyBlur) return;
+      const wid = walletCard.dataset.walletCard;
+      $('#hist-filter-wallet').value = wid;
+      $('#hist-filter-action').value = '';
+      $('#hist-filter-person').value = '';
+      $('#hist-filter-category').value = '';
+      $('#hist-splits-only').checked = false;
+      navigateTo('history');
+      return;
+    }
+
+    const kpiNav = e.target.closest('[data-kpi-nav]');
+    if (kpiNav) {
+      if (e.target.closest('.money-val') && state.privacyBlur) return;
+      navigateTo(kpiNav.dataset.kpiNav);
+    }
+  });
+
+  $('#inv-quick-add-btn').addEventListener('click', () => {
+    navigateTo('home', { skipScroll: true });
+    state.qaTab = 'invest';
+    renderQuickAddTabs();
+    $('#qa-form-container').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  });
+
+  // Boot
+  initAuth();
+})();

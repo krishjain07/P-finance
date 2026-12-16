@@ -1,0 +1,1113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>FinLedger — Personal Finance</title>
+  <script>
+    // Apply saved theme immediately to prevent flash (defaults to Dark Obsidian Liquid Glass)
+    (function () {
+      try {
+        const saved = localStorage.getItem('pf_theme') || 'dark';
+        const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+        if (saved === 'dark' || (saved === 'system' && prefersDark)) {
+          document.documentElement.classList.add('dark');
+        }
+      } catch (e) {}
+    })();
+  </script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', 'SF Pro Display', 'Segoe UI', 'Roboto', 'sans-serif'],
+          },
+        },
+      },
+    };
+  </script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    /* =====================================================================
+       LIQUID GLASS DESIGN SYSTEM (OBSIDIAN & EMERALD / FROSTED DAYLIGHT)
+       ===================================================================== */
+    :root {
+      --lg-text: #0F172A;
+      --lg-muted: #475569;
+      --lg-pos: #059669;
+      --lg-neg: #E11D48;
+      --lg-accent: #0284C7;
+    }
+
+    html.dark {
+      --lg-text: #F8FAFC;
+      --lg-muted: #94A3B8;
+      --lg-pos: #10B981;
+      --lg-neg: #F43F5E;
+      --lg-accent: #38BDF8;
+    }
+
+    body {
+      background: linear-gradient(135deg, #E0F2FE 0%, #F1F5F9 55%, #ECFDF5 100%);
+      color: var(--lg-text);
+      font-variant-numeric: tabular-nums;
+    }
+
+    html.dark body {
+      background: #080B10;
+      color: #F8FAFC;
+    }
+
+    /* Static 60fps ambient glow orbs behind layout */
+    #ambient-canvas {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 0;
+      background-image:
+        radial-gradient(circle at 15% 20%, rgba(16, 185, 129, 0.14), transparent 38%),
+        radial-gradient(circle at 85% 75%, rgba(56, 189, 248, 0.18), transparent 42%);
+    }
+
+    html.dark #ambient-canvas {
+      background-image:
+        radial-gradient(circle at 15% 20%, rgba(16, 185, 129, 0.16), transparent 35%),
+        radial-gradient(circle at 85% 75%, rgba(56, 189, 248, 0.14), transparent 40%);
+    }
+
+    /* Base Layer: Sidebar, Top Header, Bottom Bar */
+    .glass-base {
+      background: rgba(255, 255, 255, 0.58);
+      -webkit-backdrop-filter: blur(20px) saturate(160%);
+      backdrop-filter: blur(20px) saturate(160%);
+      border-color: rgba(15, 23, 42, 0.08);
+    }
+
+    html.dark .glass-base {
+      background: rgba(255, 255, 255, 0.03);
+      -webkit-backdrop-filter: blur(20px) saturate(160%);
+      backdrop-filter: blur(20px) saturate(160%);
+      border-color: rgba(255, 255, 255, 0.08);
+    }
+
+    /* Mid Layer: KPI Cards, Wallet Cards, Charts, Main Panels */
+    .glass-card {
+      background: linear-gradient(135deg, rgba(255, 255, 255, 0.78) 0%, rgba(255, 255, 255, 0.54) 100%);
+      -webkit-backdrop-filter: blur(24px) saturate(180%);
+      backdrop-filter: blur(24px) saturate(180%);
+      border-radius: 20px;
+      border: 1px solid rgba(255, 255, 255, 0.75);
+      border-top: 1px solid rgba(255, 255, 255, 0.95);
+      border-left: 1px solid rgba(255, 255, 255, 0.9);
+      box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.85), 0 18px 36px -14px rgba(15, 23, 42, 0.12);
+      transition: background 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+    }
+
+    html.dark .glass-card {
+      background: linear-gradient(135deg, rgba(255, 255, 255, 0.09) 0%, rgba(255, 255, 255, 0.02) 100%);
+      -webkit-backdrop-filter: blur(24px) saturate(180%);
+      backdrop-filter: blur(24px) saturate(180%);
+      border-radius: 20px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-top: 1px solid rgba(255, 255, 255, 0.28);
+      border-left: 1px solid rgba(255, 255, 255, 0.22);
+      box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.25), 0 20px 40px -15px rgba(0, 0, 0, 0.6);
+    }
+
+    .glass-card-interactive:hover {
+      background: linear-gradient(135deg, rgba(255, 255, 255, 0.9) 0%, rgba(255, 255, 255, 0.68) 100%);
+      box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.95), 0 22px 42px -14px rgba(15, 23, 42, 0.16);
+    }
+
+    html.dark .glass-card-interactive:hover {
+      background: linear-gradient(135deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0.04) 100%);
+      box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.35), 0 24px 46px -14px rgba(0, 0, 0, 0.72);
+    }
+
+    /* Subtle inner glass tiles & rows */
+    .glass-subcard {
+      background: rgba(255, 255, 255, 0.56);
+      border: 1px solid rgba(15, 23, 42, 0.08);
+      border-radius: 14px;
+    }
+
+    html.dark .glass-subcard {
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      border-radius: 14px;
+    }
+
+    /* Top Layer: Modals, Lock Screen, Popovers */
+    .glass-modal {
+      background: rgba(255, 255, 255, 0.86);
+      -webkit-backdrop-filter: blur(32px) saturate(180%);
+      backdrop-filter: blur(32px) saturate(180%);
+      border: 1px solid rgba(15, 23, 42, 0.12);
+      border-top: 1px solid rgba(255, 255, 255, 0.95);
+      box-shadow: 0 28px 56px -14px rgba(15, 23, 42, 0.22);
+      border-radius: 20px;
+    }
+
+    html.dark .glass-modal {
+      background: rgba(15, 23, 42, 0.78);
+      -webkit-backdrop-filter: blur(32px) saturate(180%);
+      backdrop-filter: blur(32px) saturate(180%);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      border-top: 1px solid rgba(255, 255, 255, 0.34);
+      box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.24), 0 30px 60px -15px rgba(0, 0, 0, 0.78);
+      border-radius: 20px;
+    }
+
+    /* Recessed Glass Inputs & Form Controls */
+    #app-shell input:not([type="checkbox"]):not([type="file"]):not([type="radio"]):not([type="hidden"]),
+    #app-shell select,
+    #lock-screen input:not([type="checkbox"]),
+    #edit-tx-modal input:not([type="checkbox"]):not([type="hidden"]),
+    #edit-tx-modal select,
+    #reserve-goal-modal input:not([type="checkbox"]):not([type="hidden"]),
+    #reserve-goal-modal textarea,
+    #reserve-entry-modal input:not([type="checkbox"]):not([type="hidden"]) {
+      background: rgba(255, 255, 255, 0.76);
+      border: 1px solid rgba(15, 23, 42, 0.14);
+      color: #0F172A;
+      font-variant-numeric: tabular-nums;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+    }
+
+    html.dark #app-shell input:not([type="checkbox"]):not([type="file"]):not([type="radio"]):not([type="hidden"]),
+    html.dark #app-shell select,
+    html.dark #lock-screen input:not([type="checkbox"]),
+    html.dark #edit-tx-modal input:not([type="checkbox"]):not([type="hidden"]),
+    html.dark #edit-tx-modal select,
+    html.dark #reserve-goal-modal input:not([type="checkbox"]):not([type="hidden"]),
+    html.dark #reserve-goal-modal textarea,
+    html.dark #reserve-entry-modal input:not([type="checkbox"]):not([type="hidden"]) {
+      background: rgba(0, 0, 0, 0.35);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      color: #F8FAFC;
+      color-scheme: dark;
+    }
+
+    #app-shell input:not([type="checkbox"]):focus,
+    #app-shell select:focus,
+    #lock-screen input:not([type="checkbox"]):focus,
+    #edit-tx-modal input:not([type="checkbox"]):focus,
+    #edit-tx-modal select:focus,
+    #reserve-goal-modal input:focus,
+    #reserve-goal-modal textarea:focus,
+    #reserve-entry-modal input:focus {
+      outline: none;
+      border-color: #38BDF8;
+      box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.22);
+    }
+
+    html.dark select option,
+    html.dark select optgroup {
+      background-color: #0F172A;
+      color: #F8FAFC;
+    }
+
+    /* Interactive Cyan Glass Pills & Buttons */
+    .glass-pill-active {
+      background: rgba(56, 189, 248, 0.18);
+      border: 1px solid rgba(2, 132, 199, 0.45);
+      color: #0284C7;
+      box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.45);
+    }
+
+    html.dark .glass-pill-active {
+      background: rgba(56, 189, 248, 0.18);
+      border: 1px solid rgba(56, 189, 248, 0.4);
+      color: #38BDF8;
+      box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.18);
+    }
+
+    .glass-btn-primary {
+      background: #0284C7;
+      border: 1px solid #0284C7;
+      color: #FFFFFF;
+      box-shadow: 0 10px 22px -8px rgba(2, 132, 199, 0.45);
+      transition: all 0.16s ease;
+    }
+    .glass-btn-primary:hover {
+      background: #0369A1;
+    }
+
+    html.dark .glass-btn-primary {
+      background: linear-gradient(135deg, rgba(56, 189, 248, 0.28) 0%, rgba(16, 185, 129, 0.22) 100%);
+      border: 1px solid rgba(56, 189, 248, 0.5);
+      color: #F8FAFC;
+      box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.28), 0 10px 24px -8px rgba(56, 189, 248, 0.35);
+    }
+    html.dark .glass-btn-primary:hover {
+      background: linear-gradient(135deg, rgba(56, 189, 248, 0.38) 0%, rgba(16, 185, 129, 0.3) 100%);
+      border-color: rgba(56, 189, 248, 0.72);
+    }
+
+    .glass-btn-emerald {
+      background: #059669;
+      border: 1px solid #059669;
+      color: #FFFFFF;
+      transition: all 0.16s ease;
+    }
+    html.dark .glass-btn-emerald {
+      background: rgba(16, 185, 129, 0.2);
+      border: 1px solid rgba(16, 185, 129, 0.48);
+      color: #34D399;
+      box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.2);
+    }
+    html.dark .glass-btn-emerald:hover {
+      background: rgba(16, 185, 129, 0.3);
+    }
+
+    .glass-btn-rose {
+      background: #E11D48;
+      border: 1px solid #E11D48;
+      color: #FFFFFF;
+      transition: all 0.16s ease;
+    }
+    html.dark .glass-btn-rose {
+      background: rgba(244, 63, 94, 0.2);
+      border: 1px solid rgba(244, 63, 94, 0.48);
+      color: #FB7185;
+      box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.2);
+    }
+    html.dark .glass-btn-rose:hover {
+      background: rgba(244, 63, 94, 0.3);
+    }
+
+    .glass-btn-ghost {
+      background: rgba(255, 255, 255, 0.52);
+      border: 1px solid rgba(15, 23, 42, 0.12);
+      color: #0F172A;
+      transition: all 0.16s ease;
+    }
+    .glass-btn-ghost:hover {
+      background: rgba(255, 255, 255, 0.85);
+    }
+    html.dark .glass-btn-ghost {
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      color: #F8FAFC;
+    }
+    html.dark .glass-btn-ghost:hover {
+      background: rgba(255, 255, 255, 0.11);
+      border-color: rgba(255, 255, 255, 0.24);
+    }
+
+    /* Silver metallic gradient accent */
+    .silver-text {
+      background: linear-gradient(135deg, #334155 0%, #64748B 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    html.dark .silver-text {
+      background: linear-gradient(135deg, #F8FAFC 0%, #94A3B8 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    /* Clean table row dividers & hover */
+    .glass-table-row {
+      border-bottom: 1px solid rgba(15, 23, 42, 0.06);
+      transition: background 0.12s ease;
+    }
+    .glass-table-row:hover {
+      background: rgba(15, 23, 42, 0.03);
+    }
+    html.dark .glass-table-row {
+      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    }
+    html.dark .glass-table-row:hover {
+      background: rgba(255, 255, 255, 0.04);
+    }
+
+    .tabular-nums, .money-val, table, td, th {
+      font-variant-numeric: tabular-nums;
+    }
+
+    .privacy-blurred .money-val {
+      filter: blur(7px);
+      transition: filter 0.15s ease;
+      cursor: pointer;
+      user-select: none;
+    }
+    .privacy-blurred .money-val.revealed {
+      filter: none;
+    }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
+</head>
+<body class="min-h-screen antialiased selection:bg-sky-400/30 selection:text-sky-100">
+
+  <!-- Static 60fps Ambient Glow Orbs -->
+  <div id="ambient-canvas" aria-hidden="true"></div>
+
+  <!-- ==================== LOCK SCREEN ==================== -->
+  <div id="lock-screen" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 backdrop-blur-md p-4">
+    <div class="w-full max-w-sm glass-modal p-6 space-y-5 relative z-10">
+      <div class="flex items-center gap-3">
+        <div class="w-11 h-11 rounded-2xl glass-pill-active flex items-center justify-center font-bold text-lg">₹</div>
+        <div>
+          <h1 class="text-lg font-bold tracking-tight">FinLedger</h1>
+          <p class="text-xs text-slate-500 dark:text-[#94A3B8]">Personal Finance Vault</p>
+        </div>
+      </div>
+
+      <div id="default-pin-hint" class="hidden text-xs rounded-xl bg-amber-500/15 border border-amber-400/30 text-amber-800 dark:text-amber-200 px-3 py-2">
+        Default User ID: <span class="font-mono font-bold">admin</span> • Password: <span class="font-mono font-bold">1234</span>. You can update both in Settings after signing in.
+      </div>
+
+      <form id="login-form" class="space-y-4">
+        <div>
+          <label class="block text-xs font-medium text-slate-600 dark:text-[#94A3B8] mb-1.5">User ID</label>
+          <input id="login-user-id" type="text" autocomplete="username" autocapitalize="none" placeholder="Enter User ID"
+            class="w-full px-3.5 py-2.5 rounded-xl text-sm" required />
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-600 dark:text-[#94A3B8] mb-1.5">Password</label>
+          <input id="login-password" type="password" autocomplete="current-password" placeholder="Enter password"
+            class="w-full px-3.5 py-2.5 rounded-xl text-sm" required />
+        </div>
+
+        <label class="flex items-center gap-2.5 text-sm text-slate-600 dark:text-slate-300 cursor-pointer select-none">
+          <input id="login-remember" type="checkbox" class="w-4 h-4 rounded border-white/20 text-sky-400 focus:ring-sky-400" checked />
+          <span>Remember this browser</span>
+        </label>
+
+        <p id="login-error" class="hidden text-xs text-rose-500 dark:text-[#F43F5E] font-medium"></p>
+
+        <button type="submit"
+          class="w-full py-2.5 rounded-xl glass-btn-primary font-semibold text-sm active:scale-[0.99]">
+          Sign In
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MAIN APP SHELL ==================== -->
+  <div id="app-shell" class="hidden relative z-10 min-h-screen flex flex-col md:flex-row">
+
+    <!-- Desktop Sidebar (Base Glass Layer) -->
+    <aside class="hidden md:flex md:flex-col md:w-60 md:fixed md:inset-y-0 glass-base border-r z-30">
+      <div class="p-5 flex items-center gap-3 border-b border-slate-900/10 dark:border-white/[0.08]">
+        <div class="w-9 h-9 rounded-xl glass-pill-active flex items-center justify-center font-bold">₹</div>
+        <div>
+          <div class="font-bold text-base leading-tight tracking-tight">FinLedger</div>
+          <div class="text-[11px] text-slate-500 dark:text-[#94A3B8]">Liquid Glass Vault</div>
+        </div>
+      </div>
+
+      <nav class="flex-1 p-3 space-y-1">
+        <button data-nav="home" class="nav-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/></svg>
+          <span>Home</span>
+        </button>
+        <button data-nav="people" class="nav-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+          <span>People</span>
+        </button>
+        <button data-nav="investments" class="nav-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6"/></svg>
+          <span>Investments</span>
+        </button>
+        <button data-nav="reserves" class="nav-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+          <span>Savings &amp; Reserves</span>
+        </button>
+        <button data-nav="history" class="nav-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+          <span>History</span>
+        </button>
+        <button data-nav="settings" class="nav-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+          <span>Settings</span>
+        </button>
+      </nav>
+
+      <div class="p-3 border-t border-slate-900/10 dark:border-white/[0.08] space-y-2">
+        <button id="sidebar-export-btn" class="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl glass-btn-emerald text-xs font-semibold">
+          <span>Export Excel (.xlsx)</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Content Area -->
+    <div class="flex-1 md:pl-60 flex flex-col min-h-screen pb-20 md:pb-8">
+
+      <!-- Top Header (Base Glass Layer) -->
+      <header class="sticky top-0 z-20 glass-base border-b">
+        <div class="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2.5">
+            <div class="md:hidden w-8 h-8 rounded-lg glass-pill-active flex items-center justify-center font-bold text-sm">₹</div>
+            <div>
+              <h2 id="page-title" class="text-base sm:text-lg font-bold tracking-tight">Home</h2>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-2">
+            <span id="header-user-badge" class="hidden sm:inline-flex text-xs font-medium px-2.5 py-1 rounded-full glass-subcard text-slate-600 dark:text-[#94A3B8]"></span>
+            <button id="pin-warning-pill" class="hidden text-xs font-medium px-2.5 py-1 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-800 dark:text-amber-200 hover:bg-amber-500/30 transition">
+              Change Login (admin/1234)
+            </button>
+
+            <button id="header-privacy-btn" title="Toggle Privacy Blur"
+              class="p-2 rounded-xl glass-btn-ghost transition">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
+            </button>
+
+            <button id="header-lock-btn"
+              class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl glass-btn-ghost text-xs font-semibold">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>
+              <span>Lock Now</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <!-- Toast Container -->
+      <div id="toast-container" class="fixed top-16 right-4 z-50 space-y-2 pointer-events-none"></div>
+
+      <!-- ==================== PAGE VIEWS ==================== -->
+      <main class="max-w-6xl w-full mx-auto px-4 py-5 space-y-6">
+
+        <!-- SCREEN 1: HOME -->
+        <section id="screen-home" class="screen-section space-y-5">
+          <!-- Credit Card Payment Reminder Banner -->
+          <div id="home-cc-reminders" class="hidden space-y-2"></div>
+
+          <!-- Top KPI Strip -->
+          <div id="home-kpi-strip" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3"></div>
+
+          <!-- 5 Wallet Cards -->
+          <div>
+            <div class="flex items-center justify-between mb-2.5">
+              <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-[#94A3B8]">Wallets &amp; Cards</h3>
+              <button data-nav-link="settings" class="text-xs text-sky-600 dark:text-[#38BDF8] font-semibold hover:underline">Manage</button>
+            </div>
+            <div id="home-wallets-grid" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3"></div>
+          </div>
+
+          <!-- Quick-Add Form (Core Actions) -->
+          <div class="glass-card overflow-hidden">
+            <div class="border-b border-slate-900/10 dark:border-white/[0.08] p-2 bg-white/30 dark:bg-black/20">
+              <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1.5" id="qa-tabs">
+                <button type="button" data-qa-tab="expense" class="qa-tab-btn py-2 px-2 rounded-xl text-xs sm:text-sm font-semibold transition">Expense</button>
+                <button type="button" data-qa-tab="income" class="qa-tab-btn py-2 px-2 rounded-xl text-xs sm:text-sm font-semibold transition">Income</button>
+                <button type="button" data-qa-tab="transfer" class="qa-tab-btn py-2 px-2 rounded-xl text-xs sm:text-sm font-semibold transition">Settle / Transfer</button>
+                <button type="button" data-qa-tab="lend_borrow" class="qa-tab-btn py-2 px-2 rounded-xl text-xs sm:text-sm font-semibold transition">Lend / Borrow</button>
+                <button type="button" data-qa-tab="invest" class="qa-tab-btn py-2 px-2 rounded-xl text-xs sm:text-sm font-semibold transition">Invest / Redeem</button>
+                <button type="button" data-qa-tab="reserve" class="qa-tab-btn py-2 px-2 rounded-xl text-xs sm:text-sm font-semibold transition">Add to Reserve</button>
+              </div>
+            </div>
+            <div id="qa-form-container" class="p-4 sm:p-5"></div>
+          </div>
+
+          <!-- Compact Visuals: Donut + Bar Chart -->
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div class="glass-card p-4 sm:p-5">
+              <h3 class="text-sm font-semibold mb-3">Asset Allocation</h3>
+              <div class="h-60 relative flex items-center justify-center">
+                <canvas id="chart-allocation"></canvas>
+                <p id="chart-allocation-empty" class="hidden text-xs text-slate-400 dark:text-[#94A3B8]">Add assets or balances to view allocation</p>
+              </div>
+            </div>
+            <div class="glass-card p-4 sm:p-5">
+              <div class="flex items-center justify-between mb-3">
+                <h3 class="text-sm font-semibold">Expense Breakdown</h3>
+                <span id="chart-expense-scope" class="text-[11px] text-slate-500 dark:text-[#94A3B8]"></span>
+              </div>
+              <div class="h-60 relative flex items-center justify-center">
+                <canvas id="chart-expenses"></canvas>
+                <p id="chart-expenses-empty" class="hidden text-xs text-slate-400 dark:text-[#94A3B8]">Log expenses to see category breakdown</p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- SCREEN 2: PEOPLE -->
+        <section id="screen-people" class="screen-section hidden space-y-5">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 class="text-base font-bold">Friends &amp; Family Dues</h3>
+              <p class="text-xs text-slate-500 dark:text-[#94A3B8]">Green (+₹) = Owes You • Red (-₹) = You Owe • Tap any card for full ledger</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <input id="people-search" type="search" placeholder="Search person..."
+                class="w-36 sm:w-44 px-3 py-1.5 rounded-xl text-xs sm:text-sm" />
+              <form id="people-quick-add-form" class="flex items-center gap-2">
+                <input id="people-quick-add-name" type="text" placeholder="Add person name..."
+                  class="w-36 sm:w-44 px-3 py-1.5 rounded-xl text-xs sm:text-sm" />
+                <button type="submit" class="px-3 py-1.5 rounded-xl glass-btn-primary text-xs sm:text-sm font-semibold">+ Add</button>
+              </form>
+            </div>
+          </div>
+
+          <!-- Top 3 Summary Cards: Total Receivables, Total Payables, Net -->
+          <div id="people-summary-strip" class="grid grid-cols-1 sm:grid-cols-3 gap-3"></div>
+
+          <!-- Two-Column Side-by-Side: Positive (Receivables) vs Negative (Payables) -->
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+            <div class="glass-card p-4 space-y-3" style="border-color: rgba(16, 185, 129, 0.25);">
+              <div class="flex items-center justify-between pb-2 border-b border-slate-900/10 dark:border-white/[0.08]">
+                <div class="flex items-center gap-2">
+                  <span class="w-2.5 h-2.5 rounded-full bg-[#10B981]"></span>
+                  <h4 class="text-sm font-bold text-emerald-700 dark:text-[#10B981]">Receivables (Owes You)</h4>
+                </div>
+              </div>
+              <div id="people-receivables-list" class="space-y-2.5"></div>
+            </div>
+
+            <div class="glass-card p-4 space-y-3" style="border-color: rgba(244, 63, 94, 0.25);">
+              <div class="flex items-center justify-between pb-2 border-b border-slate-900/10 dark:border-white/[0.08]">
+                <div class="flex items-center gap-2">
+                  <span class="w-2.5 h-2.5 rounded-full bg-[#F43F5E]"></span>
+                  <h4 class="text-sm font-bold text-rose-700 dark:text-[#F43F5E]">Payables (You Owe)</h4>
+                </div>
+              </div>
+              <div id="people-payables-list" class="space-y-2.5"></div>
+            </div>
+          </div>
+
+          <div class="glass-card overflow-hidden">
+            <button id="toggle-settled-people" type="button" class="w-full px-4 py-3 flex items-center justify-between text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-white/10 dark:hover:bg-white/[0.04] transition">
+              <span>Settled Contacts (₹0.00) <span id="settled-people-count" class="ml-1 text-slate-400 dark:text-[#94A3B8]"></span></span>
+              <span id="settled-chevron">Show</span>
+            </button>
+            <div id="people-settled-list" class="hidden p-4 pt-0 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5"></div>
+          </div>
+        </section>
+
+        <!-- SCREEN 3: INVESTMENTS -->
+        <section id="screen-investments" class="screen-section hidden space-y-5">
+          <div id="inv-summary-strip" class="grid grid-cols-1 sm:grid-cols-3 gap-3"></div>
+
+          <!-- Silver Card -->
+          <div id="inv-silver-card" class="glass-card p-4 sm:p-5 space-y-4"></div>
+
+          <!-- Mutual Funds & Stocks Table -->
+          <div class="glass-card overflow-hidden">
+            <div class="px-4 py-3.5 border-b border-slate-900/10 dark:border-white/[0.08] flex items-center justify-between gap-2">
+              <div>
+                <h3 class="text-sm font-bold">Mutual Funds &amp; Stocks</h3>
+                <span class="text-xs text-slate-500 dark:text-[#94A3B8]">Edit Current Price/NAV inline</span>
+              </div>
+              <button id="inv-quick-add-btn" type="button" class="px-3 py-1.5 rounded-xl glass-btn-primary text-xs font-semibold">+ Buy / Sell</button>
+            </div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-left text-xs sm:text-sm">
+                <thead class="bg-slate-900/5 dark:bg-white/[0.04] text-slate-500 dark:text-[#94A3B8] text-[11px] uppercase">
+                  <tr class="border-b border-slate-900/10 dark:border-white/[0.08]">
+                    <th class="px-4 py-2.5">Asset Name</th>
+                    <th class="px-3 py-2.5">Type</th>
+                    <th class="px-3 py-2.5 text-right">Units</th>
+                    <th class="px-3 py-2.5 text-right">Avg Buy</th>
+                    <th class="px-3 py-2.5 text-right">Invested</th>
+                    <th class="px-3 py-2.5 text-right">Current Price/NAV</th>
+                    <th class="px-3 py-2.5 text-right">Current Value</th>
+                    <th class="px-4 py-2.5 text-right">P&amp;L</th>
+                  </tr>
+                </thead>
+                <tbody id="inv-mf-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- SCREEN 3B: SAVINGS & RESERVES (Strictly Isolated Goals & Sinking Funds) -->
+        <section id="screen-reserves" class="screen-section hidden space-y-5">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <div class="flex flex-wrap items-center gap-2">
+                <h3 class="text-base font-bold">Savings &amp; Reserves</h3>
+                <span class="px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 dark:text-[#10B981] text-[10px] font-bold">
+                  Isolated from Net Worth &amp; Wallets
+                </span>
+              </div>
+              <p class="text-xs text-slate-500 dark:text-[#94A3B8] mt-0.5">
+                Track separate sinking funds and savings goals without affecting Bank, Card, Cash, Income, Expense, or Split totals.
+              </p>
+            </div>
+            <button id="reserves-new-btn" type="button" class="px-4 py-2 rounded-xl glass-btn-primary text-xs sm:text-sm font-semibold shrink-0">
+              + New Goal / Reserve
+            </button>
+          </div>
+
+          <!-- Summary Header Cards -->
+          <div id="reserves-summary-strip" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+
+          <!-- Active Goals & Reserves Grid -->
+          <div id="reserves-goals-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+
+          <!-- Reserve Activity Log -->
+          <div class="glass-card overflow-hidden">
+            <div class="px-4 py-3.5 border-b border-slate-900/10 dark:border-white/[0.08] flex items-center justify-between gap-2">
+              <div>
+                <h3 class="text-sm font-bold">Reserve Activity Log</h3>
+                <span class="text-xs text-slate-500 dark:text-[#94A3B8]">All deposits and withdrawals inside Savings &amp; Reserves</span>
+              </div>
+              <span id="reserves-log-count" class="text-xs text-slate-500 dark:text-[#94A3B8]"></span>
+            </div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-left text-xs sm:text-sm">
+                <thead class="bg-slate-900/5 dark:bg-white/[0.04] text-slate-500 dark:text-[#94A3B8] text-[11px] uppercase">
+                  <tr class="border-b border-slate-900/10 dark:border-white/[0.08]">
+                    <th class="px-4 py-2.5">Date</th>
+                    <th class="px-3 py-2.5">Goal / Reserve</th>
+                    <th class="px-3 py-2.5">Type</th>
+                    <th class="px-3 py-2.5 text-right">Amount</th>
+                    <th class="px-3 py-2.5">Note</th>
+                    <th class="px-4 py-2.5 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody id="reserves-log-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- SCREEN 4: HISTORY -->
+        <section id="screen-history" class="screen-section hidden space-y-4">
+          <div class="glass-card p-3.5 space-y-3">
+            <div class="flex flex-col sm:flex-row gap-2.5">
+              <input id="hist-search" type="search" placeholder="Search notes, people, categories, wallets..."
+                class="flex-1 px-3.5 py-2 rounded-xl text-sm" />
+              <label class="flex items-center gap-2 px-3 py-2 rounded-xl glass-subcard text-xs font-medium cursor-pointer select-none">
+                <input id="hist-splits-only" type="checkbox" class="w-4 h-4 rounded text-sky-400" />
+                <span>Splits Only</span>
+              </label>
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <select id="hist-filter-action" class="px-2.5 py-2 rounded-xl text-xs">
+                <option value="">All Actions</option>
+                <option value="expense">Expense</option>
+                <option value="income">Income</option>
+                <option value="transfer">Settle / Transfer</option>
+                <option value="invest_buy">Invest Buy</option>
+                <option value="invest_sell">Invest Sell</option>
+                <option value="reserve_allocation">Reserve Allocation</option>
+              </select>
+              <select id="hist-filter-wallet" class="px-2.5 py-2 rounded-xl text-xs">
+                <option value="">All Wallets</option>
+              </select>
+              <select id="hist-filter-person" class="px-2.5 py-2 rounded-xl text-xs">
+                <option value="">All People</option>
+              </select>
+              <select id="hist-filter-category" class="px-2.5 py-2 rounded-xl text-xs">
+                <option value="">All Categories</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="history-list" class="space-y-2.5"></div>
+        </section>
+
+        <!-- SCREEN 5: SETTINGS (Mobile-style drill-down menu) -->
+        <section id="screen-settings" class="screen-section hidden space-y-4">
+
+          <!-- Main Settings Headings Menu -->
+          <div id="settings-menu" class="space-y-3">
+            <!-- Profile Card Row -->
+            <button type="button" data-settings-open="profile"
+              class="w-full text-left glass-card glass-card-interactive p-4 flex items-center justify-between gap-3">
+              <div class="flex items-center gap-3.5 min-w-0">
+                <div id="settings-profile-avatar" class="w-11 h-11 rounded-full glass-pill-active flex items-center justify-center font-bold text-base shrink-0">A</div>
+                <div class="min-w-0">
+                  <div class="text-sm font-bold">Profile &amp; Security</div>
+                  <div id="settings-sub-profile" class="text-xs text-slate-500 dark:text-[#94A3B8] truncate">User ID, Password &amp; App Lock</div>
+                </div>
+              </div>
+              <span class="text-slate-400 dark:text-[#94A3B8] text-lg shrink-0">›</span>
+            </button>
+
+            <!-- Preferences & Accounts Group -->
+            <div class="glass-card divide-y divide-slate-900/10 dark:divide-white/[0.08] overflow-hidden">
+              <button type="button" data-settings-open="appearance"
+                class="w-full text-left px-4 py-3.5 hover:bg-white/25 dark:hover:bg-white/[0.05] flex items-center justify-between gap-3 transition">
+                <div class="flex items-center gap-3 min-w-0">
+                  <span class="w-8 h-8 rounded-xl bg-sky-500/15 border border-sky-400/30 text-sky-600 dark:text-[#38BDF8] flex items-center justify-center shrink-0">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"/></svg>
+                  </span>
+                  <div class="min-w-0">
+                    <div class="text-sm font-semibold">Appearance &amp; Privacy</div>
+                    <div id="settings-sub-appearance" class="text-xs text-slate-500 dark:text-[#94A3B8] truncate">Theme &amp; Privacy Blur</div>
+                  </div>
+                </div>
+                <span class="text-slate-400 dark:text-[#94A3B8] text-lg shrink-0">›</span>
+              </button>
+
+              <button type="button" data-settings-open="wallets"
+                class="w-full text-left px-4 py-3.5 hover:bg-white/25 dark:hover:bg-white/[0.05] flex items-center justify-between gap-3 transition">
+                <div class="flex items-center gap-3 min-w-0">
+                  <span class="w-8 h-8 rounded-xl bg-sky-500/15 border border-sky-400/30 text-sky-600 dark:text-[#38BDF8] flex items-center justify-center shrink-0">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"/></svg>
+                  </span>
+                  <div class="min-w-0">
+                    <div class="text-sm font-semibold">Manage Wallets &amp; Bank Accounts</div>
+                    <div id="settings-sub-wallets" class="text-xs text-slate-500 dark:text-[#94A3B8] truncate">Banks, Cash &amp; Credit Card limits</div>
+                  </div>
+                </div>
+                <span class="text-slate-400 dark:text-[#94A3B8] text-lg shrink-0">›</span>
+              </button>
+
+              <button type="button" data-settings-open="people"
+                class="w-full text-left px-4 py-3.5 hover:bg-white/25 dark:hover:bg-white/[0.05] flex items-center justify-between gap-3 transition">
+                <div class="flex items-center gap-3 min-w-0">
+                  <span class="w-8 h-8 rounded-xl bg-emerald-500/15 border border-emerald-400/30 text-emerald-600 dark:text-[#10B981] flex items-center justify-center shrink-0">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+                  </span>
+                  <div class="min-w-0">
+                    <div class="text-sm font-semibold">Manage Friends &amp; Family</div>
+                    <div id="settings-sub-people" class="text-xs text-slate-500 dark:text-[#94A3B8] truncate">Add, rename &amp; archive contacts</div>
+                  </div>
+                </div>
+                <span class="text-slate-400 dark:text-[#94A3B8] text-lg shrink-0">›</span>
+              </button>
+
+              <button type="button" data-settings-open="groups"
+                class="w-full text-left px-4 py-3.5 hover:bg-white/25 dark:hover:bg-white/[0.05] flex items-center justify-between gap-3 transition">
+                <div class="flex items-center gap-3 min-w-0">
+                  <span class="w-8 h-8 rounded-xl bg-amber-500/15 border border-amber-400/30 text-amber-600 dark:text-amber-300 flex items-center justify-center shrink-0">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z"/></svg>
+                  </span>
+                  <div class="min-w-0">
+                    <div class="text-sm font-semibold">Quick-Split Groups</div>
+                    <div id="settings-sub-groups" class="text-xs text-slate-500 dark:text-[#94A3B8] truncate">Preset groups for instant splitting</div>
+                  </div>
+                </div>
+                <span class="text-slate-400 dark:text-[#94A3B8] text-lg shrink-0">›</span>
+              </button>
+
+              <button type="button" data-settings-open="categories"
+                class="w-full text-left px-4 py-3.5 hover:bg-white/25 dark:hover:bg-white/[0.05] flex items-center justify-between gap-3 transition">
+                <div class="flex items-center gap-3 min-w-0">
+                  <span class="w-8 h-8 rounded-xl bg-slate-500/15 border border-slate-400/30 text-slate-600 dark:text-slate-200 flex items-center justify-center shrink-0">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z"/></svg>
+                  </span>
+                  <div class="min-w-0">
+                    <div class="text-sm font-semibold">Manage Categories</div>
+                    <div id="settings-sub-categories" class="text-xs text-slate-500 dark:text-[#94A3B8] truncate">Expense &amp; Income categories</div>
+                  </div>
+                </div>
+                <span class="text-slate-400 dark:text-[#94A3B8] text-lg shrink-0">›</span>
+              </button>
+
+              <button type="button" data-settings-open="backup"
+                class="w-full text-left px-4 py-3.5 hover:bg-white/25 dark:hover:bg-white/[0.05] flex items-center justify-between gap-3 transition">
+                <div class="flex items-center gap-3 min-w-0">
+                  <span class="w-8 h-8 rounded-xl bg-rose-500/15 border border-rose-400/30 text-rose-600 dark:text-[#F43F5E] flex items-center justify-center shrink-0">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>
+                  </span>
+                  <div class="min-w-0">
+                    <div class="text-sm font-semibold">Data Backup &amp; Export</div>
+                    <div id="settings-sub-backup" class="text-xs text-slate-500 dark:text-[#94A3B8] truncate">Excel (.xlsx), finance.db backup &amp; reset</div>
+                  </div>
+                </div>
+                <span class="text-slate-400 dark:text-[#94A3B8] text-lg shrink-0">›</span>
+              </button>
+            </div>
+
+            <div class="text-center text-[11px] text-slate-500 dark:text-[#94A3B8] pt-1">
+              FinLedger Local Vault • Connected on <span id="settings-origin-url" class="font-mono"></span>
+            </div>
+          </div>
+
+          <!-- Sub-Page Detail Container -->
+          <div id="settings-detail-wrap" class="hidden space-y-4">
+            <div class="flex items-center gap-3">
+              <button id="settings-back-btn" type="button"
+                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl glass-btn-ghost text-xs font-semibold">
+                <span>←</span>
+                <span>Settings</span>
+              </button>
+              <h3 id="settings-detail-title" class="text-sm sm:text-base font-bold"></h3>
+            </div>
+
+            <!-- Panel 1: Profile & Security -->
+            <div data-settings-panel="profile" class="settings-panel hidden glass-card p-4 sm:p-5 space-y-4">
+              <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-900/10 dark:border-white/[0.08]">
+                <div class="flex items-center gap-3">
+                  <div id="settings-detail-avatar" class="w-11 h-11 rounded-full glass-pill-active flex items-center justify-center font-bold text-base">A</div>
+                  <div>
+                    <div id="settings-profile-name" class="text-sm font-bold">@admin</div>
+                    <div class="text-xs text-slate-500 dark:text-[#94A3B8]">Local Vault Account</div>
+                  </div>
+                </div>
+                <button id="settings-lock-now-btn" type="button" class="px-3.5 py-2 rounded-xl glass-btn-ghost text-xs font-semibold">Lock App Now</button>
+              </div>
+
+              <div class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-[#94A3B8]">Security &amp; Access</div>
+              <div class="flex items-center justify-between p-3 rounded-xl glass-subcard">
+                <div>
+                  <div class="text-sm font-semibold">Enable Login Lock Screen</div>
+                  <div class="text-xs text-slate-500 dark:text-[#94A3B8]">Require User ID &amp; Password to open FinLedger</div>
+                </div>
+                <input id="settings-lock-toggle" type="checkbox" class="w-5 h-5 rounded text-sky-400 cursor-pointer" />
+              </div>
+              <form id="change-password-form" class="grid grid-cols-1 sm:grid-cols-4 gap-2.5 pt-2 border-t border-slate-900/10 dark:border-white/[0.08]">
+                <input id="cp-user-id" type="text" placeholder="User ID (min 2 chars)" required class="px-3 py-2 rounded-xl text-xs" />
+                <input id="cp-current" type="password" placeholder="Current Password" required class="px-3 py-2 rounded-xl text-xs" />
+                <input id="cp-new" type="password" placeholder="New Password (optional, min 4)" class="px-3 py-2 rounded-xl text-xs" />
+                <button type="submit" class="px-3 py-2 rounded-xl glass-btn-primary text-xs font-semibold">Update Credentials</button>
+              </form>
+            </div>
+
+            <!-- Panel 2: Appearance & Privacy -->
+            <div data-settings-panel="appearance" class="settings-panel hidden glass-card p-4 sm:p-5 space-y-4">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1.5">Theme</label>
+                  <div class="grid grid-cols-3 gap-1.5" id="theme-selector">
+                    <button type="button" data-theme-val="light" class="theme-opt-btn py-2 px-3 rounded-xl border text-xs font-semibold">Light</button>
+                    <button type="button" data-theme-val="dark" class="theme-opt-btn py-2 px-3 rounded-xl border text-xs font-semibold">Dark</button>
+                    <button type="button" data-theme-val="system" class="theme-opt-btn py-2 px-3 rounded-xl border text-xs font-semibold">System</button>
+                  </div>
+                </div>
+                <div class="flex items-center justify-between p-3 rounded-xl glass-subcard">
+                  <div>
+                    <div class="text-sm font-semibold">Privacy Blur Mode</div>
+                    <div class="text-xs text-slate-500 dark:text-[#94A3B8]">Mask ₹ amounts until tapped</div>
+                  </div>
+                  <input id="settings-privacy-toggle" type="checkbox" class="w-5 h-5 rounded text-sky-400 cursor-pointer" />
+                </div>
+              </div>
+            </div>
+
+            <!-- Panel 3: Manage Wallets & Bank Accounts -->
+            <div data-settings-panel="wallets" class="settings-panel hidden glass-card p-4 sm:p-5 space-y-4">
+              <div id="settings-wallets-list" class="space-y-2.5"></div>
+              <form id="settings-add-wallet-form" class="pt-3 border-t border-slate-900/10 dark:border-white/[0.08] space-y-2">
+                <div class="grid grid-cols-1 sm:grid-cols-5 gap-2">
+                  <input id="new-wallet-name" type="text" placeholder="Wallet name" required class="px-3 py-2 rounded-xl text-xs" />
+                  <select id="new-wallet-type" class="px-3 py-2 rounded-xl text-xs">
+                    <option value="bank">Bank</option>
+                    <option value="cash">Cash</option>
+                    <option value="credit_card">Credit Card</option>
+                  </select>
+                  <input id="new-wallet-desc" type="text" placeholder="Description" class="px-3 py-2 rounded-xl text-xs" />
+                  <input id="new-wallet-opening" type="number" step="0.01" value="0" placeholder="Opening ₹" class="px-3 py-2 rounded-xl text-xs" />
+                  <button type="submit" class="px-3 py-2 rounded-xl glass-btn-primary text-xs font-semibold">+ Add Wallet</button>
+                </div>
+                <div id="new-wallet-cc-fields" class="hidden grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <input id="new-wallet-limit" type="number" step="100" min="0" value="100000" placeholder="Credit Limit ₹" class="px-3 py-2 rounded-xl text-xs" />
+                  <input id="new-wallet-bday" type="number" min="1" max="31" value="16" placeholder="Billing Day (1-31)" class="px-3 py-2 rounded-xl text-xs" />
+                  <input id="new-wallet-ddays" type="number" min="1" max="60" value="19" placeholder="Due Days After Bill" class="px-3 py-2 rounded-xl text-xs" />
+                </div>
+              </form>
+            </div>
+
+            <!-- Panel 4: Manage Friends & Family -->
+            <div data-settings-panel="people" class="settings-panel hidden glass-card p-4 sm:p-5 space-y-3">
+              <div id="settings-people-list" class="space-y-2 max-h-96 overflow-y-auto pr-1"></div>
+              <form id="settings-add-person-form" class="pt-3 border-t border-slate-900/10 dark:border-white/[0.08] flex gap-2">
+                <input id="new-person-name" type="text" placeholder="Friend / family name" required class="flex-1 px-3 py-2 rounded-xl text-xs" />
+                <input id="new-person-note" type="hidden" value="" />
+                <button type="submit" class="px-3.5 py-2 rounded-xl glass-btn-primary text-xs font-semibold">+ Add</button>
+              </form>
+            </div>
+
+            <!-- Panel 5: Quick-Split Groups -->
+            <div data-settings-panel="groups" class="settings-panel hidden glass-card p-4 sm:p-5 space-y-3">
+              <div id="settings-groups-list" class="space-y-2 max-h-80 overflow-y-auto pr-1"></div>
+              <form id="settings-add-group-form" class="pt-3 border-t border-slate-900/10 dark:border-white/[0.08] space-y-2">
+                <div class="flex gap-2">
+                  <input id="new-group-name" type="text" placeholder="Group name (e.g. Goa Trip)" required class="flex-1 px-3 py-2 rounded-xl text-xs" />
+                  <button type="submit" class="px-3 py-2 rounded-xl glass-btn-primary text-xs font-semibold">+ Create Group</button>
+                </div>
+                <div id="new-group-members-checks" class="flex flex-wrap gap-1.5"></div>
+              </form>
+            </div>
+
+            <!-- Panel 6: Manage Categories -->
+            <div data-settings-panel="categories" class="settings-panel hidden glass-card p-4 sm:p-5 space-y-4">
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div class="space-y-2">
+                  <div class="text-xs font-semibold text-slate-500 dark:text-[#94A3B8] uppercase">Expense Categories</div>
+                  <div id="settings-exp-cats" class="space-y-1.5"></div>
+                  <form id="add-exp-cat-form" class="flex gap-2 pt-1">
+                    <input id="new-exp-cat-name" type="text" placeholder="New expense category" required class="flex-1 px-3 py-1.5 rounded-xl text-xs" />
+                    <button type="submit" class="px-3 py-1.5 rounded-xl glass-btn-primary text-xs font-semibold">+ Add</button>
+                  </form>
+                </div>
+                <div class="space-y-2">
+                  <div class="text-xs font-semibold text-slate-500 dark:text-[#94A3B8] uppercase">Income Categories</div>
+                  <div id="settings-inc-cats" class="space-y-1.5"></div>
+                  <form id="add-inc-cat-form" class="flex gap-2 pt-1">
+                    <input id="new-inc-cat-name" type="text" placeholder="New income category" required class="flex-1 px-3 py-1.5 rounded-xl text-xs" />
+                    <button type="submit" class="px-3 py-1.5 rounded-xl glass-btn-primary text-xs font-semibold">+ Add</button>
+                  </form>
+                </div>
+              </div>
+            </div>
+
+            <!-- Panel 7: Data Backup & Export -->
+            <div data-settings-panel="backup" class="settings-panel hidden glass-card p-4 sm:p-5 space-y-4">
+              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                <button id="settings-export-excel-btn" type="button" class="px-4 py-2.5 rounded-xl glass-btn-emerald text-xs font-semibold">
+                  Export to Excel (.xlsx)
+                </button>
+                <button id="settings-download-db-btn" type="button" class="px-4 py-2.5 rounded-xl glass-btn-primary text-xs font-semibold">
+                  Download Backup (finance.db)
+                </button>
+                <label class="px-4 py-2.5 rounded-xl glass-btn-ghost text-xs font-semibold text-center cursor-pointer">
+                  <span>Restore from Backup (.db)</span>
+                  <input id="settings-restore-file" type="file" accept=".db,.sqlite" class="hidden" />
+                </label>
+                <button id="settings-reset-btn" type="button" class="px-4 py-2.5 rounded-xl glass-btn-rose text-xs font-semibold">
+                  Reset All Data
+                </button>
+              </div>
+            </div>
+          </div>
+
+        </section>
+
+      </main>
+    </div>
+
+    <!-- Mobile Bottom Nav (Base Glass Layer) -->
+    <nav class="md:hidden fixed bottom-0 inset-x-0 z-30 glass-base border-t grid grid-cols-6">
+      <button data-nav="home" class="nav-btn-mobile flex flex-col items-center justify-center py-2 text-[10px] font-medium">
+        <svg class="w-5 h-5 mb-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/></svg>
+        <span>Home</span>
+      </button>
+      <button data-nav="people" class="nav-btn-mobile flex flex-col items-center justify-center py-2 text-[10px] font-medium">
+        <svg class="w-5 h-5 mb-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+        <span>People</span>
+      </button>
+      <button data-nav="investments" class="nav-btn-mobile flex flex-col items-center justify-center py-2 text-[10px] font-medium">
+        <svg class="w-5 h-5 mb-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6"/></svg>
+        <span>Invest</span>
+      </button>
+      <button data-nav="reserves" class="nav-btn-mobile flex flex-col items-center justify-center py-2 text-[10px] font-medium">
+        <svg class="w-5 h-5 mb-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+        <span>Reserves</span>
+      </button>
+      <button data-nav="history" class="nav-btn-mobile flex flex-col items-center justify-center py-2 text-[10px] font-medium">
+        <svg class="w-5 h-5 mb-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+        <span>History</span>
+      </button>
+      <button data-nav="settings" class="nav-btn-mobile flex flex-col items-center justify-center py-2 text-[10px] font-medium">
+        <svg class="w-5 h-5 mb-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+        <span>Settings</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- ==================== MODALS (Top Glass Layer) ==================== -->
+  <!-- Person Detail Modal -->
+  <div id="person-modal" class="hidden fixed inset-0 z-40 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="glass-modal w-full sm:max-w-lg max-h-[85vh] flex flex-col">
+      <div class="p-4 border-b border-slate-900/10 dark:border-white/[0.1] flex items-center justify-between">
+        <div>
+          <h3 id="pm-name" class="font-bold text-base"></h3>
+          <p id="pm-balance-label" class="text-xs font-semibold mt-0.5"></p>
+        </div>
+        <div class="flex items-center gap-2">
+          <button id="pm-settle-btn" class="hidden px-3 py-1.5 rounded-xl glass-btn-primary text-xs font-semibold">Settle Up</button>
+          <button id="pm-close-btn" class="p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 text-slate-500 dark:text-[#94A3B8]">✕</button>
+        </div>
+      </div>
+      <div id="pm-entries" class="p-4 overflow-y-auto space-y-2.5 flex-1"></div>
+    </div>
+  </div>
+
+  <!-- Edit Transaction Modal -->
+  <div id="edit-tx-modal" class="hidden fixed inset-0 z-40 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="glass-modal w-full sm:max-w-xl max-h-[90vh] flex flex-col">
+      <div class="p-4 border-b border-slate-900/10 dark:border-white/[0.1] flex items-center justify-between">
+        <h3 class="font-bold text-base">Edit Transaction</h3>
+        <button id="etm-close-btn" class="p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 text-slate-500 dark:text-[#94A3B8]">✕</button>
+      </div>
+      <div id="etm-body" class="p-4 overflow-y-auto flex-1"></div>
+    </div>
+  </div>
+
+  <!-- Create / Edit Goal / Reserve Modal -->
+  <div id="reserve-goal-modal" class="hidden fixed inset-0 z-40 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="glass-modal w-full sm:max-w-md max-h-[90vh] flex flex-col">
+      <div class="p-4 border-b border-slate-900/10 dark:border-white/[0.1] flex items-center justify-between">
+        <h3 id="rgm-title" class="font-bold text-base">New Goal / Reserve</h3>
+        <button id="rgm-close-btn" type="button" class="p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 text-slate-500 dark:text-[#94A3B8]">✕</button>
+      </div>
+      <form id="rgm-form" class="p-4 overflow-y-auto space-y-3.5">
+        <input id="rgm-id" type="hidden" value="" />
+        <div>
+          <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Goal / Fund Name</label>
+          <input id="rgm-name" type="text" placeholder="Travel Fund, Emergency Reserve..." required
+            class="w-full px-3 py-2 rounded-xl text-sm" />
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Target Amount (₹) <span class="opacity-70">(Optional)</span></label>
+            <input id="rgm-target" type="number" step="0.01" min="0" value="0" placeholder="0.00"
+              class="w-full px-3 py-2 rounded-xl text-sm font-semibold tabular-nums" />
+          </div>
+          <div id="rgm-initial-wrap">
+            <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Initial Amount (₹)</label>
+            <input id="rgm-initial" type="number" step="0.01" min="0" value="0" placeholder="0.00"
+              class="w-full px-3 py-2 rounded-xl text-sm font-semibold tabular-nums" />
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Target Date <span class="opacity-70">(Optional)</span></label>
+          <input id="rgm-date" type="date" class="w-full px-3 py-2 rounded-xl text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Notes <span class="opacity-70">(Optional)</span></label>
+          <textarea id="rgm-notes" rows="2" placeholder="Sinking fund purpose, milestone notes..."
+            class="w-full px-3 py-2 rounded-xl text-sm"></textarea>
+        </div>
+        <div class="flex justify-end gap-2 pt-1">
+          <button id="rgm-cancel-btn" type="button" class="px-4 py-2 rounded-xl glass-btn-ghost text-xs sm:text-sm font-semibold">Cancel</button>
+          <button id="rgm-submit-btn" type="submit" class="px-5 py-2 rounded-xl glass-btn-primary text-xs sm:text-sm font-semibold">Save Goal</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Deposit / Withdraw Reserve Entry Modal -->
+  <div id="reserve-entry-modal" class="hidden fixed inset-0 z-40 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="glass-modal w-full sm:max-w-md max-h-[90vh] flex flex-col">
+      <div class="p-4 border-b border-slate-900/10 dark:border-white/[0.1] flex items-center justify-between">
+        <div>
+          <h3 id="rem-title" class="font-bold text-base">Withdraw / Spend from Reserve</h3>
+          <p id="rem-subtitle" class="text-xs text-slate-500 dark:text-[#94A3B8] mt-0.5"></p>
+        </div>
+        <button id="rem-close-btn" type="button" class="p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 text-slate-500 dark:text-[#94A3B8]">✕</button>
+      </div>
+      <form id="rem-form" class="p-4 overflow-y-auto space-y-3.5">
+        <input id="rem-reserve-id" type="hidden" value="" />
+        <input id="rem-entry-type" type="hidden" value="withdrawal" />
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Date</label>
+            <input id="rem-date" type="date" required class="w-full px-3 py-2 rounded-xl text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Amount (₹)</label>
+            <input id="rem-amount" type="number" step="0.01" min="0.01" placeholder="0.00" required
+              class="w-full px-3 py-2 rounded-xl text-sm font-semibold tabular-nums" />
+          </div>
+        </div>
+        <div id="rem-max-hint" class="text-[11px] text-slate-500 dark:text-[#94A3B8]"></div>
+        <div>
+          <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Note</label>
+          <input id="rem-note" type="text" placeholder="Flight booking, contribution..." class="w-full px-3 py-2 rounded-xl text-sm" />
+        </div>
+        <div class="flex justify-end gap-2 pt-1">
+          <button id="rem-cancel-btn" type="button" class="px-4 py-2 rounded-xl glass-btn-ghost text-xs sm:text-sm font-semibold">Cancel</button>
+          <button id="rem-submit-btn" type="submit" class="px-5 py-2 rounded-xl glass-btn-rose text-xs sm:text-sm font-semibold">Confirm</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/static/app.js?v=15"></script>
+</body>
+</html>
