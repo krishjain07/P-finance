@@ -2730,6 +2730,21 @@
     $('#settings-sub-categories').textContent = `${state.meta.categories.expense.length} expense • ${state.meta.categories.income.length} income`;
     $('#settings-origin-url').textContent = window.location.origin;
 
+    const stor = state.meta.storage || {};
+    const storEl = $('#settings-storage-status');
+    if (storEl) {
+      const modeCls =
+        stor.mode === 'postgres'
+          ? 'text-emerald-600 dark:text-[#10B981]'
+          : stor.mode === 'ephemeral_sqlite'
+          ? 'text-amber-600 dark:text-amber-300'
+          : 'text-sky-600 dark:text-[#38BDF8]';
+      storEl.innerHTML = `<div class="flex flex-wrap items-center justify-between gap-2">
+        <span class="font-semibold ${modeCls}">${esc(stor.label || 'Local SQLite')}</span>
+        <span class="text-[11px] text-slate-500 dark:text-[#94A3B8]">${stor.persistent === '1' ? 'Persistent Database' : 'Add DATABASE_URL in Vercel for permanent storage'}</span>
+      </div>`;
+    }
+
     $('#settings-lock-toggle').checked = state.lockEnabled;
     $('#settings-privacy-toggle').checked = state.privacyBlur;
     $('#cp-user-id').value = uid;

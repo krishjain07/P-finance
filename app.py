@@ -29,10 +29,11 @@ _INITIALIZED_DB_PATHS: set[str] = set()
 
 
 def _ensure_db_ready() -> None:
-    resolved = str(db.get_db_path().resolve())
-    if resolved not in _INITIALIZED_DB_PATHS or not db.get_db_path().exists():
+    key = db.get_storage_key()
+    is_pg = key.startswith("pg:")
+    if key not in _INITIALIZED_DB_PATHS or (not is_pg and not db.get_db_path().exists()):
         db.init_db()
-        _INITIALIZED_DB_PATHS.add(resolved)
+        _INITIALIZED_DB_PATHS.add(key)
 
 
 @asynccontextmanager
@@ -226,7 +227,7 @@ def serve_index():
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok"}
+    return {"status": "ok", "storage": db.get_storage_info()}
 
 
 # ---------------------------------------------------------------------------

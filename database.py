@@ -9,14 +9,18 @@ import calendar
 import hashlib
 import hmac
 import os
+import re
 import secrets
 import shutil
 import sqlite3
+import ssl
 import tempfile
+from collections.abc import Mapping
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
+from urllib.parse import parse_qs, unquote, urlparse
 
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_DB_PATH = BASE_DIR / "finance.db"
@@ -32,15 +36,45 @@ def _is_readonly_runtime() -> bool:
     return not os.access(BASE_DIR, os.W_OK)
 
 
-def get_db_path(db_path: str | Path | None = None) -> Path:
-    if db_path is not None:
-        return Path(db_path)
-    env_path = os.environ.get("FINANCE_DB_PATH")
-    if env_path:
-        return Path(env_path)
-    if _is_readonly_runtime():
-        return Path(tempfile.gettempdir()) / "finance.db"
-    return DEFAULT_DB_PATH
+def _active_pg_url(db_path: str | Path | None = None) -> str | None:
+    if db_path is not None or os.environ.get("FINANCE_DB_PATH"):
+        return None
+    return (
+        os.environ.get("DATABASE_URL")
+        or os.environ.get("POSTGRES_URL")
+        or os.environ.get("POSTGRES_PRISMA_URL")
+        or None
+    )
+
+
+def get_storage_info(db_path: str | Path | None = None) -> dict[str, str]:
+    pg_url = _active_pg_url(db_path)
+    if pg_url:
+        host = urlparse(pg_url).hostname or "cloud"
+        return {
+            "mode": "postgres",
+            "persistent": "1",
+            "label": f"Permanent Cloud PostgreSQL ({host})",
+        }
+    if _is_readonly_runtime() and db_path is None and not os.environ.get("FINANCE_DB_PATH"):
+        return {
+            "mode": "ephemeral_sqlite",
+            "persistent": "0",
+            "label": "Temporary Vercel Storage (/tmp/finance.db) — connect DATABASE_URL for permanent storage",
+        }
+    return {
+        "mode": "sqlite",
+        "persistent": "1",
+        "label": f"Local SQLite ({get_db_path(db_path).name})",
+    }
+
+
+def get_storage_key(db_path: str | Path | None = None) -> str:
+    pg_url = _active_pg_url(db_path)
+    if pg_url:
+        parsed = urlparse(pg_url)
+        return f"pg:{parsed.hostname}:{parsed.port or 5432}{parsed.path}"
+    return f"sqlite:{get_db_path(db_path).resolve()}"
 
 
 def _utc_now() -> datetime:
@@ -85,7 +119,234 @@ def _hash_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
-def get_connection(db_path: str | Path | None = None) -> sqlite3.Connection:
+def get_db_path(db_path: str | Path | None = None) -> Path:
+    if db_path is not None:
+        return Path(db_path)
+    env_path = os.environ.get("FINANCE_DB_PATH")
+    if env_path:
+        return Path(env_path)
+    if _is_readonly_runtime():
+        return Path(tempfile.gettempdir()) / "finance.db"
+    return DEFAULT_DB_PATH
+
+
+# ---------------------------------------------------------------------------
+# PostgreSQL Adapter (Transparently mirrors sqlite3.Connection / sqlite3.Row)
+# ---------------------------------------------------------------------------
+
+_TABLES_WITH_ID = {
+    "wallets",
+    "people",
+    "split_groups",
+    "categories",
+    "assets",
+    "transactions",
+    "transaction_splits",
+    "reserves",
+    "reserve_entries",
+}
+
+
+class _PgRow(Mapping):
+    """Row wrapper supporting row['col'], row[idx], dict(row), and row.keys()."""
+
+    __slots__ = ("_cols", "_vals", "_map")
+
+    def __init__(self, cols: list[str], vals: tuple[Any, ...] | list[Any]):
+        self._cols = tuple(cols)
+        self._vals = tuple(vals)
+        self._map = dict(zip(self._cols, self._vals))
+
+    def keys(self) -> tuple[str, ...]:
+        return self._cols
+
+    def __getitem__(self, key: str | int) -> Any:
+        if isinstance(key, int):
+            return self._vals[key]
+        return self._map[key]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._cols)
+
+    def __len__(self) -> int:
+        return len(self._cols)
+
+    def __repr__(self) -> str:
+        return repr(self._map)
+
+
+def _transform_outside_quotes(sql: str, fn) -> str:
+    out: list[str] = []
+    i = 0
+    n = len(sql)
+    in_sq = False
+    seg_start = 0
+    while i < n:
+        ch = sql[i]
+        if in_sq:
+            if ch == "'":
+                if i + 1 < n and sql[i + 1] == "'":
+                    i += 2
+                    continue
+                out.append(sql[seg_start : i + 1])
+                in_sq = False
+                seg_start = i + 1
+        else:
+            if ch == "'":
+                if i > seg_start:
+                    out.append(fn(sql[seg_start:i]))
+                in_sq = True
+                seg_start = i
+        i += 1
+    if seg_start < n:
+        tail = sql[seg_start:]
+        out.append(tail if in_sq else fn(tail))
+    return "".join(out)
+
+
+def _translate_sql_for_postgres(sql: str) -> tuple[str, bool]:
+    stripped = sql.strip().rstrip(";").strip()
+    is_or_ignore = bool(re.match(r"(?i)^INSERT\s+OR\s+IGNORE\s+INTO\b", stripped))
+    is_or_replace_settings = bool(re.match(r"(?i)^INSERT\s+OR\s+REPLACE\s+INTO\s+app_settings\b", stripped))
+
+    if is_or_ignore:
+        stripped = re.sub(r"(?i)^INSERT\s+OR\s+IGNORE\s+INTO\b", "INSERT INTO", stripped, count=1)
+        stripped += " ON CONFLICT DO NOTHING"
+    elif is_or_replace_settings:
+        stripped = re.sub(
+            r"(?i)^INSERT\s+OR\s+REPLACE\s+INTO\s+app_settings\b",
+            "INSERT INTO app_settings",
+            stripped,
+            count=1,
+        )
+        stripped += " ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"
+
+    def _rewrite_chunk(chunk: str) -> str:
+        chunk = chunk.replace("?", "%s")
+        chunk = re.sub(r"(?i)\bname\s+COLLATE\s+NOCASE\b", "LOWER(name)", chunk)
+        chunk = re.sub(r"(?i)\bLIKE\b", "ILIKE", chunk)
+        return chunk
+
+    pg_sql = _transform_outside_quotes(stripped, _rewrite_chunk)
+
+    wants_returning_id = False
+    if not is_or_ignore and not is_or_replace_settings:
+        m = re.match(r"(?i)^INSERT\s+INTO\s+([a-z_]+)\b", pg_sql)
+        if m and m.group(1).lower() in _TABLES_WITH_ID and not re.search(r"(?i)\bRETURNING\b", pg_sql):
+            pg_sql += " RETURNING id"
+            wants_returning_id = True
+
+    return pg_sql, wants_returning_id
+
+
+def _ddl_for_postgres(stmt: str) -> str:
+    s = re.sub(r"\bINTEGER\s+PRIMARY\s+KEY\s+AUTOINCREMENT\b", "SERIAL PRIMARY KEY", stmt)
+    s = re.sub(r"\bREAL\b", "DOUBLE PRECISION", s)
+    return s
+
+
+class _PgCursorWrapper:
+    def __init__(self, rows: list[_PgRow], lastrowid: int | None = None):
+        self._rows = rows
+        self._idx = 0
+        self.lastrowid = lastrowid
+
+    def fetchone(self) -> _PgRow | None:
+        if self._idx >= len(self._rows):
+            return None
+        row = self._rows[self._idx]
+        self._idx += 1
+        return row
+
+    def fetchall(self) -> list[_PgRow]:
+        rest = self._rows[self._idx :]
+        self._idx = len(self._rows)
+        return rest
+
+
+class _PgConnectionWrapper:
+    is_postgres = True
+
+    def __init__(self, raw_conn: Any):
+        self._conn = raw_conn
+        self._conn.autocommit = True
+        self.in_transaction = False
+
+    def execute(self, sql: str, params: tuple[Any, ...] | list[Any] | None = None) -> _PgCursorWrapper:
+        cmd = sql.strip().upper()
+        if cmd.startswith("PRAGMA"):
+            return _PgCursorWrapper([])
+        if cmd in ("BEGIN", "BEGIN IMMEDIATE", "BEGIN EXCLUSIVE", "BEGIN DEFERRED"):
+            cur = self._conn.cursor()
+            cur.execute("BEGIN")
+            cur.close()
+            self.in_transaction = True
+            return _PgCursorWrapper([])
+        if cmd == "COMMIT":
+            cur = self._conn.cursor()
+            cur.execute("COMMIT")
+            cur.close()
+            self.in_transaction = False
+            return _PgCursorWrapper([])
+        if cmd == "ROLLBACK":
+            cur = self._conn.cursor()
+            cur.execute("ROLLBACK")
+            cur.close()
+            self.in_transaction = False
+            return _PgCursorWrapper([])
+
+        pg_sql, wants_id = _translate_sql_for_postgres(sql)
+        cur = self._conn.cursor()
+        try:
+            cur.execute(pg_sql, tuple(params) if params is not None else ())
+            cols = [d[0] for d in (cur.description or [])]
+            if wants_id:
+                row = cur.fetchone()
+                rid = int(row[0]) if row else None
+                return _PgCursorWrapper([], lastrowid=rid)
+            if not cols:
+                return _PgCursorWrapper([])
+            raw_rows = cur.fetchall()
+            wrapped = [_PgRow(cols, r) for r in raw_rows]
+            return _PgCursorWrapper(wrapped)
+        finally:
+            cur.close()
+
+    def close(self) -> None:
+        self._conn.close()
+
+
+def _connect_postgres(pg_url: str) -> _PgConnectionWrapper:
+    import pg8000.dbapi  # imported lazily so local SQLite-only setups still work if pg8000 is absent
+
+    parsed = urlparse(pg_url)
+    qs = parse_qs(parsed.query)
+    sslmode = (qs.get("sslmode", [""])[0] or "").lower()
+    host = parsed.hostname or "localhost"
+    port = parsed.port or 5432
+    database_name = parsed.path.lstrip("/") or "postgres"
+    user = unquote(parsed.username or "")
+    password = unquote(parsed.password or "")
+
+    kwargs: dict[str, Any] = {
+        "host": host,
+        "port": port,
+        "database": database_name,
+        "user": user,
+        "password": password,
+        "timeout": 15,
+    }
+    if sslmode != "disable" and host not in ("localhost", "127.0.0.1"):
+        kwargs["ssl_context"] = ssl.create_default_context()
+
+    raw = pg8000.dbapi.connect(**kwargs)
+    return _PgConnectionWrapper(raw)
+
+
+def get_connection(db_path: str | Path | None = None) -> Any:
+    pg_url = _active_pg_url(db_path)
+    if pg_url:
+        return _connect_postgres(pg_url)
     path = get_db_path(db_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path), timeout=15.0, isolation_level=None)
@@ -99,7 +360,7 @@ def get_connection(db_path: str | Path | None = None) -> sqlite3.Connection:
 
 
 @contextmanager
-def atomic_tx(db_path: str | Path | None = None) -> Iterator[sqlite3.Connection]:
+def atomic_tx(db_path: str | Path | None = None) -> Iterator[Any]:
     conn = get_connection(db_path)
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -110,7 +371,7 @@ def atomic_tx(db_path: str | Path | None = None) -> Iterator[sqlite3.Connection]
         try:
             if conn.in_transaction:
                 conn.execute("ROLLBACK")
-        except sqlite3.Error:
+        except Exception:
             pass
         raise
     finally:
@@ -256,20 +517,31 @@ def init_db(db_path: str | Path | None = None) -> None:
         "CREATE INDEX IF NOT EXISTS idx_reserve_entries_res ON reserve_entries(reserve_id, date DESC, id DESC)",
     ]
     with atomic_tx(db_path) as conn:
+        is_pg = getattr(conn, "is_postgres", False)
         for stmt in ddl_statements:
-            conn.execute(stmt)
+            conn.execute(_ddl_for_postgres(stmt) if is_pg else stmt)
         # Safe column migrations for existing databases
-        wallet_cols = {r["name"] for r in conn.execute("PRAGMA table_info(wallets)").fetchall()}
+        if is_pg:
+            wallet_cols = {
+                r["name"]
+                for r in conn.execute(
+                    "SELECT column_name AS name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'wallets'"
+                ).fetchall()
+            }
+            float_type = "DOUBLE PRECISION"
+        else:
+            wallet_cols = {r["name"] for r in conn.execute("PRAGMA table_info(wallets)").fetchall()}
+            float_type = "REAL"
         if "credit_limit" not in wallet_cols:
-            conn.execute("ALTER TABLE wallets ADD COLUMN credit_limit REAL NOT NULL DEFAULT 0.0")
+            conn.execute(f"ALTER TABLE wallets ADD COLUMN credit_limit {float_type} NOT NULL DEFAULT 0.0")
         if "billing_day" not in wallet_cols:
             conn.execute("ALTER TABLE wallets ADD COLUMN billing_day INTEGER NOT NULL DEFAULT 16")
         if "due_days" not in wallet_cols:
             conn.execute("ALTER TABLE wallets ADD COLUMN due_days INTEGER NOT NULL DEFAULT 19")
         if "opening_billed" not in wallet_cols:
-            conn.execute("ALTER TABLE wallets ADD COLUMN opening_billed REAL NOT NULL DEFAULT 0.0")
+            conn.execute(f"ALTER TABLE wallets ADD COLUMN opening_billed {float_type} NOT NULL DEFAULT 0.0")
         if "opening_unbilled" not in wallet_cols:
-            conn.execute("ALTER TABLE wallets ADD COLUMN opening_unbilled REAL NOT NULL DEFAULT 0.0")
+            conn.execute(f"ALTER TABLE wallets ADD COLUMN opening_unbilled {float_type} NOT NULL DEFAULT 0.0")
         if "opening_cycle_date" not in wallet_cols:
             conn.execute("ALTER TABLE wallets ADD COLUMN opening_cycle_date TEXT NOT NULL DEFAULT ''")
         _seed_defaults(conn)
@@ -1297,6 +1569,7 @@ def get_meta(db_path: str | Path | None = None) -> dict[str, Any]:
             "categories": categories,
             "assets": [dict(a) for a in assets],
             "reserves": reserves,
+            "storage": get_storage_info(db_path),
             "preferences": {
                 "user_id": settings.get("user_id", "admin"),
                 "theme": settings.get("theme", "system"),
@@ -2341,23 +2614,147 @@ def delete_reserve_entry(entry_id: int, db_path: str | Path | None = None) -> No
 # Backup & Restore
 # ---------------------------------------------------------------------------
 
-def backup_database_to_temp(dest_path: Path, db_path: str | Path | None = None) -> Path:
-    """Create a consistent SQLite online backup at dest_path."""
-    src_conn = get_connection(db_path)
-    dst_conn = sqlite3.connect(str(dest_path))
+def _export_pg_to_sqlite(pg_conn: Any, dest_path: Path) -> None:
+    if dest_path.exists():
+        dest_path.unlink()
+    init_db(dest_path)
+    dst = get_connection(dest_path)
     try:
-        src_conn.backup(dst_conn)
+        dst.execute("BEGIN IMMEDIATE")
+        for tbl in (
+            "reserve_entries",
+            "reserves",
+            "transaction_splits",
+            "transactions",
+            "split_group_members",
+            "split_groups",
+            "assets",
+            "categories",
+            "people",
+            "wallets",
+            "app_settings",
+        ):
+            dst.execute(f"DELETE FROM {tbl}")
+        copy_order = (
+            "app_settings",
+            "wallets",
+            "people",
+            "split_groups",
+            "split_group_members",
+            "categories",
+            "assets",
+            "transactions",
+            "transaction_splits",
+            "reserves",
+            "reserve_entries",
+        )
+        for tbl in copy_order:
+            rows = pg_conn.execute(f"SELECT * FROM {tbl}").fetchall()
+            if not rows:
+                continue
+            cols = list(rows[0].keys())
+            ph = ", ".join("?" for _ in cols)
+            col_sql = ", ".join(cols)
+            for r in rows:
+                dst.execute(
+                    f"INSERT INTO {tbl} ({col_sql}) VALUES ({ph})",
+                    tuple(r[c] for c in cols),
+                )
+        dst.execute("COMMIT")
+    except Exception:
+        if dst.in_transaction:
+            dst.execute("ROLLBACK")
+        raise
     finally:
-        dst_conn.close()
+        dst.close()
+
+
+def _import_sqlite_to_pg(sqlite_conn: sqlite3.Connection, pg_conn: Any) -> None:
+    pg_tables_set = {
+        r["table_name"]
+        for r in pg_conn.execute(
+            "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'"
+        ).fetchall()
+    }
+    sqlite_tables_set = {
+        r[0]
+        for r in sqlite_conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+    }
+    delete_order = (
+        "reserve_entries",
+        "reserves",
+        "transaction_splits",
+        "transactions",
+        "split_group_members",
+        "split_groups",
+        "assets",
+        "categories",
+        "people",
+        "wallets",
+        "app_settings",
+    )
+    for tbl in delete_order:
+        if tbl in pg_tables_set:
+            pg_conn.execute(f"DELETE FROM {tbl}")
+
+    copy_order = (
+        "app_settings",
+        "wallets",
+        "people",
+        "split_groups",
+        "split_group_members",
+        "categories",
+        "assets",
+        "transactions",
+        "transaction_splits",
+        "reserves",
+        "reserve_entries",
+    )
+    for tbl in copy_order:
+        if tbl not in sqlite_tables_set or tbl not in pg_tables_set:
+            continue
+        rows = sqlite_conn.execute(f"SELECT * FROM {tbl}").fetchall()
+        if not rows:
+            continue
+        cols = list(rows[0].keys())
+        ph = ", ".join("%s" for _ in cols)
+        col_sql = ", ".join(cols)
+        sql_ins = f"INSERT INTO {tbl} ({col_sql}) VALUES ({ph})"
+        for r in rows:
+            cur = pg_conn._conn.cursor()
+            try:
+                cur.execute(sql_ins, tuple(r[c] for c in cols))
+            finally:
+                cur.close()
+
+    for tbl in _TABLES_WITH_ID:
+        if tbl in pg_tables_set:
+            pg_conn.execute(
+                f"SELECT setval(pg_get_serial_sequence('{tbl}', 'id'), COALESCE((SELECT MAX(id) FROM {tbl}), 1), (SELECT MAX(id) FROM {tbl}) IS NOT NULL)"
+            )
+
+
+def backup_database_to_temp(dest_path: Path, db_path: str | Path | None = None) -> Path:
+    """Create a consistent SQLite backup file at dest_path (works for both SQLite and PostgreSQL)."""
+    src_conn = get_connection(db_path)
+    try:
+        if getattr(src_conn, "is_postgres", False):
+            _export_pg_to_sqlite(src_conn, dest_path)
+            return dest_path
+        dst_conn = sqlite3.connect(str(dest_path))
+        try:
+            src_conn.backup(dst_conn)
+        finally:
+            dst_conn.close()
+        return dest_path
+    finally:
         src_conn.close()
-    return dest_path
 
 
 def restore_database_from_file(uploaded_path: Path, db_path: str | Path | None = None) -> None:
-    """Validate an uploaded SQLite backup and atomically replace the active database."""
-    target = get_db_path(db_path)
-    # Validate uploaded SQLite structure
+    """Validate an uploaded SQLite backup and atomically replace the active database (SQLite or PostgreSQL)."""
     check_conn = sqlite3.connect(str(uploaded_path))
+    check_conn.row_factory = sqlite3.Row
     try:
         integrity = check_conn.execute("PRAGMA integrity_check").fetchone()
         if not integrity or integrity[0] != "ok":
@@ -2371,10 +2768,16 @@ def restore_database_from_file(uploaded_path: Path, db_path: str | Path | None =
         required = {"app_settings", "wallets", "people", "transactions", "transaction_splits", "assets"}
         if not required.issubset(tables):
             raise ValueError("Uploaded file is not a valid personal finance backup")
+
+        if _active_pg_url(db_path):
+            init_db(db_path)
+            with atomic_tx(db_path) as pg_conn:
+                _import_sqlite_to_pg(check_conn, pg_conn)
+            return
     finally:
         check_conn.close()
 
-    # Copy via sqlite3.backup into target
+    target = get_db_path(db_path)
     src = sqlite3.connect(str(uploaded_path))
     dst = sqlite3.connect(str(target))
     try:

@@ -1146,6 +1146,67 @@ class FinanceAppTestSuite(unittest.TestCase):
         self.assertAlmostEqual(ov2["summary"]["total_reserved"], 12500.0)
         self.assertEqual(self.client.get("/api/dashboard").json(), baseline_dash)
 
+    # ------------------------------------------------------------------
+    # 10. Postgres SQL Translator, Row Wrapper & Cloud Storage Detection
+    # ------------------------------------------------------------------
+    def test_10_postgres_sql_adapter_and_ddl(self) -> None:
+        # ? inside string literal stays literal; outside becomes %s
+        pg_sql, wants_id = db._translate_sql_for_postgres(
+            "INSERT INTO transactions (date, action_type, amount, note) VALUES (?, ?, ?, 'What?')"
+        )
+        self.assertTrue(wants_id)
+        self.assertIn("VALUES (%s, %s, %s, 'What?')", pg_sql)
+        self.assertTrue(pg_sql.endswith("RETURNING id"))
+
+        # INSERT OR IGNORE -> ON CONFLICT DO NOTHING without RETURNING
+        pg_ign, wants_ign = db._translate_sql_for_postgres(
+            "INSERT OR IGNORE INTO app_settings (key, value) VALUES (?, ?)"
+        )
+        self.assertFalse(wants_ign)
+        self.assertIn("ON CONFLICT DO NOTHING", pg_ign)
+
+        # INSERT OR REPLACE INTO app_settings -> ON CONFLICT (key) DO UPDATE
+        pg_rep, wants_rep = db._translate_sql_for_postgres(
+            "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('theme', ?)"
+        )
+        self.assertFalse(wants_rep)
+        self.assertIn("ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", pg_rep)
+
+        # COLLATE NOCASE + LIKE translation
+        pg_q, _ = db._translate_sql_for_postgres(
+            "SELECT * FROM people WHERE name LIKE ? ORDER BY name COLLATE NOCASE ASC"
+        )
+        self.assertIn("ILIKE %s", pg_q)
+        self.assertIn("LOWER(name) ASC", pg_q)
+
+        # DDL conversion
+        ddl = db._ddl_for_postgres("CREATE TABLE t (id INTEGER PRIMARY KEY AUTOINCREMENT, amt REAL NOT NULL)")
+        self.assertIn("SERIAL PRIMARY KEY", ddl)
+        self.assertIn("DOUBLE PRECISION NOT NULL", ddl)
+
+        # _PgRow compatibility with sqlite3.Row
+        row = db._PgRow(["id", "name", "balance"], [7, "ICICI", 1234.56])
+        self.assertEqual(row["id"], 7)
+        self.assertEqual(row[1], "ICICI")
+        self.assertEqual(dict(row), {"id": 7, "name": "ICICI", "balance": 1234.56})
+
+        # Storage mode detection
+        old_fin = os.environ.pop("FINANCE_DB_PATH", None)
+        old_db = os.environ.get("DATABASE_URL")
+        try:
+            os.environ["DATABASE_URL"] = "postgresql://user:pass@db.example.com:5432/fin?sslmode=require"
+            info = db.get_storage_info()
+            self.assertEqual(info["mode"], "postgres")
+            self.assertEqual(info["persistent"], "1")
+            self.assertIn("db.example.com", info["label"])
+        finally:
+            if old_db is None:
+                os.environ.pop("DATABASE_URL", None)
+            else:
+                os.environ["DATABASE_URL"] = old_db
+            if old_fin is not None:
+                os.environ["FINANCE_DB_PATH"] = old_fin
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
