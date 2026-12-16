@@ -12,6 +12,7 @@ import os
 import secrets
 import shutil
 import sqlite3
+import tempfile
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -25,12 +26,20 @@ SESSION_DAYS_REMEMBER = 30
 SESSION_HOURS_TEMP = 12
 
 
+def _is_readonly_runtime() -> bool:
+    if os.environ.get("VERCEL") or os.environ.get("VERCEL_ENV") or os.environ.get("NOW_REGION"):
+        return True
+    return not os.access(BASE_DIR, os.W_OK)
+
+
 def get_db_path(db_path: str | Path | None = None) -> Path:
     if db_path is not None:
         return Path(db_path)
     env_path = os.environ.get("FINANCE_DB_PATH")
     if env_path:
         return Path(env_path)
+    if _is_readonly_runtime():
+        return Path(tempfile.gettempdir()) / "finance.db"
     return DEFAULT_DB_PATH
 
 
@@ -82,7 +91,10 @@ def get_connection(db_path: str | Path | None = None) -> sqlite3.Connection:
     conn = sqlite3.connect(str(path), timeout=15.0, isolation_level=None)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA journal_mode = WAL")
+    try:
+        conn.execute("PRAGMA journal_mode = WAL")
+    except sqlite3.Error:
+        conn.execute("PRAGMA journal_mode = DELETE")
     return conn
 
 

@@ -25,9 +25,19 @@ STATIC_DIR = BASE_DIR / "static"
 SESSION_COOKIE_NAME = "pf_session"
 
 
+_INITIALIZED_DB_PATHS: set[str] = set()
+
+
+def _ensure_db_ready() -> None:
+    resolved = str(db.get_db_path().resolve())
+    if resolved not in _INITIALIZED_DB_PATHS or not db.get_db_path().exists():
+        db.init_db()
+        _INITIALIZED_DB_PATHS.add(resolved)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    db.init_db()
+    _ensure_db_ready()
     yield
 
 
@@ -39,6 +49,7 @@ if STATIC_DIR.exists():
 
 @app.middleware("http")
 async def _no_cache_static(request: Request, call_next):
+    _ensure_db_ready()
     response = await call_next(request)
     if request.url.path == "/" or request.url.path.startswith("/static/"):
         response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
@@ -238,7 +249,7 @@ def auth_status(request: Request):
 
 
 @app.post("/api/auth/login")
-def login(payload: LoginPayload, response: Response):
+def login(payload: LoginPayload, request: Request, response: Response):
     res = db.authenticate_and_create_session(
         payload.password,
         user_id=payload.user_id,
@@ -247,12 +258,16 @@ def login(payload: LoginPayload, response: Response):
     if not res:
         raise HTTPException(status_code=401, detail="Invalid User ID or password")
     token, max_age = res
+    is_https = (
+        request.url.scheme == "https"
+        or request.headers.get("x-forwarded-proto", "").lower() == "https"
+    )
     cookie_kwargs: dict[str, Any] = {
         "key": SESSION_COOKIE_NAME,
         "value": token,
         "httponly": True,
         "samesite": "lax",
-        "secure": False,
+        "secure": is_https,
         "path": "/",
     }
     if max_age > 0:
