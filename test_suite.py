@@ -1237,6 +1237,89 @@ class FinanceAppTestSuite(unittest.TestCase):
             else:
                 os.environ["SESSION_SECRET"] = old_secret
 
+    # ------------------------------------------------------------------
+    # 12. First-Party Vercel Private Blob SQLite Sync (Mocked SDK)
+    # ------------------------------------------------------------------
+    def test_12_vercel_blob_sync_flow(self) -> None:
+        import types
+        from unittest.mock import patch
+        from vercel.blob import BlobNotFoundError, HeadResult, GetResult, PutResult
+        from datetime import datetime, timezone
+
+        remote_store: dict[str, dict] = {}
+        etag_counter = [0]
+
+        def fake_head(pathname: str) -> HeadResult:
+            if pathname not in remote_store:
+                raise BlobNotFoundError("not found")
+            item = remote_store[pathname]
+            return HeadResult(
+                url=f"https://mock.private.blob.vercel-storage.com/{pathname}",
+                download_url=f"https://mock.private.blob.vercel-storage.com/{pathname}",
+                pathname=pathname,
+                size=len(item["body"]),
+                etag=item["etag"],
+                uploaded_at=datetime.now(timezone.utc),
+                content_type="application/x-sqlite3",
+                content_disposition="inline",
+                cache_control="max-age=0",
+            )
+
+        def fake_get(pathname: str, *, access: str) -> GetResult:
+            item = remote_store[pathname]
+            meta = types.SimpleNamespace(etag=item["etag"])
+            return GetResult(metadata=meta, body=item["body"])
+
+        def fake_put(pathname: str, body: bytes, *, access: str, **kwargs) -> PutResult:
+            assert access == "private"
+            etag_counter[0] += 1
+            etag = f"etag-{etag_counter[0]}"
+            remote_store[pathname] = {"body": bytes(body), "etag": etag}
+            return PutResult(
+                url=f"https://mock.private.blob.vercel-storage.com/{pathname}",
+                download_url=f"https://mock.private.blob.vercel-storage.com/{pathname}",
+                pathname=pathname,
+                content_type="application/x-sqlite3",
+                content_disposition="inline",
+                etag=etag,
+            )
+
+        fake_sdk = types.SimpleNamespace(head_blob=fake_head, get_blob=fake_get, put_blob=fake_put)
+        container_a_db = Path(self._tmp_dir.name) / "blob_a.db"
+        container_b_db = Path(self._tmp_dir.name) / "blob_b.db"
+
+        old_fin = os.environ.pop("FINANCE_DB_PATH", None)
+        old_tok = os.environ.get("BLOB_READ_WRITE_TOKEN")
+        old_state = dict(db._BLOB_STATE)
+        try:
+            os.environ["BLOB_READ_WRITE_TOKEN"] = "vercel_blob_rw_mock_token"
+            db._BLOB_STATE.update({"etag": None, "last_head_ts": 0.0, "suppress_sync": 0})
+
+            with patch.object(db, "_blob_sdk", return_value=(fake_sdk, BlobNotFoundError)):
+                with patch.object(db, "get_db_path", return_value=container_a_db):
+                    info = db.get_storage_info()
+                    self.assertEqual(info["mode"], "vercel_blob")
+                    self.assertEqual(info["persistent"], "1")
+                    db.init_db()
+                    # Restore existing populated test DB into Blob
+                    db.create_person("BlobTestFriend")
+                    self.assertIn(db._BLOB_PATHNAME, remote_store)
+
+                # Simulate fresh cold container B with empty disk pulling from Blob
+                db._BLOB_STATE.update({"etag": None, "last_head_ts": 0.0, "suppress_sync": 0})
+                with patch.object(db, "get_db_path", return_value=container_b_db):
+                    db.sync_blob_for_request(force_head=True)
+                    people_b = [p["name"] for p in db.get_people()]
+                    self.assertIn("BlobTestFriend", people_b)
+        finally:
+            db._BLOB_STATE.update(old_state)
+            if old_tok is None:
+                os.environ.pop("BLOB_READ_WRITE_TOKEN", None)
+            else:
+                os.environ["BLOB_READ_WRITE_TOKEN"] = old_tok
+            if old_fin is not None:
+                os.environ["FINANCE_DB_PATH"] = old_fin
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

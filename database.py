@@ -15,6 +15,8 @@ import shutil
 import sqlite3
 import ssl
 import tempfile
+import threading
+import time
 from collections.abc import Mapping
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
@@ -47,6 +49,12 @@ def _active_pg_url(db_path: str | Path | None = None) -> str | None:
     )
 
 
+def _active_blob_token(db_path: str | Path | None = None) -> str | None:
+    if db_path is not None or os.environ.get("FINANCE_DB_PATH") or _active_pg_url(db_path):
+        return None
+    return os.environ.get("BLOB_READ_WRITE_TOKEN") or os.environ.get("FINANCE_BLOB_TOKEN") or None
+
+
 def get_storage_info(db_path: str | Path | None = None) -> dict[str, str]:
     pg_url = _active_pg_url(db_path)
     if pg_url:
@@ -56,11 +64,17 @@ def get_storage_info(db_path: str | Path | None = None) -> dict[str, str]:
             "persistent": "1",
             "label": f"Permanent Cloud PostgreSQL ({host})",
         }
+    if _active_blob_token(db_path):
+        return {
+            "mode": "vercel_blob",
+            "persistent": "1",
+            "label": "Permanent Vercel Private Blob Storage",
+        }
     if _is_readonly_runtime() and db_path is None and not os.environ.get("FINANCE_DB_PATH"):
         return {
             "mode": "ephemeral_sqlite",
             "persistent": "0",
-            "label": "Temporary Vercel Storage (/tmp/finance.db) — connect DATABASE_URL for permanent storage",
+            "label": "Temporary Vercel Storage (/tmp/finance.db) — connect storage for persistence",
         }
     return {
         "mode": "sqlite",
@@ -74,6 +88,8 @@ def get_storage_key(db_path: str | Path | None = None) -> str:
     if pg_url:
         parsed = urlparse(pg_url)
         return f"pg:{parsed.hostname}:{parsed.port or 5432}{parsed.path}"
+    if _active_blob_token(db_path):
+        return f"blob:{get_db_path(db_path).resolve()}"
     return f"sqlite:{get_db_path(db_path).resolve()}"
 
 
@@ -343,6 +359,119 @@ def _connect_postgres(pg_url: str) -> _PgConnectionWrapper:
     return _PgConnectionWrapper(raw)
 
 
+_BLOB_PATHNAME = "finledger/finance.db"
+_BLOB_LOCK = threading.RLock()
+_BLOB_STATE: dict[str, Any] = {
+    "etag": None,
+    "last_head_ts": 0.0,
+    "suppress_sync": 0,
+}
+
+
+def _blob_sdk():
+    from vercel.blob import BlobNotFoundError, sync as blob_sync
+    return blob_sync, BlobNotFoundError
+
+
+def _blob_pull(force_head: bool = False) -> tuple[bool, bool]:
+    """
+    Sync latest finance.db from Vercel Private Blob if newer than local staging copy.
+    Returns (remote_exists, downloaded_new).
+    """
+    if not _active_blob_token():
+        return False, False
+    with _BLOB_LOCK:
+        if _BLOB_STATE["suppress_sync"] > 0:
+            return True, False
+        local_path = get_db_path()
+        local_path.parent.mkdir(parents=True, exist_ok=True)
+        now_m = time.monotonic()
+        min_age = 0.4 if force_head else 2.0
+        if local_path.exists() and (now_m - _BLOB_STATE["last_head_ts"]) < min_age:
+            return True, False
+
+        blob_sync, BlobNotFoundError = _blob_sdk()
+        try:
+            head = blob_sync.head_blob(_BLOB_PATHNAME)
+        except BlobNotFoundError:
+            _BLOB_STATE["last_head_ts"] = now_m
+            return False, False
+
+        _BLOB_STATE["last_head_ts"] = now_m
+        if local_path.exists() and _BLOB_STATE["etag"] and head.etag == _BLOB_STATE["etag"]:
+            return True, False
+
+        res = blob_sync.get_blob(_BLOB_PATHNAME, access="private")
+        if len(res.body) < 16 or res.body[:16] != b"SQLite format 3\x00":
+            raise ValueError("Remote Vercel Blob finance.db is not a valid SQLite file")
+
+        tmp_dl = local_path.with_suffix(".db.dl")
+        tmp_dl.write_bytes(res.body)
+        os.replace(tmp_dl, local_path)
+        for suffix in ("-wal", "-shm"):
+            sidecar = Path(str(local_path) + suffix)
+            sidecar.unlink(missing_ok=True)
+        _BLOB_STATE["etag"] = res.metadata.etag
+        return True, True
+
+
+def _blob_push(target_path: Path | None = None) -> None:
+    """Create a clean checkpointed SQLite snapshot and upload atomically to Vercel Private Blob."""
+    if not _active_blob_token():
+        return
+    with _BLOB_LOCK:
+        if _BLOB_STATE["suppress_sync"] > 0:
+            return
+        local_path = target_path or get_db_path()
+        if not local_path.exists():
+            return
+        blob_sync, _ = _blob_sdk()
+        tmp_fd, tmp_name = tempfile.mkstemp(suffix=".db")
+        os.close(tmp_fd)
+        snap_path = Path(tmp_name)
+        try:
+            src = sqlite3.connect(str(local_path), timeout=15.0)
+            dst = sqlite3.connect(str(snap_path))
+            try:
+                src.backup(dst)
+            finally:
+                dst.close()
+                src.close()
+            data = snap_path.read_bytes()
+        finally:
+            snap_path.unlink(missing_ok=True)
+
+        put_res = blob_sync.put_blob(
+            _BLOB_PATHNAME,
+            data,
+            access="private",
+            content_type="application/x-sqlite3",
+            add_random_suffix=False,
+            allow_overwrite=True,
+            cache_control_max_age=0,
+        )
+        _BLOB_STATE["etag"] = put_res.etag
+        _BLOB_STATE["last_head_ts"] = time.monotonic()
+
+
+def sync_blob_for_request(force_head: bool = False) -> None:
+    """Called before handling HTTP requests when Vercel Private Blob storage is active."""
+    if not _active_blob_token():
+        return
+    remote_exists, downloaded = _blob_pull(force_head=force_head)
+    if not remote_exists:
+        if not get_db_path().exists():
+            init_db()
+        else:
+            _blob_push()
+    elif downloaded:
+        _BLOB_STATE["suppress_sync"] += 1
+        try:
+            init_db()
+        finally:
+            _BLOB_STATE["suppress_sync"] -= 1
+
+
 def get_connection(db_path: str | Path | None = None) -> Any:
     pg_url = _active_pg_url(db_path)
     if pg_url:
@@ -352,21 +481,29 @@ def get_connection(db_path: str | Path | None = None) -> Any:
     conn = sqlite3.connect(str(path), timeout=15.0, isolation_level=None)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
-    try:
-        conn.execute("PRAGMA journal_mode = WAL")
-    except sqlite3.Error:
+    if _active_blob_token(db_path):
         conn.execute("PRAGMA journal_mode = DELETE")
+    else:
+        try:
+            conn.execute("PRAGMA journal_mode = WAL")
+        except sqlite3.Error:
+            conn.execute("PRAGMA journal_mode = DELETE")
     return conn
 
 
 @contextmanager
 def atomic_tx(db_path: str | Path | None = None) -> Iterator[Any]:
+    sync_blob = bool(_active_blob_token(db_path) and _BLOB_STATE["suppress_sync"] == 0)
+    if sync_blob:
+        _blob_pull(force_head=True)
     conn = get_connection(db_path)
+    committed = False
     try:
         conn.execute("BEGIN IMMEDIATE")
         yield conn
         if conn.in_transaction:
             conn.execute("COMMIT")
+            committed = True
     except Exception:
         try:
             if conn.in_transaction:
@@ -376,10 +513,27 @@ def atomic_tx(db_path: str | Path | None = None) -> Iterator[Any]:
         raise
     finally:
         conn.close()
+        if sync_blob and committed:
+            _blob_push()
 
 
 def init_db(db_path: str | Path | None = None) -> None:
     """Create tables if missing and seed default configuration on first run."""
+    blob_mode = bool(_active_blob_token(db_path) and _BLOB_STATE["suppress_sync"] == 0)
+    remote_existed = True
+    if blob_mode:
+        remote_existed, _ = _blob_pull(force_head=True)
+        _BLOB_STATE["suppress_sync"] += 1
+    try:
+        _init_db_internal(db_path)
+    finally:
+        if blob_mode:
+            _BLOB_STATE["suppress_sync"] -= 1
+    if blob_mode and not remote_existed:
+        _blob_push()
+
+
+def _init_db_internal(db_path: str | Path | None = None) -> None:
     ddl_statements = [
         """
         CREATE TABLE IF NOT EXISTS app_settings (
@@ -2861,11 +3015,20 @@ def restore_database_from_file(uploaded_path: Path, db_path: str | Path | None =
         check_conn.close()
 
     target = get_db_path(db_path)
-    src = sqlite3.connect(str(uploaded_path))
-    dst = sqlite3.connect(str(target))
+    blob_mode = bool(_active_blob_token(db_path))
+    if blob_mode:
+        _BLOB_STATE["suppress_sync"] += 1
     try:
-        src.backup(dst)
+        src = sqlite3.connect(str(uploaded_path))
+        dst = sqlite3.connect(str(target))
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+            src.close()
+        init_db(db_path)
     finally:
-        dst.close()
-        src.close()
-    init_db(db_path)
+        if blob_mode:
+            _BLOB_STATE["suppress_sync"] -= 1
+    if blob_mode:
+        _blob_push(target)

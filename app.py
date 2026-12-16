@@ -50,7 +50,9 @@ if STATIC_DIR.exists():
 
 @app.middleware("http")
 async def _no_cache_static(request: Request, call_next):
-    _ensure_db_ready()
+    if not request.url.path.startswith("/static/"):
+        _ensure_db_ready()
+        db.sync_blob_for_request(force_head=(request.method not in ("GET", "HEAD")))
     response = await call_next(request)
     if request.url.path == "/" or request.url.path.startswith("/static/"):
         response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
