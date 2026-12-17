@@ -13,6 +13,7 @@
     investments: null,
     people: [],
     reserves: null,
+    bills: null,
     transactions: [],
     charts: { allocation: null, expenses: null },
     theme: localStorage.getItem('pf_theme') || 'dark',
@@ -249,6 +250,7 @@
     people: 'People & Friend Dues',
     investments: 'Investments Portfolio',
     reserves: 'Savings & Reserves',
+    bills: 'Recurring Bills & Dues',
     history: 'Transaction History',
     settings: 'Settings & Backup',
   };
@@ -279,6 +281,7 @@
     if (screen === 'people') renderPeopleScreen();
     if (screen === 'investments') renderInvestmentsScreen();
     if (screen === 'reserves') renderReservesScreen();
+    if (screen === 'bills') renderBillsScreen();
     if (screen === 'settings') renderSettingsScreen();
     if (!opts.skipScroll) {
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -308,7 +311,7 @@
   // Data Refresh
   // -------------------------------------------------------------------------
   async function refreshAll() {
-    const [meta, dashboard, investments, people, reserves] = await Promise.all([
+    const [meta, dashboard, investments, people, reserves, bills] = await Promise.all([
       api('/api/meta'),
       api('/api/dashboard'),
       api('/api/investments'),
@@ -318,12 +321,17 @@
         showToast('Restart app server (start_app.bat) to enable Savings & Reserves backend', 'info');
         return { summary: { total_reserved: 0, total_target: 0, overall_pct: 0, goal_count: 0 }, reserves: [], entries: [] };
       }),
+      api('/api/bills').catch((err) => {
+        if (err && err.message === 'Authentication required') throw err;
+        return { summary: { active_count: 0, paused_count: 0, overdue_count: 0, due_count: 0, pending_count: 0, upcoming_count: 0, paid_count: 0, total_due_now: 0, upcoming_total: 0, total_monthly_commitment: 0 }, bills: [], recent_payments: [] };
+      }),
     ]);
     state.meta = meta;
     state.dashboard = dashboard;
     state.investments = investments;
     state.people = people;
     state.reserves = reserves;
+    state.bills = bills;
 
     const prefs = meta.preferences || {};
     state.userId = prefs.user_id || state.userId || 'admin';
@@ -339,6 +347,7 @@
     renderPeopleScreen();
     renderInvestmentsScreen();
     renderReservesScreen();
+    renderBillsScreen();
     renderSettingsScreen();
     populateHistoryFilters();
     if (state.currentScreen === 'history') {
@@ -357,15 +366,21 @@
   }
 
   function renderHomeScreen() {
-    const { kpis, wallets, card_reminders = [] } = state.dashboard;
+    const { kpis, wallets, card_reminders = [], bill_reminders = [], bills_summary = {} } = state.dashboard;
+    const upcomingBills = (state.bills?.bills || []).filter((b) => b.status === 'upcoming');
+    const hasDuesOrUpcoming = card_reminders.length > 0 || bill_reminders.length > 0 || upcomingBills.length > 0;
 
     const remEl = $('#home-cc-reminders');
-    if (card_reminders.length === 0) {
+    if (!hasDuesOrUpcoming) {
       remEl.classList.add('hidden');
       remEl.innerHTML = '';
     } else {
       remEl.classList.remove('hidden');
-      remEl.innerHTML = card_reminders
+      const totalCardDue = round2(card_reminders.reduce((s, c) => s + Number(c.billed_due || 0), 0));
+      const totalRecDue = round2(bill_reminders.reduce((s, b) => s + Number(b.amount || 0), 0));
+      const unifiedDue = round2(totalCardDue + totalRecDue);
+
+      const ccHtml = card_reminders
         .map((c) => {
           const urgent = c.reminder_level === 'overdue' || c.reminder_level === 'due_today';
           const soon = c.reminder_level === 'due_soon';
@@ -383,7 +398,7 @@
             <div class="rounded-[20px] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${wrapCls}">
               <div class="space-y-0.5">
                 <div class="text-xs sm:text-sm font-bold flex flex-wrap items-center gap-2">
-                  <span>Payment Reminder: ${esc(c.name)}</span>
+                  <span>Credit Card Due: ${esc(c.name)}</span>
                   <span class="px-2.5 py-0.5 rounded-full bg-white/60 dark:bg-white/10 border border-slate-200/60 dark:border-white/15 text-[11px] font-bold">Billed Due: ${moneySpan(c.billed_due)}</span>
                 </div>
                 <div class="text-xs opacity-90">${esc(c.reminder_text)} • Unbilled (next bill ${esc(fmtShortDate(c.next_bill_date))}): ${moneySpan(c.unbilled_amount)}</div>
@@ -395,6 +410,63 @@
             </div>`;
         })
         .join('');
+
+      const billHtml = bill_reminders
+        .map((b) => {
+          const isOverdue = b.status === 'overdue';
+          const isDueToday = b.days_until_due === 0;
+          const wrapCls = isOverdue
+            ? 'glass-card border-rose-400/40 bg-rose-500/10 text-rose-900 dark:text-rose-100'
+            : isDueToday
+            ? 'glass-card border-amber-400/40 bg-amber-500/10 text-amber-900 dark:text-amber-100'
+            : 'glass-card border-sky-400/35 bg-sky-500/10 text-slate-900 dark:text-[#F8FAFC]';
+          const badgeCls = isOverdue
+            ? 'bg-rose-500/20 border border-rose-400/40 text-rose-700 dark:text-[#F43F5E]'
+            : isDueToday
+            ? 'bg-amber-500/20 border border-amber-400/40 text-amber-800 dark:text-amber-300'
+            : 'glass-pill-active';
+          const btnCls = isOverdue ? 'glass-btn-rose' : 'glass-btn-emerald';
+          return `
+            <div class="rounded-[20px] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${wrapCls}">
+              <div class="space-y-0.5">
+                <div class="text-xs sm:text-sm font-bold flex flex-wrap items-center gap-2">
+                  <span>Monthly Bill: ${esc(b.name)}</span>
+                  <span class="px-2.5 py-0.5 rounded-full bg-white/60 dark:bg-white/10 border border-slate-200/60 dark:border-white/15 text-[11px] font-bold">${moneySpan(b.amount)}</span>
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${badgeCls}">${esc(b.status_badge)}</span>
+                </div>
+                <div class="text-xs opacity-90">${esc(b.status_text)}${b.default_wallet_name ? ` • Default: ${esc(b.default_wallet_name)}` : ''}</div>
+              </div>
+              <button type="button" data-bill-pay="${b.id}"
+                class="px-3.5 py-2 rounded-xl text-xs font-semibold shrink-0 transition ${btnCls}">
+                Pay Now →
+              </button>
+            </div>`;
+        })
+        .join('');
+
+      const upcomingBanner = upcomingBills.length > 0
+        ? `<div class="glass-subcard px-4 py-2.5 rounded-2xl flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div class="flex flex-wrap items-center gap-2 min-w-0">
+              <span class="px-2 py-0.5 rounded-full glass-pill-active text-[10px] font-bold">Upcoming Bills (${upcomingBills.length})</span>
+              <span class="text-slate-600 dark:text-[#CBD5E1] truncate">
+                ${upcomingBills.slice(0, 3).map((b) => `${esc(b.name)} ${fmtINR(b.amount)} (Due ${esc(fmtShortDate(b.due_date))})`).join(' • ')}${upcomingBills.length > 3 ? ` +${upcomingBills.length - 3} more` : ''}
+              </span>
+            </div>
+            <button type="button" data-open-bills-tab="1" class="text-[11px] font-semibold text-sky-600 dark:text-[#38BDF8] hover:underline shrink-0">View All →</button>
+          </div>`
+        : '';
+
+      const headerBar = `
+        <div class="flex flex-wrap items-center justify-between gap-2 px-1">
+          <div class="flex flex-wrap items-center gap-2">
+            <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-[#94A3B8]">Upcoming &amp; Due Bills</h3>
+            ${unifiedDue > 0 ? `<span class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-rose-500/15 border border-rose-400/30 text-rose-700 dark:text-[#F43F5E]">Total Due Now: ${moneySpan(unifiedDue)}</span>` : ''}
+            ${bills_summary?.upcoming_count > 0 ? `<span class="text-[11px] font-medium text-slate-500 dark:text-[#94A3B8]">Upcoming: ${moneySpan(bills_summary.upcoming_total)}</span>` : ''}
+          </div>
+          <button type="button" data-open-bills-tab="1" class="text-xs text-sky-600 dark:text-[#38BDF8] font-semibold hover:underline">Manage Recurring Bills →</button>
+        </div>`;
+
+      remEl.innerHTML = `${headerBar}${ccHtml}${billHtml}${upcomingBanner}`;
     }
 
     const ccSub =
@@ -2551,6 +2623,304 @@
       try {
         await api(`/api/reserves/entries/${eid}`, { method: 'DELETE' });
         showToast('Reserve entry deleted');
+        await refreshAll();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // SCREEN 3C: RECURRING MONTHLY BILLS & DUES
+  // -------------------------------------------------------------------------
+  function renderBillsScreen() {
+    const overview = state.bills;
+    if (!overview) return;
+    const { summary, bills, recent_payments } = overview;
+
+    $('#bills-summary-strip').innerHTML = `
+      <div class="glass-card p-4 border-rose-400/30">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Due &amp; Overdue Now</span>
+          ${summary.overdue_count > 0 ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-500/20 border border-rose-400/40 text-rose-700 dark:text-[#F43F5E]">${summary.overdue_count} Overdue</span>` : ''}
+        </div>
+        <div class="text-xl sm:text-2xl font-bold mt-1">${moneySpan(summary.total_due_now, summary.total_due_now > 0 ? 'text-rose-600 dark:text-[#F43F5E]' : 'text-emerald-600 dark:text-[#10B981]')}</div>
+        <div class="text-[11px] text-slate-400 dark:text-[#94A3B8] mt-0.5">${summary.pending_count} active bill(s) awaiting payment</div>
+      </div>
+
+      <div class="glass-card p-4 border-sky-400/30">
+        <div class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Upcoming This Cycle</div>
+        <div class="text-xl sm:text-2xl font-bold mt-1">${moneySpan(summary.upcoming_total, 'text-sky-600 dark:text-[#38BDF8]')}</div>
+        <div class="text-[11px] text-slate-400 dark:text-[#94A3B8] mt-0.5">${summary.upcoming_count} upcoming • ${summary.paid_count} paid this cycle</div>
+      </div>
+
+      <div class="glass-card p-4 bg-gradient-to-br from-emerald-500/20 via-sky-500/10 to-transparent border-emerald-400/35">
+        <div class="text-xs font-medium text-emerald-700 dark:text-[#10B981]">Monthly Fixed Bills</div>
+        <div class="text-xl sm:text-2xl font-bold mt-1">${moneySpan(summary.total_monthly_commitment)}</div>
+        <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-0.5">${summary.active_count} active • ${summary.paused_count} paused</div>
+      </div>`;
+
+    const grid = $('#bills-grid');
+    if (bills.length === 0) {
+      grid.innerHTML = `
+        <div class="md:col-span-2 lg:col-span-3 glass-card p-8 text-center space-y-3">
+          <div class="text-sm font-semibold">No Recurring Monthly Bills Added Yet</div>
+          <p class="text-xs text-slate-500 dark:text-[#94A3B8] max-w-md mx-auto">
+            Add Rent, Wi-Fi, Electricity, Gym, or Subscriptions with generation and payable-by days. Due and overdue bills appear automatically on your Dashboard.
+          </p>
+          <button type="button" id="bills-empty-new-btn" class="px-4 py-2 rounded-xl glass-btn-primary text-xs font-semibold">
+            + Add Recurring Bill
+          </button>
+        </div>`;
+      $('#bills-empty-new-btn')?.addEventListener('click', () => openBillModal(null));
+    } else {
+      const badgeStyles = {
+        overdue: 'bg-rose-500/20 border border-rose-400/40 text-rose-700 dark:text-[#F43F5E]',
+        due: 'bg-amber-500/20 border border-amber-400/40 text-amber-800 dark:text-amber-300',
+        upcoming: 'glass-pill-active',
+        paid: 'bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 dark:text-[#10B981]',
+        paused: 'bg-slate-500/15 border border-slate-400/30 text-slate-600 dark:text-[#94A3B8]',
+      };
+      grid.innerHTML = bills
+        .map((b) => {
+          const bCls = badgeStyles[b.status] || badgeStyles.upcoming;
+          const borderAccent =
+            b.status === 'overdue'
+              ? 'border-l-[3px] border-l-[#F43F5E]'
+              : b.status === 'due'
+              ? 'border-l-[3px] border-l-amber-400'
+              : b.status === 'paid'
+              ? 'border-l-[3px] border-l-[#10B981]'
+              : '';
+          const canPayNow = !b.is_paused && !b.is_paid_cycle;
+          const payBtnCls = b.status === 'overdue' ? 'glass-btn-rose' : b.status === 'due' ? 'glass-btn-emerald' : 'glass-btn-primary';
+          const payBtnLabel = b.status === 'upcoming' ? 'Pay Early' : 'Pay Now';
+          return `
+            <div class="glass-card glass-card-interactive p-4 sm:p-5 flex flex-col justify-between gap-3.5 ${borderAccent}">
+              <div class="space-y-3">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="min-w-0">
+                    <h4 class="text-sm sm:text-base font-bold truncate">${esc(b.name)}</h4>
+                    <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-0.5">${esc(b.category_name)}${b.default_wallet_name ? ` • ${esc(b.default_wallet_name)}` : ''}</div>
+                  </div>
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${bCls}">${esc(b.status_badge)}</span>
+                </div>
+
+                <div class="flex items-baseline justify-between gap-2">
+                  <div class="text-lg sm:text-xl font-bold">${moneySpan(b.amount)}</div>
+                  <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] tabular-nums">Gen ${b.gen_day}th • Due ${b.due_day}th</div>
+                </div>
+
+                <div class="glass-subcard p-2.5 rounded-xl text-xs">
+                  <div class="font-medium ${b.status === 'overdue' ? 'text-rose-600 dark:text-[#F43F5E]' : b.status === 'paid' ? 'text-emerald-600 dark:text-[#10B981]' : 'text-slate-700 dark:text-[#CBD5E1]'}">
+                    ${esc(b.status_text)}
+                  </div>
+                  <div class="text-[10px] text-slate-400 dark:text-[#94A3B8] mt-0.5">
+                    Cycle ${esc(b.cycle_key)} • Gen ${esc(fmtShortDate(b.gen_date))} → Due ${esc(fmtShortDate(b.due_date))}
+                  </div>
+                </div>
+
+                ${b.note ? `<p class="text-xs text-slate-500 dark:text-[#94A3B8] line-clamp-2">${esc(b.note)}</p>` : ''}
+              </div>
+
+              <div class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-900/10 dark:border-white/[0.08]">
+                ${
+                  canPayNow
+                    ? `<button type="button" data-bill-pay="${b.id}" class="flex-1 px-3 py-1.5 rounded-xl ${payBtnCls} text-[11px] font-semibold">${payBtnLabel}</button>`
+                    : `<span class="flex-1 px-3 py-1.5 rounded-xl glass-subcard text-center text-[11px] font-semibold text-slate-500 dark:text-[#94A3B8]">${b.is_paused ? 'Paused' : 'Paid ✓'}</span>`
+                }
+                <button type="button" data-bill-edit="${b.id}" class="px-2.5 py-1.5 rounded-xl glass-btn-ghost text-[11px] font-semibold">Edit</button>
+                <button type="button" data-bill-toggle-pause="${b.id}" class="px-2.5 py-1.5 rounded-xl glass-btn-ghost text-[11px] font-semibold">${b.is_paused ? 'Resume' : 'Pause'}</button>
+                <button type="button" data-bill-delete="${b.id}" class="px-2.5 py-1.5 rounded-xl glass-btn-ghost text-rose-600 dark:text-[#F43F5E] text-[11px] font-semibold">Delete</button>
+              </div>
+            </div>`;
+        })
+        .join('');
+    }
+
+    $('#bills-payments-count').textContent = `${recent_payments.length} payment(s)`;
+    const tbody = $('#bills-payments-tbody');
+    if (recent_payments.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="5" class="px-4 py-6 text-center text-xs text-slate-400 dark:text-[#94A3B8]">No recurring bill payments recorded yet.</td></tr>`;
+    } else {
+      tbody.innerHTML = recent_payments
+        .map(
+          (p) => `
+          <tr class="glass-table-row">
+            <td class="px-4 py-2.5 whitespace-nowrap">${esc(p.paid_date)}</td>
+            <td class="px-3 py-2.5 font-semibold">${esc(p.bill_name)}</td>
+            <td class="px-3 py-2.5 text-xs"><span class="px-2 py-0.5 rounded-full glass-subcard font-mono">${esc(p.cycle_key)}</span></td>
+            <td class="px-3 py-2.5 text-xs text-slate-500 dark:text-[#94A3B8]">${esc(p.wallet_name || '—')}</td>
+            <td class="px-4 py-2.5 text-right font-bold text-rose-600 dark:text-[#F43F5E]">${moneySpan(p.paid_amount)}</td>
+          </tr>`
+        )
+        .join('');
+    }
+  }
+
+  function populateBillModalSelects(bill = null) {
+    const meta = state.meta;
+    if (!meta) return;
+    const wallets = [...meta.wallets];
+    const cats = [...meta.categories.expense];
+
+    const wSel = $('#bm-wallet');
+    wSel.innerHTML =
+      `<option value="">Choose when paying (Optional)</option>` +
+      wallets.map((w) => `<option value="${w.id}">${esc(w.name)}</option>`).join('');
+    wSel.value = bill && bill.default_wallet_id ? String(bill.default_wallet_id) : '';
+
+    const cSel = $('#bm-category');
+    if (bill?.category_name && !cats.some((c) => c.name === bill.category_name)) {
+      cats.push({ id: -1, name: bill.category_name });
+    }
+    cSel.innerHTML = cats.map((c) => `<option value="${esc(c.name)}">${esc(c.name)}</option>`).join('');
+    const defaultCat = cats.some((c) => c.name === 'Bills') ? 'Bills' : (cats[0]?.name || 'Other');
+    cSel.value = bill?.category_name || defaultCat;
+  }
+
+  function openBillModal(bill = null) {
+    const isEdit = Boolean(bill);
+    populateBillModalSelects(bill);
+    $('#bm-id').value = isEdit ? String(bill.id) : '';
+    $('#bm-title').textContent = isEdit ? `Edit Bill: ${bill.name}` : 'Add Recurring Bill';
+    $('#bm-submit-btn').textContent = isEdit ? 'Save Changes' : 'Save Recurring Bill';
+    $('#bm-name').value = isEdit ? bill.name : '';
+    $('#bm-amount').value = isEdit ? String(bill.amount) : '';
+    $('#bm-gen-day').value = isEdit ? String(bill.gen_day) : '1';
+    $('#bm-due-day').value = isEdit ? String(bill.due_day) : '10';
+    $('#bm-note').value = isEdit ? bill.note || '' : '';
+    $('#bill-modal').classList.remove('hidden');
+    $('#bm-name').focus();
+  }
+
+  function openPayBillModal(bill) {
+    const meta = state.meta;
+    if (!meta) return;
+    const wallets = [...meta.wallets];
+    const cats = [...meta.categories.expense];
+
+    $('#pbm-bill-id').value = String(bill.id);
+    $('#pbm-title').textContent = `Pay Bill: ${bill.name}`;
+    $('#pbm-subtitle').textContent = `Cycle ${bill.cycle_key} • Due ${fmtShortDate(bill.due_date)} (${bill.status_badge})`;
+    $('#pbm-date').value = todayISO();
+    $('#pbm-amount').value = Number(bill.amount).toFixed(2);
+
+    const wSel = $('#pbm-wallet');
+    wSel.innerHTML = wallets.map((w) => `<option value="${w.id}">${esc(w.name)}</option>`).join('');
+    if (bill.default_wallet_id && wallets.some((w) => w.id === bill.default_wallet_id)) {
+      wSel.value = String(bill.default_wallet_id);
+    } else if (wallets[0]) {
+      wSel.value = String(wallets[0].id);
+    }
+
+    const cSel = $('#pbm-category');
+    if (bill.category_name && !cats.some((c) => c.name === bill.category_name)) {
+      cats.push({ id: -1, name: bill.category_name });
+    }
+    cSel.innerHTML = cats.map((c) => `<option value="${esc(c.name)}">${esc(c.name)}</option>`).join('');
+    cSel.value = bill.category_name || 'Bills';
+
+    $('#pbm-note').value = `Recurring Bill: ${bill.name} (${bill.cycle_key})`;
+    $('#pay-bill-modal').classList.remove('hidden');
+    $('#pbm-amount').focus();
+  }
+
+  $('#bills-new-btn').addEventListener('click', () => openBillModal(null));
+  $('#bm-close-btn').addEventListener('click', () => $('#bill-modal').classList.add('hidden'));
+  $('#bm-cancel-btn').addEventListener('click', () => $('#bill-modal').classList.add('hidden'));
+  $('#pbm-close-btn').addEventListener('click', () => $('#pay-bill-modal').classList.add('hidden'));
+  $('#pbm-cancel-btn').addEventListener('click', () => $('#pay-bill-modal').classList.add('hidden'));
+
+  $('#bm-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const bid = $('#bm-id').value;
+    const widVal = $('#bm-wallet').value;
+    const payload = {
+      name: $('#bm-name').value.trim(),
+      amount: round2(parseFloat($('#bm-amount').value)),
+      gen_day: Number($('#bm-gen-day').value),
+      due_day: Number($('#bm-due-day').value),
+      default_wallet_id: widVal ? Number(widVal) : null,
+      category_name: $('#bm-category').value || 'Bills',
+      note: $('#bm-note').value.trim(),
+    };
+    try {
+      if (bid) {
+        await api(`/api/bills/${bid}`, { method: 'PUT', body: payload });
+        showToast('Recurring bill updated');
+      } else {
+        await api('/api/bills', { method: 'POST', body: payload });
+        showToast('Recurring bill created');
+      }
+      $('#bill-modal').classList.add('hidden');
+      await refreshAll();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  $('#pbm-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const bid = $('#pbm-bill-id').value;
+    const payload = {
+      wallet_id: Number($('#pbm-wallet').value),
+      amount: round2(parseFloat($('#pbm-amount').value)),
+      paid_date: $('#pbm-date').value,
+      category_name: $('#pbm-category').value || 'Bills',
+      note: $('#pbm-note').value.trim(),
+    };
+    try {
+      await api(`/api/bills/${bid}/pay`, { method: 'POST', body: payload });
+      $('#pay-bill-modal').classList.add('hidden');
+      showToast('Bill paid & recorded in Ledger');
+      await refreshAll();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  document.addEventListener('click', async (e) => {
+    if (e.target.closest('[data-open-bills-tab]')) {
+      navigateTo('bills');
+      return;
+    }
+    const payBtn = e.target.closest('[data-bill-pay]');
+    if (payBtn) {
+      const b = state.bills?.bills.find((x) => x.id === Number(payBtn.dataset.billPay));
+      if (b) openPayBillModal(b);
+      return;
+    }
+    const editBtn = e.target.closest('[data-bill-edit]');
+    if (editBtn) {
+      const b = state.bills?.bills.find((x) => x.id === Number(editBtn.dataset.billEdit));
+      if (b) openBillModal(b);
+      return;
+    }
+    const pauseBtn = e.target.closest('[data-bill-toggle-pause]');
+    if (pauseBtn) {
+      const b = state.bills?.bills.find((x) => x.id === Number(pauseBtn.dataset.billTogglePause));
+      if (!b) return;
+      try {
+        await api(`/api/bills/${b.id}`, {
+          method: 'PATCH',
+          body: { is_paused: !b.is_paused },
+        });
+        showToast(b.is_paused ? `Resumed ${b.name}` : `Paused ${b.name}`);
+        await refreshAll();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+      return;
+    }
+    const delBtn = e.target.closest('[data-bill-delete]');
+    if (delBtn) {
+      const b = state.bills?.bills.find((x) => x.id === Number(delBtn.dataset.billDelete));
+      if (!b) return;
+      if (!confirm(`Delete recurring bill "${b.name}"? (Past expense transactions in your History will remain intact.)`)) return;
+      try {
+        await api(`/api/bills/${b.id}`, { method: 'DELETE' });
+        showToast('Recurring bill deleted');
         await refreshAll();
       } catch (err) {
         showToast(err.message, 'error');

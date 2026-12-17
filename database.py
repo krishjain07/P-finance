@@ -160,6 +160,8 @@ _TABLES_WITH_ID = {
     "transaction_splits",
     "reserves",
     "reserve_entries",
+    "recurring_bills",
+    "recurring_bill_payments",
 }
 
 
@@ -709,11 +711,40 @@ def _init_db_internal(db_path: str | Path | None = None) -> None:
             created_at TEXT NOT NULL
         )
         """,
+        """
+        CREATE TABLE IF NOT EXISTS recurring_bills (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            amount REAL NOT NULL CHECK(amount > 0),
+            gen_day INTEGER NOT NULL CHECK(gen_day BETWEEN 1 AND 31),
+            due_day INTEGER NOT NULL CHECK(due_day BETWEEN 1 AND 31),
+            default_wallet_id INTEGER REFERENCES wallets(id) ON DELETE SET NULL,
+            category_name TEXT NOT NULL DEFAULT 'Bills',
+            note TEXT NOT NULL DEFAULT '',
+            is_paused INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS recurring_bill_payments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            bill_id INTEGER NOT NULL REFERENCES recurring_bills(id) ON DELETE CASCADE,
+            cycle_key TEXT NOT NULL,
+            paid_date TEXT NOT NULL,
+            paid_amount REAL NOT NULL CHECK(paid_amount > 0),
+            wallet_id INTEGER REFERENCES wallets(id) ON DELETE SET NULL,
+            transaction_id INTEGER REFERENCES transactions(id) ON DELETE SET NULL,
+            created_at TEXT NOT NULL,
+            UNIQUE(bill_id, cycle_key)
+        )
+        """,
         "CREATE INDEX IF NOT EXISTS idx_tx_date ON transactions(date DESC, id DESC)",
         "CREATE INDEX IF NOT EXISTS idx_tx_action ON transactions(action_type)",
         "CREATE INDEX IF NOT EXISTS idx_splits_tx ON transaction_splits(transaction_id)",
         "CREATE INDEX IF NOT EXISTS idx_splits_person ON transaction_splits(person_id)",
         "CREATE INDEX IF NOT EXISTS idx_reserve_entries_res ON reserve_entries(reserve_id, date DESC, id DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_bill_payments_cycle ON recurring_bill_payments(bill_id, cycle_key)",
     ]
     with atomic_tx(db_path) as conn:
         is_pg = getattr(conn, "is_postgres", False)
@@ -1789,6 +1820,9 @@ def get_dashboard(as_of_date: date | None = None, db_path: str | Path | None = N
                 ]
                 chart_scope = "All Time"
 
+        bills_overview = _build_recurring_bills_overview(conn, as_of_date=as_of_date)
+        bill_reminders = [b for b in bills_overview["bills"] if b["status"] in ("overdue", "due")]
+
         return {
             "kpis": {
                 "bank_cash_total": bank_cash_total,
@@ -1805,6 +1839,8 @@ def get_dashboard(as_of_date: date | None = None, db_path: str | Path | None = N
             },
             "wallets": wallets,
             "card_reminders": card_reminders,
+            "bill_reminders": bill_reminders,
+            "bills_summary": bills_overview["summary"],
             "charts": {
                 "allocation": allocation,
                 "expense_breakdown": monthly_categories,
@@ -2355,6 +2391,11 @@ def update_transaction(tx_id: int, data: dict[str, Any], db_path: str | Path | N
         if tx["asset_id"] is not None and tx["asset_id"] != old_asset_id:
             _validate_asset_timeline(conn, tx["asset_id"])
 
+        conn.execute(
+            "UPDATE recurring_bill_payments SET paid_date = ?, paid_amount = ?, wallet_id = ? WHERE transaction_id = ?",
+            (tx["date"], tx["amount"], tx["wallet_id"], tx_id),
+        )
+
         row = conn.execute("SELECT * FROM transactions WHERE id = ?", (tx_id,)).fetchone()
         return _hydrate_transactions(conn, [row])[0]
 
@@ -2365,6 +2406,7 @@ def delete_transaction(tx_id: int, db_path: str | Path | None = None) -> None:
         if not existing:
             raise ValueError("Transaction not found")
         old_asset_id = existing["asset_id"]
+        conn.execute("DELETE FROM recurring_bill_payments WHERE transaction_id = ?", (tx_id,))
         conn.execute("DELETE FROM transactions WHERE id = ?", (tx_id,))
         if old_asset_id is not None:
             _validate_asset_timeline(conn, old_asset_id)
@@ -2920,6 +2962,424 @@ def delete_reserve_entry(entry_id: int, db_path: str | Path | None = None) -> No
 
 
 # ---------------------------------------------------------------------------
+# Recurring Monthly Bills & Auto-Due Tracking
+# ---------------------------------------------------------------------------
+
+def _bill_cycle_state(
+    ref: date,
+    gen_day: int,
+    due_day: int,
+    paid_cycles: dict[str, dict[str, Any]],
+    is_paused: bool,
+) -> dict[str, Any]:
+    """
+    Evaluate current cycle, resolved dates (clamped cleanly for shorter months),
+    and status ('overdue', 'due', 'upcoming', 'paid', 'paused').
+    Supports both same-month (due_day >= gen_day) and cross-month (due_day < gen_day) cycles.
+    """
+    gen_day = max(1, min(31, int(gen_day)))
+    due_day = max(1, min(31, int(due_day)))
+    ny, nm = (ref.year + 1, 1) if ref.month == 12 else (ref.year, ref.month + 1)
+    py, pm = (ref.year - 1, 12) if ref.month == 1 else (ref.year, ref.month - 1)
+    this_gen = _bill_date_for_month(ref.year, ref.month, gen_day)
+
+    if due_day >= gen_day:
+        cycle_key = f"{ref.year:04d}-{ref.month:02d}"
+        gen_date = this_gen
+        due_date = _bill_date_for_month(ref.year, ref.month, due_day)
+        next_gen_date = _bill_date_for_month(ny, nm, gen_day)
+        next_due_date = _bill_date_for_month(ny, nm, due_day)
+    else:
+        # Cross-month bill (e.g. generates 25th, payable by 5th of next month)
+        if ref >= this_gen:
+            cycle_key = f"{ref.year:04d}-{ref.month:02d}"
+            gen_date = this_gen
+            due_date = _bill_date_for_month(ny, nm, due_day)
+            next_gen_date = _bill_date_for_month(ny, nm, gen_day)
+            ny2, nm2 = (ny + 1, 1) if nm == 12 else (ny, nm + 1)
+            next_due_date = _bill_date_for_month(ny2, nm2, due_day)
+        else:
+            cycle_key = f"{py:04d}-{pm:02d}"
+            gen_date = _bill_date_for_month(py, pm, gen_day)
+            due_date = _bill_date_for_month(ref.year, ref.month, due_day)
+            next_gen_date = this_gen
+            next_due_date = _bill_date_for_month(ny, nm, due_day)
+
+    paid_info = paid_cycles.get(cycle_key)
+    days_until_due = (due_date - ref).days
+    days_until_gen = (gen_date - ref).days
+    days_overdue = max(0, (ref - due_date).days)
+
+    if is_paused:
+        status = "paused"
+        status_badge = "Paused"
+        status_text = "Auto-due tracking paused"
+    elif paid_info is not None:
+        status = "paid"
+        status_badge = f"Paid ({cycle_key})"
+        status_text = f"Paid ₹{paid_info['paid_amount']:.2f} on {paid_info['paid_date']} • Next bill {next_gen_date.strftime('%d %b')}"
+    elif ref < gen_date:
+        status = "upcoming"
+        status_badge = f"In {days_until_gen}d" if days_until_gen > 0 else "Upcoming"
+        status_text = f"Generates {gen_date.strftime('%d %b')} • Payable by {due_date.strftime('%d %b')}"
+    elif ref <= due_date:
+        status = "due"
+        if days_until_due == 0:
+            status_badge = "Due Today"
+            status_text = f"Due today ({due_date.strftime('%d %b')})"
+        else:
+            status_badge = f"Due in {days_until_due} day" + ("s" if days_until_due != 1 else "")
+            status_text = f"Generated {gen_date.strftime('%d %b')} • Due {due_date.strftime('%d %b')}"
+    else:
+        status = "overdue"
+        status_badge = f"Overdue ({days_overdue}d)"
+        status_text = f"Was due {due_date.strftime('%d %b')} ({days_overdue} day{'s' if days_overdue != 1 else ''} overdue)"
+
+    return {
+        "cycle_key": cycle_key,
+        "gen_date": gen_date.strftime("%Y-%m-%d"),
+        "due_date": due_date.strftime("%Y-%m-%d"),
+        "next_gen_date": next_gen_date.strftime("%Y-%m-%d"),
+        "next_due_date": next_due_date.strftime("%Y-%m-%d"),
+        "status": status,
+        "status_badge": status_badge,
+        "status_text": status_text,
+        "days_until_due": days_until_due,
+        "days_until_gen": days_until_gen,
+        "days_overdue": days_overdue,
+        "is_paid_cycle": paid_info is not None,
+        "paid_info": paid_info,
+    }
+
+
+def _build_recurring_bills_overview(
+    conn: sqlite3.Connection,
+    as_of_date: date | None = None,
+) -> dict[str, Any]:
+    ref = as_of_date or date.today()
+    wallets_map = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM wallets").fetchall()}
+    bill_rows = conn.execute("SELECT * FROM recurring_bills ORDER BY is_paused ASC, due_day ASC, id ASC").fetchall()
+    pay_rows = conn.execute(
+        """
+        SELECT bp.*, rb.name AS bill_name, w.name AS wallet_name
+        FROM recurring_bill_payments bp
+        JOIN recurring_bills rb ON rb.id = bp.bill_id
+        LEFT JOIN wallets w ON w.id = bp.wallet_id
+        ORDER BY bp.paid_date DESC, bp.id DESC
+        """
+    ).fetchall()
+
+    payments_by_bill: dict[int, dict[str, dict[str, Any]]] = {}
+    recent_payments: list[dict[str, Any]] = []
+    for pr in pay_rows:
+        pdict = {
+            "id": pr["id"],
+            "bill_id": pr["bill_id"],
+            "bill_name": pr["bill_name"],
+            "cycle_key": pr["cycle_key"],
+            "paid_date": pr["paid_date"],
+            "paid_amount": round2(float(pr["paid_amount"])),
+            "wallet_id": pr["wallet_id"],
+            "wallet_name": pr["wallet_name"] or wallets_map.get(pr["wallet_id"], ""),
+            "transaction_id": pr["transaction_id"],
+            "created_at": pr["created_at"],
+        }
+        payments_by_bill.setdefault(pr["bill_id"], {})[pr["cycle_key"]] = pdict
+        recent_payments.append(pdict)
+
+    priority_rank = {"overdue": 0, "due": 1, "upcoming": 2, "paid": 3, "paused": 4}
+    bills: list[dict[str, Any]] = []
+    for r in bill_rows:
+        bid = r["id"]
+        is_paused = bool(r["is_paused"])
+        state_info = _bill_cycle_state(
+            ref=ref,
+            gen_day=int(r["gen_day"]),
+            due_day=int(r["due_day"]),
+            paid_cycles=payments_by_bill.get(bid, {}),
+            is_paused=is_paused,
+        )
+        bills.append(
+            {
+                "id": bid,
+                "name": r["name"],
+                "amount": round2(float(r["amount"])),
+                "gen_day": int(r["gen_day"]),
+                "due_day": int(r["due_day"]),
+                "default_wallet_id": r["default_wallet_id"],
+                "default_wallet_name": wallets_map.get(r["default_wallet_id"], "") if r["default_wallet_id"] else "",
+                "category_name": r["category_name"] or "Bills",
+                "note": r["note"] or "",
+                "is_paused": is_paused,
+                "created_at": r["created_at"],
+                "updated_at": r["updated_at"],
+                **state_info,
+            }
+        )
+
+    bills.sort(key=lambda b: (priority_rank.get(b["status"], 9), b["due_date"], b["id"]))
+
+    overdue_bills = [b for b in bills if b["status"] == "overdue"]
+    due_bills = [b for b in bills if b["status"] == "due"]
+    upcoming_bills = [b for b in bills if b["status"] == "upcoming"]
+    paid_bills = [b for b in bills if b["status"] == "paid"]
+    paused_bills = [b for b in bills if b["status"] == "paused"]
+    active_bills = [b for b in bills if not b["is_paused"]]
+
+    summary = {
+        "as_of_date": ref.strftime("%Y-%m-%d"),
+        "active_count": len(active_bills),
+        "paused_count": len(paused_bills),
+        "overdue_count": len(overdue_bills),
+        "due_count": len(due_bills),
+        "pending_count": len(overdue_bills) + len(due_bills),
+        "upcoming_count": len(upcoming_bills),
+        "paid_count": len(paid_bills),
+        "total_due_now": round2(sum(b["amount"] for b in overdue_bills + due_bills)),
+        "upcoming_total": round2(sum(b["amount"] for b in upcoming_bills)),
+        "total_monthly_commitment": round2(sum(b["amount"] for b in active_bills)),
+    }
+    return {
+        "summary": summary,
+        "bills": bills,
+        "recent_payments": recent_payments[:100],
+    }
+
+
+def get_recurring_bills_overview(
+    as_of_date: date | None = None,
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    conn = get_connection(db_path)
+    try:
+        return _build_recurring_bills_overview(conn, as_of_date=as_of_date)
+    finally:
+        conn.close()
+
+
+def create_recurring_bill(
+    name: str,
+    amount: float,
+    gen_day: int,
+    due_day: int,
+    default_wallet_id: int | None = None,
+    category_name: str = "Bills",
+    note: str = "",
+    as_of_date: date | None = None,
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    clean_name = (name or "").strip()
+    if not clean_name:
+        raise ValueError("Bill name is required")
+    amt = round2(float(amount))
+    if amt <= 0:
+        raise ValueError("Bill amount must be greater than 0")
+    g_day = int(gen_day)
+    d_day = int(due_day)
+    if not (1 <= g_day <= 31) or not (1 <= d_day <= 31):
+        raise ValueError("Generation day and payable-by day must be between 1 and 31")
+    cat = (category_name or "").strip() or "Bills"
+
+    with atomic_tx(db_path) as conn:
+        if default_wallet_id is not None:
+            if not conn.execute("SELECT 1 FROM wallets WHERE id = ?", (int(default_wallet_id),)).fetchone():
+                raise ValueError("Selected default wallet does not exist")
+        now = _utc_iso()
+        cur = conn.execute(
+            """
+            INSERT INTO recurring_bills (
+                name, amount, gen_day, due_day, default_wallet_id, category_name, note, is_paused, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+            """,
+            (clean_name, amt, g_day, d_day, int(default_wallet_id) if default_wallet_id is not None else None, cat, (note or "").strip(), now, now),
+        )
+        bid = cur.lastrowid
+        overview = _build_recurring_bills_overview(conn, as_of_date=as_of_date)
+        return next(b for b in overview["bills"] if b["id"] == bid)
+
+
+def update_recurring_bill(
+    bill_id: int,
+    name: str | None = None,
+    amount: float | None = None,
+    gen_day: int | None = None,
+    due_day: int | None = None,
+    default_wallet_id: int | None = None,
+    clear_default_wallet: bool = False,
+    category_name: str | None = None,
+    note: str | None = None,
+    is_paused: bool | None = None,
+    as_of_date: date | None = None,
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    with atomic_tx(db_path) as conn:
+        row = conn.execute("SELECT * FROM recurring_bills WHERE id = ?", (bill_id,)).fetchone()
+        if not row:
+            raise ValueError("Recurring bill not found")
+
+        new_name = name.strip() if name is not None else row["name"]
+        if not new_name:
+            raise ValueError("Bill name cannot be empty")
+        new_amt = round2(float(amount)) if amount is not None else round2(float(row["amount"]))
+        if new_amt <= 0:
+            raise ValueError("Bill amount must be greater than 0")
+        new_gen = int(gen_day) if gen_day is not None else int(row["gen_day"])
+        new_due = int(due_day) if due_day is not None else int(row["due_day"])
+        if not (1 <= new_gen <= 31) or not (1 <= new_due <= 31):
+            raise ValueError("Generation day and payable-by day must be between 1 and 31")
+
+        if clear_default_wallet:
+            new_wid = None
+        elif default_wallet_id is not None:
+            if not conn.execute("SELECT 1 FROM wallets WHERE id = ?", (int(default_wallet_id),)).fetchone():
+                raise ValueError("Selected default wallet does not exist")
+            new_wid = int(default_wallet_id)
+        else:
+            new_wid = row["default_wallet_id"]
+
+        new_cat = (category_name.strip() or "Bills") if category_name is not None else (row["category_name"] or "Bills")
+        new_note = note.strip() if note is not None else (row["note"] or "")
+        new_paused = (1 if is_paused else 0) if is_paused is not None else int(row["is_paused"])
+
+        conn.execute(
+            """
+            UPDATE recurring_bills
+            SET name = ?, amount = ?, gen_day = ?, due_day = ?, default_wallet_id = ?,
+                category_name = ?, note = ?, is_paused = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (new_name, new_amt, new_gen, new_due, new_wid, new_cat, new_note, new_paused, _utc_iso(), bill_id),
+        )
+        overview = _build_recurring_bills_overview(conn, as_of_date=as_of_date)
+        return next(b for b in overview["bills"] if b["id"] == bill_id)
+
+
+def delete_recurring_bill(bill_id: int, db_path: str | Path | None = None) -> None:
+    with atomic_tx(db_path) as conn:
+        if not conn.execute("SELECT 1 FROM recurring_bills WHERE id = ?", (bill_id,)).fetchone():
+            raise ValueError("Recurring bill not found")
+        conn.execute("DELETE FROM recurring_bills WHERE id = ?", (bill_id,))
+
+
+def pay_recurring_bill(
+    bill_id: int,
+    wallet_id: int,
+    amount: float | None = None,
+    paid_date: str | None = None,
+    category_name: str | None = None,
+    note: str | None = None,
+    as_of_date: date | None = None,
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    ref = as_of_date or date.today()
+    pdate_str = (paid_date or ref.strftime("%Y-%m-%d")).strip()
+    try:
+        date.fromisoformat(pdate_str)
+    except ValueError as exc:
+        raise ValueError("Invalid payment date (expected YYYY-MM-DD)") from exc
+
+    with atomic_tx(db_path) as conn:
+        row = conn.execute("SELECT * FROM recurring_bills WHERE id = ?", (bill_id,)).fetchone()
+        if not row:
+            raise ValueError("Recurring bill not found")
+        if bool(row["is_paused"]):
+            raise ValueError(f"Bill '{row['name']}' is paused. Resume it before recording a cycle payment.")
+
+        wid = int(wallet_id)
+        if not conn.execute("SELECT 1 FROM wallets WHERE id = ?", (wid,)).fetchone():
+            raise ValueError("Valid paying account is required")
+
+        paid_amt = round2(float(amount) if amount is not None else float(row["amount"]))
+        if paid_amt <= 0:
+            raise ValueError("Payment amount must be greater than 0")
+
+        existing_pays = conn.execute(
+            "SELECT * FROM recurring_bill_payments WHERE bill_id = ?",
+            (bill_id,),
+        ).fetchall()
+        paid_map = {
+            pr["cycle_key"]: {
+                "id": pr["id"],
+                "cycle_key": pr["cycle_key"],
+                "paid_date": pr["paid_date"],
+                "paid_amount": round2(float(pr["paid_amount"])),
+            }
+            for pr in existing_pays
+        }
+        cycle_info = _bill_cycle_state(ref, int(row["gen_day"]), int(row["due_day"]), paid_map, False)
+        cycle_key = cycle_info["cycle_key"]
+        if cycle_key in paid_map:
+            raise ValueError(f"'{row['name']}' is already marked Paid for cycle {cycle_key}")
+
+        cat = (category_name or "").strip() or (row["category_name"] or "Bills")
+        tx_note = (note or "").strip() or f"Recurring Bill: {row['name']} ({cycle_key})"
+        tx = _validate_and_normalize_tx(
+            conn,
+            {
+                "date": pdate_str,
+                "action_type": "expense",
+                "paid_by_type": "wallet",
+                "wallet_id": wid,
+                "amount": paid_amt,
+                "category_name": cat,
+                "is_split": False,
+                "note": tx_note,
+            },
+        )
+        now = _utc_iso()
+        tx_cur = conn.execute(
+            """
+            INSERT INTO transactions (
+                date, action_type, amount, my_share, is_split, split_mode, include_me,
+                wallet_id, paid_by_person_id, from_type, from_id, to_type, to_id,
+                category_name, asset_id, quantity, borrow_mode, note, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                tx["date"],
+                tx["action_type"],
+                tx["amount"],
+                tx["my_share"],
+                tx["is_split"],
+                tx["split_mode"],
+                tx["include_me"],
+                tx["wallet_id"],
+                tx["paid_by_person_id"],
+                tx["from_type"],
+                tx["from_id"],
+                tx["to_type"],
+                tx["to_id"],
+                tx["category_name"],
+                tx["asset_id"],
+                tx["quantity"],
+                tx["borrow_mode"],
+                tx["note"],
+                now,
+                now,
+            ),
+        )
+        tx_id = tx_cur.lastrowid
+
+        conn.execute(
+            """
+            INSERT INTO recurring_bill_payments (
+                bill_id, cycle_key, paid_date, paid_amount, wallet_id, transaction_id, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (bill_id, cycle_key, pdate_str, paid_amt, wid, tx_id, now),
+        )
+
+        overview = _build_recurring_bills_overview(conn, as_of_date=ref)
+        updated_bill = next(b for b in overview["bills"] if b["id"] == bill_id)
+        tx_row = conn.execute("SELECT * FROM transactions WHERE id = ?", (tx_id,)).fetchone()
+        return {
+            "bill": updated_bill,
+            "transaction": _hydrate_transactions(conn, [tx_row])[0],
+            "overview": overview,
+        }
+
+
+# ---------------------------------------------------------------------------
 # Backup & Restore
 # ---------------------------------------------------------------------------
 
@@ -2931,6 +3391,8 @@ def _export_pg_to_sqlite(pg_conn: Any, dest_path: Path) -> None:
     try:
         dst.execute("BEGIN IMMEDIATE")
         for tbl in (
+            "recurring_bill_payments",
+            "recurring_bills",
             "reserve_entries",
             "reserves",
             "transaction_splits",
@@ -2956,6 +3418,8 @@ def _export_pg_to_sqlite(pg_conn: Any, dest_path: Path) -> None:
             "transaction_splits",
             "reserves",
             "reserve_entries",
+            "recurring_bills",
+            "recurring_bill_payments",
         )
         for tbl in copy_order:
             rows = pg_conn.execute(f"SELECT * FROM {tbl}").fetchall()
@@ -2990,6 +3454,8 @@ def _import_sqlite_to_pg(sqlite_conn: sqlite3.Connection, pg_conn: Any) -> None:
         for r in sqlite_conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
     }
     delete_order = (
+        "recurring_bill_payments",
+        "recurring_bills",
         "reserve_entries",
         "reserves",
         "transaction_splits",
@@ -3018,6 +3484,8 @@ def _import_sqlite_to_pg(sqlite_conn: sqlite3.Connection, pg_conn: Any) -> None:
         "transaction_splits",
         "reserves",
         "reserve_entries",
+        "recurring_bills",
+        "recurring_bill_payments",
     )
     for tbl in copy_order:
         if tbl not in sqlite_tables_set or tbl not in pg_tables_set:

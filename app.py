@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 import tempfile
 from contextlib import asynccontextmanager
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -217,6 +218,36 @@ class ReserveEntryCreatePayload(BaseModel):
     note: str = ""
 
 
+class RecurringBillPayload(BaseModel):
+    name: str
+    amount: float
+    gen_day: int
+    due_day: int
+    default_wallet_id: int | None = None
+    category_name: str = "Bills"
+    note: str = ""
+
+
+class RecurringBillPatchPayload(BaseModel):
+    name: str | None = None
+    amount: float | None = None
+    gen_day: int | None = None
+    due_day: int | None = None
+    default_wallet_id: int | None = None
+    clear_default_wallet: bool = False
+    category_name: str | None = None
+    note: str | None = None
+    is_paused: bool | None = None
+
+
+class RecurringBillPayPayload(BaseModel):
+    wallet_id: int
+    amount: float | None = None
+    paid_date: str | None = None
+    category_name: str | None = None
+    note: str | None = None
+
+
 # ---------------------------------------------------------------------------
 # Root & Health
 # ---------------------------------------------------------------------------
@@ -316,8 +347,8 @@ def api_meta():
 
 
 @app.get("/api/dashboard", dependencies=[Depends(require_auth)])
-def api_dashboard():
-    return db.get_dashboard()
+def api_dashboard(as_of: str | None = None):
+    return db.get_dashboard(as_of_date=_parse_as_of_query(as_of))
 
 
 # ---------------------------------------------------------------------------
@@ -528,6 +559,111 @@ def api_delete_reserve_entry(entry_id: int):
     try:
         db.delete_reserve_entry(entry_id)
         return {"ok": True}
+    except ValueError as exc:
+        msg = str(exc)
+        code = 404 if "not found" in msg.lower() else 400
+        raise HTTPException(status_code=code, detail=msg) from exc
+
+
+# ---------------------------------------------------------------------------
+# Recurring Monthly Bills & Auto-Due Tracking
+# ---------------------------------------------------------------------------
+
+def _parse_as_of_query(as_of: str | None) -> date | None:
+    if not as_of:
+        return None
+    try:
+        return date.fromisoformat(as_of.strip())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid as_of date format (expected YYYY-MM-DD)") from exc
+
+
+@app.get("/api/bills", dependencies=[Depends(require_auth)])
+def api_bills_overview(as_of: str | None = None):
+    return db.get_recurring_bills_overview(as_of_date=_parse_as_of_query(as_of))
+
+
+@app.post("/api/bills", dependencies=[Depends(require_auth)], status_code=201)
+def api_create_bill(payload: RecurringBillPayload, as_of: str | None = None):
+    try:
+        return db.create_recurring_bill(
+            name=payload.name,
+            amount=payload.amount,
+            gen_day=payload.gen_day,
+            due_day=payload.due_day,
+            default_wallet_id=payload.default_wallet_id,
+            category_name=payload.category_name,
+            note=payload.note,
+            as_of_date=_parse_as_of_query(as_of),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.put("/api/bills/{bill_id}", dependencies=[Depends(require_auth)])
+def api_update_bill(bill_id: int, payload: RecurringBillPayload, as_of: str | None = None):
+    try:
+        return db.update_recurring_bill(
+            bill_id=bill_id,
+            name=payload.name,
+            amount=payload.amount,
+            gen_day=payload.gen_day,
+            due_day=payload.due_day,
+            default_wallet_id=payload.default_wallet_id,
+            clear_default_wallet=payload.default_wallet_id is None,
+            category_name=payload.category_name,
+            note=payload.note,
+            as_of_date=_parse_as_of_query(as_of),
+        )
+    except ValueError as exc:
+        msg = str(exc)
+        code = 404 if "not found" in msg.lower() else 400
+        raise HTTPException(status_code=code, detail=msg) from exc
+
+
+@app.patch("/api/bills/{bill_id}", dependencies=[Depends(require_auth)])
+def api_patch_bill(bill_id: int, payload: RecurringBillPatchPayload, as_of: str | None = None):
+    try:
+        return db.update_recurring_bill(
+            bill_id=bill_id,
+            name=payload.name,
+            amount=payload.amount,
+            gen_day=payload.gen_day,
+            due_day=payload.due_day,
+            default_wallet_id=payload.default_wallet_id,
+            clear_default_wallet=payload.clear_default_wallet,
+            category_name=payload.category_name,
+            note=payload.note,
+            is_paused=payload.is_paused,
+            as_of_date=_parse_as_of_query(as_of),
+        )
+    except ValueError as exc:
+        msg = str(exc)
+        code = 404 if "not found" in msg.lower() else 400
+        raise HTTPException(status_code=code, detail=msg) from exc
+
+
+@app.delete("/api/bills/{bill_id}", dependencies=[Depends(require_auth)])
+def api_delete_bill(bill_id: int):
+    try:
+        db.delete_recurring_bill(bill_id)
+        return {"ok": True}
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/api/bills/{bill_id}/pay", dependencies=[Depends(require_auth)], status_code=201)
+def api_pay_bill(bill_id: int, payload: RecurringBillPayPayload, as_of: str | None = None):
+    try:
+        return db.pay_recurring_bill(
+            bill_id=bill_id,
+            wallet_id=payload.wallet_id,
+            amount=payload.amount,
+            paid_date=payload.paid_date,
+            category_name=payload.category_name,
+            note=payload.note,
+            as_of_date=_parse_as_of_query(as_of),
+        )
     except ValueError as exc:
         msg = str(exc)
         code = 404 if "not found" in msg.lower() else 400

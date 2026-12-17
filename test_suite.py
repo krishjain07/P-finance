@@ -660,6 +660,13 @@ class FinanceAppTestSuite(unittest.TestCase):
             "qa-form-container",
             "chart-allocation",
             "chart-expenses",
+            "screen-bills",
+            "bills-new-btn",
+            "bills-summary-strip",
+            "bills-grid",
+            "bills-payments-tbody",
+            "bill-modal",
+            "pay-bill-modal",
         ):
             self.assertIn(f'id="{required_id}"', html, f"Missing DOM element #{required_id}")
 
@@ -1566,6 +1573,212 @@ class FinanceAppTestSuite(unittest.TestCase):
                 os.environ["BLOB_READ_WRITE_TOKEN"] = old_tok
             if old_fin is not None:
                 os.environ["FINANCE_DB_PATH"] = old_fin
+
+    # ------------------------------------------------------------------
+    # 13. Recurring Monthly Bills & Auto-Due Tracking
+    # ------------------------------------------------------------------
+    def test_13_recurring_monthly_bills_and_dues(self) -> None:
+        self._login()
+        _, wallets, _ = self._meta_maps()
+
+        # Seed SBI bank balance & a credit card billed due to verify unified Dashboard reminders
+        self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-01",
+                "action_type": "income",
+                "wallet_id": wallets["SBI"],
+                "amount": 30000.0,
+                "category_name": "Salary",
+                "note": "Monthly Salary",
+            },
+        )
+        self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-10",
+                "action_type": "expense",
+                "paid_by_type": "wallet",
+                "wallet_id": wallets["Axis Bank Credit Card"],
+                "amount": 2500.0,
+                "category_name": "Shopping",
+                "note": "Card purchase",
+                "is_split": False,
+            },
+        )
+
+        # Test Case 1: Auto-Due & Overdue Detection evaluated on as_of=2026-12-18
+        r_wifi = self.client.post(
+            "/api/bills?as_of=2026-12-18",
+            json={
+                "name": "JioFiber Broadband",
+                "amount": 999.0,
+                "gen_day": 15,
+                "due_day": 22,
+                "default_wallet_id": wallets["SBI"],
+                "category_name": "Bills",
+                "note": "300Mbps plan",
+            },
+        )
+        self.assertEqual(r_wifi.status_code, 201, r_wifi.text)
+        wifi = r_wifi.json()
+        self.assertEqual(wifi["status"], "due")
+        self.assertEqual(wifi["days_until_due"], 4)
+        self.assertEqual(wifi["status_badge"], "Due in 4 days")
+
+        r_rent = self.client.post(
+            "/api/bills?as_of=2026-12-18",
+            json={
+                "name": "Apartment Rent",
+                "amount": 12000.0,
+                "gen_day": 1,
+                "due_day": 10,
+                "default_wallet_id": wallets["ICICI"],
+                "category_name": "Rent",
+                "note": "Flat 302",
+            },
+        )
+        self.assertEqual(r_rent.status_code, 201)
+        rent = r_rent.json()
+        self.assertEqual(rent["status"], "overdue")
+        self.assertEqual(rent["days_overdue"], 8)
+
+        r_gym = self.client.post(
+            "/api/bills?as_of=2026-12-18",
+            json={
+                "name": "Gym Membership",
+                "amount": 1500.0,
+                "gen_day": 24,
+                "due_day": 28,
+                "default_wallet_id": wallets["Cash"],
+                "category_name": "Other",
+            },
+        )
+        self.assertEqual(r_gym.status_code, 201)
+        self.assertEqual(r_gym.json()["status"], "upcoming")
+
+        dash = self.client.get("/api/dashboard?as_of=2026-12-18").json()
+        # Both Credit Card billed due and Recurring Bills due/overdue surface together
+        self.assertTrue(any(c["name"] == "Axis Bank Credit Card" for c in dash["card_reminders"]))
+        rem_names = {b["name"]: b["status"] for b in dash["bill_reminders"]}
+        self.assertEqual(rem_names, {"Apartment Rent": "overdue", "JioFiber Broadband": "due"})
+        self.assertAlmostEqual(dash["bills_summary"]["total_due_now"], 12999.0)
+        self.assertAlmostEqual(dash["bills_summary"]["upcoming_total"], 1500.0)
+
+        # Test Case 2: One-Click "Pay Now" updates wallet, Ledger History, marks cycle Paid & blocks duplicates
+        r_pay_wifi = self.client.post(
+            f"/api/bills/{wifi['id']}/pay?as_of=2026-12-18",
+            json={
+                "wallet_id": wallets["SBI"],
+                "amount": 1050.0,
+                "paid_date": "2026-12-18",
+                "category_name": "Bills",
+                "note": "JioFiber with GST",
+            },
+        )
+        self.assertEqual(r_pay_wifi.status_code, 201, r_pay_wifi.text)
+        pay_data = r_pay_wifi.json()
+        self.assertEqual(pay_data["bill"]["status"], "paid")
+        self.assertTrue(pay_data["bill"]["is_paid_cycle"])
+        wifi_tx_id = pay_data["transaction"]["id"]
+
+        # Duplicate payment in the same cycle must fail cleanly
+        r_dup = self.client.post(
+            f"/api/bills/{wifi['id']}/pay?as_of=2026-12-19",
+            json={"wallet_id": wallets["SBI"]},
+        )
+        self.assertEqual(r_dup.status_code, 400)
+
+        dash_after_pay = self.client.get("/api/dashboard?as_of=2026-12-18").json()
+        w_bal = {w["name"]: w["balance"] for w in dash_after_pay["wallets"]}
+        self.assertAlmostEqual(w_bal["SBI"], 28950.0)  # 30000 - 1050
+        self.assertEqual(len(dash_after_pay["bill_reminders"]), 1)  # Only Rent remains due/overdue
+        self.assertAlmostEqual(dash_after_pay["bills_summary"]["total_due_now"], 12000.0)
+        self._assert_accounting_conservation("after paying recurring bill via bank")
+
+        # Deleting the transaction in History reverts the bill cleanly to unpaid ('due')
+        self.assertEqual(self.client.delete(f"/api/transactions/{wifi_tx_id}").status_code, 200)
+        bills_after_del = self.client.get("/api/bills?as_of=2026-12-18").json()
+        wifi_reverted = next(b for b in bills_after_del["bills"] if b["id"] == wifi["id"])
+        self.assertEqual(wifi_reverted["status"], "due")
+        self.assertFalse(wifi_reverted["is_paid_cycle"])
+
+        # Re-pay via Credit Card and confirm Credit Card liability increases cleanly
+        r_pay_cc = self.client.post(
+            f"/api/bills/{wifi['id']}/pay?as_of=2026-12-18",
+            json={"wallet_id": wallets["Axis Bank Credit Card"], "paid_date": "2026-12-18"},
+        )
+        self.assertEqual(r_pay_cc.status_code, 201)
+        cc_wallet = next(w for w in self.client.get("/api/dashboard?as_of=2026-12-18").json()["wallets"] if w["name"] == "Axis Bank Credit Card")
+        self.assertAlmostEqual(cc_wallet["balance"], -3499.0)  # -2500 - 999
+        self._assert_accounting_conservation("after paying recurring bill via Credit Card")
+
+        # Test Case 3: Shorter-month clamping (28/29/30/31) & next-cycle rollover
+        r_month_end = self.client.post(
+            "/api/bills?as_of=2026-02-28",
+            json={
+                "name": "Month-End Server Rent",
+                "amount": 500.0,
+                "gen_day": 31,
+                "due_day": 31,
+                "default_wallet_id": wallets["Cash"],
+                "category_name": "Bills",
+            },
+        )
+        self.assertEqual(r_month_end.status_code, 201)
+        me_feb = r_month_end.json()
+        self.assertEqual(me_feb["gen_date"], "2026-02-28")
+        self.assertEqual(me_feb["due_date"], "2026-02-28")
+        self.assertEqual(me_feb["status"], "due")
+        self.assertEqual(me_feb["status_badge"], "Due Today")
+
+        # Leap year Feb 2024 clamps day 31 -> 2024-02-29; April 2026 clamps day 31 -> 2026-04-30
+        feb_leap = next(b for b in self.client.get("/api/bills?as_of=2024-02-29").json()["bills"] if b["id"] == me_feb["id"])
+        self.assertEqual(feb_leap["gen_date"], "2024-02-29")
+        self.assertEqual(feb_leap["due_date"], "2024-02-29")
+        apr_2026 = next(b for b in self.client.get("/api/bills?as_of=2026-04-29").json()["bills"] if b["id"] == me_feb["id"])
+        self.assertEqual(apr_2026["gen_date"], "2026-04-30")
+        self.assertEqual(apr_2026["due_date"], "2026-04-30")
+        self.assertEqual(apr_2026["status"], "upcoming")
+
+        # Cross-month cycle (gen_day=25, due_day=5): paid Dec cycle stays paid in early Jan, resets Jan 25!
+        r_cross = self.client.post(
+            "/api/bills?as_of=2026-12-28",
+            json={
+                "name": "Cross-Month Electricity",
+                "amount": 1800.0,
+                "gen_day": 25,
+                "due_day": 5,
+                "default_wallet_id": wallets["SBI"],
+                "category_name": "Bills",
+            },
+        )
+        cross_id = r_cross.json()["id"]
+        self.assertEqual(r_cross.json()["cycle_key"], "2026-12")
+        self.assertEqual(r_cross.json()["due_date"], "2027-01-05")
+        self.assertEqual(r_cross.json()["status"], "due")
+
+        self.client.post(
+            f"/api/bills/{cross_id}/pay?as_of=2027-01-02",
+            json={"wallet_id": wallets["SBI"], "paid_date": "2027-01-02"},
+        )
+        jan10 = next(b for b in self.client.get("/api/bills?as_of=2027-01-10").json()["bills"] if b["id"] == cross_id)
+        self.assertEqual(jan10["cycle_key"], "2026-12")
+        self.assertEqual(jan10["status"], "paid")
+        jan25 = next(b for b in self.client.get("/api/bills?as_of=2027-01-25").json()["bills"] if b["id"] == cross_id)
+        self.assertEqual(jan25["cycle_key"], "2027-01")
+        self.assertEqual(jan25["due_date"], "2027-02-05")
+        self.assertEqual(jan25["status"], "due")
+
+        # Pause, Resume, Edit & Delete recurring bill
+        r_pause = self.client.patch(f"/api/bills/{r_gym.json()['id']}?as_of=2026-12-25", json={"is_paused": True})
+        self.assertEqual(r_pause.status_code, 200)
+        self.assertEqual(r_pause.json()["status"], "paused")
+        self.assertEqual(
+            self.client.patch(f"/api/bills/{r_gym.json()['id']}?as_of=2026-12-25", json={"is_paused": False}).json()["status"],
+            "due",
+        )
+        self.assertEqual(self.client.delete(f"/api/bills/{r_gym.json()['id']}").status_code, 200)
 
 
 if __name__ == "__main__":
