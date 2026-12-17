@@ -2707,7 +2707,7 @@
 
                 <div class="flex items-baseline justify-between gap-2">
                   <div class="text-lg sm:text-xl font-bold">${moneySpan(b.amount)}</div>
-                  <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] tabular-nums">Gen ${b.gen_day}th • Due ${b.due_day}th</div>
+                  <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] tabular-nums">Every ${esc(ordinalDay(b.gen_day))} → ${esc(ordinalDay(b.due_day))}${b.due_next_month ? ' (Next Month)' : ''}</div>
                 </div>
 
                 <div class="glass-subcard p-2.5 rounded-xl text-xs">
@@ -2757,11 +2757,78 @@
     }
   }
 
+  function ordinalDay(n) {
+    const d = Number(n) || 1;
+    const mod100 = d % 100;
+    if (mod100 >= 11 && mod100 <= 13) return `${d}th`;
+    const mod10 = d % 10;
+    if (mod10 === 1) return `${d}st`;
+    if (mod10 === 2) return `${d}nd`;
+    if (mod10 === 3) return `${d}rd`;
+    return `${d}th`;
+  }
+
+  function resolveClampedDateISO(year, month1to12, day) {
+    const lastDom = new Date(year, month1to12, 0).getDate();
+    const d = Math.min(Math.max(1, day), lastDom);
+    return `${String(year).padStart(4, '0')}-${String(month1to12).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  }
+
+  function updateBillSchedulePreview(autoAdjustMonth = false) {
+    const gDay = Number($('#bm-gen-day').value) || 1;
+    const dDay = Number($('#bm-due-day').value) || 1;
+    const nmSel = $('#bm-due-next-month');
+    const sameOpt = nmSel.querySelector('option[value="0"]');
+    if (dDay < gDay) {
+      nmSel.value = '1';
+      if (sameOpt) sameOpt.disabled = true;
+    } else {
+      if (sameOpt) sameOpt.disabled = false;
+      if (autoAdjustMonth && nmSel.dataset.userPicked !== '1') {
+        nmSel.value = '0';
+      }
+    }
+    const isNextMonth = nmSel.value === '1';
+
+    const today = todayISO();
+    const [yStr, mStr] = today.split('-');
+    const y = Number(yStr);
+    const m = Number(mStr);
+    const genIso = resolveClampedDateISO(y, m, gDay);
+    const [ny, nm] = m === 12 ? [y + 1, 1] : [y, m + 1];
+    let targetGenIso = genIso;
+    let targetDueIso = isNextMonth ? resolveClampedDateISO(ny, nm, dDay) : resolveClampedDateISO(y, m, dDay);
+    if (!isNextMonth && today > targetDueIso) {
+      targetGenIso = resolveClampedDateISO(ny, nm, gDay);
+      targetDueIso = resolveClampedDateISO(ny, nm, dDay);
+    }
+
+    const previewEl = $('#bm-schedule-preview');
+    if (previewEl) {
+      previewEl.innerHTML = `Generates on <strong>${esc(ordinalDay(gDay))} of every month</strong> → Payable by <strong>${esc(ordinalDay(dDay))} of ${isNextMonth ? 'next month' : 'the same month'}</strong><br><span class="opacity-85">Upcoming cycle: ${esc(fmtShortDate(targetGenIso))} → Payable by ${esc(fmtShortDate(targetDueIso))}</span>`;
+    }
+  }
+
   function populateBillModalSelects(bill = null) {
     const meta = state.meta;
     if (!meta) return;
     const wallets = [...meta.wallets];
     const cats = [...meta.categories.expense];
+
+    const genSel = $('#bm-gen-day');
+    const dueSel = $('#bm-due-day');
+    if (genSel && genSel.options.length === 0) {
+      genSel.innerHTML = Array.from({ length: 31 }, (_, idx) => {
+        const d = idx + 1;
+        return `<option value="${d}">${ordinalDay(d)} of every month${d === 31 ? ' (or month end)' : ''}</option>`;
+      }).join('');
+    }
+    if (dueSel && dueSel.options.length === 0) {
+      dueSel.innerHTML = Array.from({ length: 31 }, (_, idx) => {
+        const d = idx + 1;
+        return `<option value="${d}">${ordinalDay(d)} day</option>`;
+      }).join('');
+    }
 
     const wSel = $('#bm-wallet');
     wSel.innerHTML =
@@ -2788,10 +2855,21 @@
     $('#bm-amount').value = isEdit ? String(bill.amount) : '';
     $('#bm-gen-day').value = isEdit ? String(bill.gen_day) : '1';
     $('#bm-due-day').value = isEdit ? String(bill.due_day) : '10';
+    const nmSel = $('#bm-due-next-month');
+    nmSel.dataset.userPicked = isEdit ? '1' : '';
+    nmSel.value = isEdit ? (bill.due_next_month ? '1' : '0') : '0';
     $('#bm-note').value = isEdit ? bill.note || '' : '';
+    updateBillSchedulePreview(false);
     $('#bill-modal').classList.remove('hidden');
     $('#bm-name').focus();
   }
+
+  $('#bm-gen-day').addEventListener('change', () => updateBillSchedulePreview(true));
+  $('#bm-due-day').addEventListener('change', () => updateBillSchedulePreview(true));
+  $('#bm-due-next-month').addEventListener('change', () => {
+    $('#bm-due-next-month').dataset.userPicked = '1';
+    updateBillSchedulePreview(false);
+  });
 
   function openPayBillModal(bill) {
     const meta = state.meta;
@@ -2840,6 +2918,7 @@
       amount: round2(parseFloat($('#bm-amount').value)),
       gen_day: Number($('#bm-gen-day').value),
       due_day: Number($('#bm-due-day').value),
+      due_next_month: $('#bm-due-next-month').value === '1',
       default_wallet_id: widVal ? Number(widVal) : null,
       category_name: $('#bm-category').value || 'Bills',
       note: $('#bm-note').value.trim(),

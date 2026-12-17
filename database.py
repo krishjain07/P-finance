@@ -731,6 +731,7 @@ def _init_db_internal(db_path: str | Path | None = None) -> None:
             amount REAL NOT NULL CHECK(amount > 0),
             gen_day INTEGER NOT NULL CHECK(gen_day BETWEEN 1 AND 31),
             due_day INTEGER NOT NULL CHECK(due_day BETWEEN 1 AND 31),
+            due_next_month INTEGER NOT NULL DEFAULT -1,
             default_wallet_id INTEGER REFERENCES wallets(id) ON DELETE SET NULL,
             category_name TEXT NOT NULL DEFAULT 'Bills',
             note TEXT NOT NULL DEFAULT '',
@@ -798,6 +799,17 @@ def _init_db_internal(db_path: str | Path | None = None) -> None:
             tx_cols = {r["name"] for r in conn.execute("PRAGMA table_info(transactions)").fetchall()}
         if "borrow_mode" not in tx_cols:
             conn.execute("ALTER TABLE transactions ADD COLUMN borrow_mode TEXT NOT NULL DEFAULT ''")
+        if is_pg:
+            bill_cols = {
+                r["name"]
+                for r in conn.execute(
+                    "SELECT column_name AS name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'recurring_bills'"
+                ).fetchall()
+            }
+        else:
+            bill_cols = {r["name"] for r in conn.execute("PRAGMA table_info(recurring_bills)").fetchall()}
+        if "due_next_month" not in bill_cols:
+            conn.execute("ALTER TABLE recurring_bills ADD COLUMN due_next_month INTEGER NOT NULL DEFAULT -1")
         _seed_defaults(conn)
 
 
@@ -2978,43 +2990,70 @@ def delete_reserve_entry(entry_id: int, db_path: str | Path | None = None) -> No
 # Recurring Monthly Bills & Auto-Due Tracking
 # ---------------------------------------------------------------------------
 
+def _created_ist_date(created_at_iso: str) -> date | None:
+    s = (created_at_iso or "").strip()
+    if not s:
+        return None
+    try:
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(IST).date()
+    except ValueError:
+        return None
+
+
 def _bill_cycle_state(
     ref: date,
     gen_day: int,
     due_day: int,
     paid_cycles: dict[str, dict[str, Any]],
     is_paused: bool,
+    due_next_month: int = -1,
+    created_ist_date: date | None = None,
 ) -> dict[str, Any]:
     """
     Evaluate current cycle, resolved dates (clamped cleanly for shorter months),
     and status ('overdue', 'due', 'upcoming', 'paid', 'paused').
-    Supports both same-month (due_day >= gen_day) and cross-month (due_day < gen_day) cycles.
+    Supports both same-month (due_next_month=0, due_day >= gen_day)
+    and cross-month (due_next_month=1, e.g. generated 26th -> due 2nd of next month).
     """
     gen_day = max(1, min(31, int(gen_day)))
     due_day = max(1, min(31, int(due_day)))
+    is_next_month = (due_day < gen_day) if int(due_next_month) < 0 else (bool(due_next_month) or due_day < gen_day)
+
     ny, nm = (ref.year + 1, 1) if ref.month == 12 else (ref.year, ref.month + 1)
     py, pm = (ref.year - 1, 12) if ref.month == 1 else (ref.year, ref.month - 1)
     this_gen = _bill_date_for_month(ref.year, ref.month, gen_day)
 
-    if due_day >= gen_day:
+    if not is_next_month:
         cycle_key = f"{ref.year:04d}-{ref.month:02d}"
         gen_date = this_gen
         due_date = _bill_date_for_month(ref.year, ref.month, due_day)
         next_gen_date = _bill_date_for_month(ny, nm, gen_day)
         next_due_date = _bill_date_for_month(ny, nm, due_day)
     else:
-        # Cross-month bill (e.g. generates 25th, payable by 5th of next month)
-        if ref >= this_gen:
+        # Cross-month bill (e.g. generates 26th, payable by 2nd of next month)
+        ny2, nm2 = (ny + 1, 1) if nm == 12 else (ny, nm + 1)
+        prev_due = _bill_date_for_month(ref.year, ref.month, due_day)
+        prev_cycle_key = f"{py:04d}-{pm:02d}"
+        # If ref is before this month's gen_day, check whether previous month's cycle already ended
+        # before the bill even existed (no payment recorded for prev_cycle_key and prev_due < created_ist_date)
+        skip_phantom_prev = (
+            created_ist_date is not None
+            and prev_cycle_key not in paid_cycles
+            and prev_due < created_ist_date <= ref
+        )
+        if ref >= this_gen or skip_phantom_prev:
             cycle_key = f"{ref.year:04d}-{ref.month:02d}"
             gen_date = this_gen
             due_date = _bill_date_for_month(ny, nm, due_day)
             next_gen_date = _bill_date_for_month(ny, nm, gen_day)
-            ny2, nm2 = (ny + 1, 1) if nm == 12 else (ny, nm + 1)
             next_due_date = _bill_date_for_month(ny2, nm2, due_day)
         else:
-            cycle_key = f"{py:04d}-{pm:02d}"
+            cycle_key = prev_cycle_key
             gen_date = _bill_date_for_month(py, pm, gen_day)
-            due_date = _bill_date_for_month(ref.year, ref.month, due_day)
+            due_date = prev_due
             next_gen_date = this_gen
             next_due_date = _bill_date_for_month(ny, nm, due_day)
 
@@ -3050,6 +3089,7 @@ def _bill_cycle_state(
 
     return {
         "cycle_key": cycle_key,
+        "due_next_month": bool(is_next_month),
         "gen_date": gen_date.strftime("%Y-%m-%d"),
         "due_date": due_date.strftime("%Y-%m-%d"),
         "next_gen_date": next_gen_date.strftime("%Y-%m-%d"),
@@ -3105,12 +3145,15 @@ def _build_recurring_bills_overview(
     for r in bill_rows:
         bid = r["id"]
         is_paused = bool(r["is_paused"])
+        dnm_raw = int(r["due_next_month"]) if "due_next_month" in r.keys() else -1
         state_info = _bill_cycle_state(
             ref=ref,
             gen_day=int(r["gen_day"]),
             due_day=int(r["due_day"]),
             paid_cycles=payments_by_bill.get(bid, {}),
             is_paused=is_paused,
+            due_next_month=dnm_raw,
+            created_ist_date=_created_ist_date(r["created_at"]),
         )
         bills.append(
             {
@@ -3175,6 +3218,7 @@ def create_recurring_bill(
     amount: float,
     gen_day: int,
     due_day: int,
+    due_next_month: bool | int | None = None,
     default_wallet_id: int | None = None,
     category_name: str = "Bills",
     note: str = "",
@@ -3191,6 +3235,12 @@ def create_recurring_bill(
     d_day = int(due_day)
     if not (1 <= g_day <= 31) or not (1 <= d_day <= 31):
         raise ValueError("Generation day and payable-by day must be between 1 and 31")
+    if d_day < g_day:
+        dnm_val = 1
+    elif due_next_month is None:
+        dnm_val = 0
+    else:
+        dnm_val = 1 if bool(int(due_next_month)) else 0
     cat = (category_name or "").strip() or "Bills"
 
     with atomic_tx(db_path) as conn:
@@ -3201,10 +3251,10 @@ def create_recurring_bill(
         cur = conn.execute(
             """
             INSERT INTO recurring_bills (
-                name, amount, gen_day, due_day, default_wallet_id, category_name, note, is_paused, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+                name, amount, gen_day, due_day, due_next_month, default_wallet_id, category_name, note, is_paused, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
             """,
-            (clean_name, amt, g_day, d_day, int(default_wallet_id) if default_wallet_id is not None else None, cat, (note or "").strip(), now, now),
+            (clean_name, amt, g_day, d_day, dnm_val, int(default_wallet_id) if default_wallet_id is not None else None, cat, (note or "").strip(), now, now),
         )
         bid = cur.lastrowid
         overview = _build_recurring_bills_overview(conn, as_of_date=as_of_date)
@@ -3217,6 +3267,7 @@ def update_recurring_bill(
     amount: float | None = None,
     gen_day: int | None = None,
     due_day: int | None = None,
+    due_next_month: bool | int | None = None,
     default_wallet_id: int | None = None,
     clear_default_wallet: bool = False,
     category_name: str | None = None,
@@ -3241,6 +3292,16 @@ def update_recurring_bill(
         if not (1 <= new_gen <= 31) or not (1 <= new_due <= 31):
             raise ValueError("Generation day and payable-by day must be between 1 and 31")
 
+        old_dnm = int(row["due_next_month"]) if "due_next_month" in row.keys() else -1
+        if new_due < new_gen:
+            new_dnm = 1
+        elif due_next_month is not None:
+            new_dnm = 1 if bool(int(due_next_month)) else 0
+        elif old_dnm >= 0:
+            new_dnm = old_dnm
+        else:
+            new_dnm = 0
+
         if clear_default_wallet:
             new_wid = None
         elif default_wallet_id is not None:
@@ -3257,11 +3318,11 @@ def update_recurring_bill(
         conn.execute(
             """
             UPDATE recurring_bills
-            SET name = ?, amount = ?, gen_day = ?, due_day = ?, default_wallet_id = ?,
+            SET name = ?, amount = ?, gen_day = ?, due_day = ?, due_next_month = ?, default_wallet_id = ?,
                 category_name = ?, note = ?, is_paused = ?, updated_at = ?
             WHERE id = ?
             """,
-            (new_name, new_amt, new_gen, new_due, new_wid, new_cat, new_note, new_paused, _utc_iso(), bill_id),
+            (new_name, new_amt, new_gen, new_due, new_dnm, new_wid, new_cat, new_note, new_paused, _utc_iso(), bill_id),
         )
         overview = _build_recurring_bills_overview(conn, as_of_date=as_of_date)
         return next(b for b in overview["bills"] if b["id"] == bill_id)
@@ -3319,7 +3380,16 @@ def pay_recurring_bill(
             }
             for pr in existing_pays
         }
-        cycle_info = _bill_cycle_state(ref, int(row["gen_day"]), int(row["due_day"]), paid_map, False)
+        dnm_raw = int(row["due_next_month"]) if "due_next_month" in row.keys() else -1
+        cycle_info = _bill_cycle_state(
+            ref,
+            int(row["gen_day"]),
+            int(row["due_day"]),
+            paid_map,
+            False,
+            due_next_month=dnm_raw,
+            created_ist_date=_created_ist_date(row["created_at"]),
+        )
         cycle_key = cycle_info["cycle_key"]
         if cycle_key in paid_map:
             raise ValueError(f"'{row['name']}' is already marked Paid for cycle {cycle_key}")

@@ -223,6 +223,7 @@ class RecurringBillPayload(BaseModel):
     amount: float
     gen_day: int
     due_day: int
+    due_next_month: bool | None = None
     default_wallet_id: int | None = None
     category_name: str = "Bills"
     note: str = ""
@@ -233,6 +234,7 @@ class RecurringBillPatchPayload(BaseModel):
     amount: float | None = None
     gen_day: int | None = None
     due_day: int | None = None
+    due_next_month: bool | None = None
     default_wallet_id: int | None = None
     clear_default_wallet: bool = False
     category_name: str | None = None
@@ -591,6 +593,7 @@ def api_create_bill(payload: RecurringBillPayload, as_of: str | None = None):
             amount=payload.amount,
             gen_day=payload.gen_day,
             due_day=payload.due_day,
+            due_next_month=payload.due_next_month,
             default_wallet_id=payload.default_wallet_id,
             category_name=payload.category_name,
             note=payload.note,
@@ -609,6 +612,7 @@ def api_update_bill(bill_id: int, payload: RecurringBillPayload, as_of: str | No
             amount=payload.amount,
             gen_day=payload.gen_day,
             due_day=payload.due_day,
+            due_next_month=payload.due_next_month,
             default_wallet_id=payload.default_wallet_id,
             clear_default_wallet=payload.default_wallet_id is None,
             category_name=payload.category_name,
@@ -630,6 +634,7 @@ def api_patch_bill(bill_id: int, payload: RecurringBillPatchPayload, as_of: str 
             amount=payload.amount,
             gen_day=payload.gen_day,
             due_day=payload.due_day,
+            due_next_month=payload.due_next_month,
             default_wallet_id=payload.default_wallet_id,
             clear_default_wallet=payload.clear_default_wallet,
             category_name=payload.category_name,

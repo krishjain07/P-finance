@@ -666,6 +666,8 @@ class FinanceAppTestSuite(unittest.TestCase):
             "bills-grid",
             "bills-payments-tbody",
             "bill-modal",
+            "bm-due-next-month",
+            "bm-schedule-preview",
             "pay-bill-modal",
         ):
             self.assertIn(f'id="{required_id}"', html, f"Missing DOM element #{required_id}")
@@ -1769,6 +1771,63 @@ class FinanceAppTestSuite(unittest.TestCase):
         self.assertEqual(jan25["cycle_key"], "2027-01")
         self.assertEqual(jan25["due_date"], "2027-02-05")
         self.assertEqual(jan25["status"], "due")
+
+        # Rent example: Created on 2026-12-18 IST with Gen 26th -> Payable 2nd of Next Month
+        # Must NOT show phantom Dec 2 overdue from before creation; shows Upcoming Dec 26 -> Due Jan 2!
+        from datetime import datetime, timezone
+        from unittest.mock import patch
+
+        with patch.object(db, "_utc_now", return_value=datetime(2026, 12, 17, 21, 20, 0, tzinfo=timezone.utc)):
+            r_rent_nm = self.client.post(
+                "/api/bills",
+                json={
+                    "name": "Rent 26th-2nd",
+                    "amount": 15000.0,
+                    "gen_day": 26,
+                    "due_day": 2,
+                    "due_next_month": True,
+                    "default_wallet_id": wallets["ICICI"],
+                    "category_name": "Rent",
+                },
+            )
+            self.assertEqual(r_rent_nm.status_code, 201)
+            rb = r_rent_nm.json()
+            self.assertTrue(rb["due_next_month"])
+            self.assertEqual(rb["cycle_key"], "2026-12")
+            self.assertEqual(rb["gen_date"], "2026-12-26")
+            self.assertEqual(rb["due_date"], "2027-01-02")
+            self.assertEqual(rb["status"], "upcoming")
+            self.assertEqual(rb["days_until_gen"], 8)
+
+            dec26 = next(b for b in self.client.get("/api/bills?as_of=2026-12-26").json()["bills"] if b["id"] == rb["id"])
+            self.assertEqual(dec26["status"], "due")
+            self.assertEqual(dec26["days_until_due"], 7)
+
+            jan02 = next(b for b in self.client.get("/api/bills?as_of=2027-01-02").json()["bills"] if b["id"] == rb["id"])
+            self.assertEqual(jan02["status"], "due")
+            self.assertEqual(jan02["status_badge"], "Due Today")
+
+            jan03 = next(b for b in self.client.get("/api/bills?as_of=2027-01-03").json()["bills"] if b["id"] == rb["id"])
+            self.assertEqual(jan03["status"], "overdue")
+            self.assertEqual(jan03["days_overdue"], 1)
+
+            # Explicit due_next_month=True even when due_day == gen_day (e.g. 5th -> 5th of Next Month)
+            r_same_day_nm = self.client.post(
+                "/api/bills?as_of=2026-12-18",
+                json={
+                    "name": "30-Day Utility",
+                    "amount": 1200.0,
+                    "gen_day": 5,
+                    "due_day": 5,
+                    "due_next_month": True,
+                },
+            )
+            self.assertEqual(r_same_day_nm.status_code, 201)
+            sd_bill = r_same_day_nm.json()
+            self.assertTrue(sd_bill["due_next_month"])
+            self.assertEqual(sd_bill["gen_date"], "2026-12-05")
+            self.assertEqual(sd_bill["due_date"], "2027-01-05")
+            self.assertEqual(sd_bill["status"], "due")
 
         # Pause, Resume, Edit & Delete recurring bill
         r_pause = self.client.patch(f"/api/bills/{r_gym.json()['id']}?as_of=2026-12-25", json={"is_paused": True})
