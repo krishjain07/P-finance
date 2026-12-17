@@ -1780,6 +1780,71 @@ class FinanceAppTestSuite(unittest.TestCase):
         )
         self.assertEqual(self.client.delete(f"/api/bills/{r_gym.json()['id']}").status_code, 200)
 
+    # ------------------------------------------------------------------
+    # 14. IST (UTC+05:30) Date & Due-Date Rollover Consistency
+    # ------------------------------------------------------------------
+    def test_14_ist_timezone_consistency(self) -> None:
+        from datetime import datetime, timezone
+        from unittest.mock import patch
+
+        self._login()
+        _, wallets, _ = self._meta_maps()
+
+        # Setup Credit Card billed on 16th Dec -> due 4th Jan (19 days after 16th)
+        cc_id = wallets["Axis Bank Credit Card"]
+        self.client.patch(
+            f"/api/wallets/{cc_id}",
+            json={
+                "credit_limit": 42000.0,
+                "billing_day": 16,
+                "due_days": 19,
+                "opening_billed": 10000.0,
+                "opening_unbilled": 0.0,
+                "opening_balance": -10000.0,
+            },
+        )
+        # Recurring bill generating on 18th & another overdue after 17th
+        self.client.post(
+            "/api/bills",
+            json={"name": "IST 18th Bill", "amount": 500.0, "gen_day": 18, "due_day": 20},
+        )
+        self.client.post(
+            "/api/bills",
+            json={"name": "IST 17th Overdue Bill", "amount": 300.0, "gen_day": 10, "due_day": 17},
+        )
+
+        # Simulate Vercel server clock in UTC: 2026-12-17 21:07 UTC == 2026-12-18 02:37 IST!
+        fake_utc = datetime(2026, 12, 17, 21, 7, 0, tzinfo=timezone.utc)
+        with patch.object(db, "_utc_now", return_value=fake_utc):
+            self.assertEqual(db._today_str(), "2026-12-18")
+            self.assertEqual(db._ist_today().isoformat(), "2026-12-18")
+
+            dash = self.client.get("/api/dashboard").json()
+            cc = next(w for w in dash["wallets"] if w["name"] == "Axis Bank Credit Card")["credit_card"]
+            # From 2026-12-18 IST to 2027-01-04 is 17 days (NOT 18 days from UTC 2026-12-17)
+            self.assertEqual(cc["due_date"], "2027-01-04")
+            self.assertEqual(cc["days_until_due"], 17)
+
+            bills_map = {b["name"]: b for b in self.client.get("/api/bills").json()["bills"]}
+            self.assertEqual(bills_map["IST 18th Bill"]["status"], "due")
+            self.assertEqual(bills_map["IST 18th Bill"]["days_until_due"], 2)
+            self.assertEqual(bills_map["IST 17th Overdue Bill"]["status"], "overdue")
+            self.assertEqual(bills_map["IST 17th Overdue Bill"]["days_overdue"], 1)
+
+            # Default transaction date when omitted must use IST 2026-12-18
+            tx_res = self.client.post(
+                "/api/transactions",
+                json={
+                    "action_type": "expense",
+                    "paid_by_type": "wallet",
+                    "wallet_id": wallets["Cash"],
+                    "amount": 50.0,
+                    "category_name": "Food",
+                },
+            )
+            self.assertEqual(tx_res.status_code, 201)
+            self.assertEqual(tx_res.json()["date"], "2026-12-18")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

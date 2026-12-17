@@ -93,6 +93,9 @@ def get_storage_key(db_path: str | Path | None = None) -> str:
     return f"sqlite:{get_db_path(db_path).resolve()}"
 
 
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -101,8 +104,18 @@ def _utc_iso(dt: datetime | None = None) -> str:
     return (dt or _utc_now()).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _ist_now() -> datetime:
+    """Current datetime in Indian Standard Time (IST, UTC+05:30)."""
+    return _utc_now().astimezone(IST)
+
+
+def _ist_today() -> date:
+    """Current calendar date in IST (UTC+05:30)."""
+    return _ist_now().date()
+
+
 def _today_str() -> str:
-    return datetime.now().strftime("%Y-%m-%d")
+    return _ist_now().strftime("%Y-%m-%d")
 
 
 def round2(val: float) -> float:
@@ -1403,7 +1416,7 @@ def _compute_credit_card_details(
     as_of_date: date | None = None,
 ) -> dict[str, Any]:
     """Compute statement billed due, unbilled spend, available limit, due date & reminder status."""
-    ref = as_of_date or date.today()
+    ref = as_of_date or _ist_today()
     billing_day = max(1, min(31, int(wallet_row["billing_day"] or 16)))
     due_days = max(1, min(60, int(wallet_row["due_days"] or 19)))
     credit_limit = round2(max(0.0, float(wallet_row["credit_limit"] or 0.0)))
@@ -1782,8 +1795,8 @@ def get_dashboard(as_of_date: date | None = None, db_path: str | Path | None = N
             {"label": "MF & Stocks", "value": mf_stock_val},
         ]
 
-        # 2. Monthly Expense Breakdown (current month + last 6 months trend, plus current month by category)
-        cur_month = datetime.now().strftime("%Y-%m")
+        # 2. Monthly Expense Breakdown (current month in IST)
+        cur_month = _ist_now().strftime("%Y-%m")
         cat_rows = conn.execute(
             """
             SELECT category_name, SUM(my_share) AS total
@@ -2466,7 +2479,7 @@ def create_wallet(
         raise ValueError("Billing day must be between 1 and 31")
     if not (1 <= ddays <= 60):
         raise ValueError("Due days must be between 1 and 60")
-    ocycle = _cycle_dates(date.today(), bday)[0].strftime("%Y-%m-%d") if wallet_type == "credit_card" else ""
+    ocycle = _cycle_dates(_ist_today(), bday)[0].strftime("%Y-%m-%d") if wallet_type == "credit_card" else ""
     with atomic_tx(db_path) as conn:
         max_order = conn.execute("SELECT COALESCE(MAX(sort_order), 0) FROM wallets").fetchone()[0]
         cur = conn.execute(
@@ -2548,7 +2561,7 @@ def update_wallet(
 
         new_ocycle = row["opening_cycle_date"] if "opening_cycle_date" in row.keys() else ""
         if new_type == "credit_card" and (opening_billed is not None or opening_unbilled is not None or opening_balance is not None):
-            new_ocycle = _cycle_dates(date.today(), new_bday)[0].strftime("%Y-%m-%d")
+            new_ocycle = _cycle_dates(_ist_today(), new_bday)[0].strftime("%Y-%m-%d")
 
         conn.execute(
             """
@@ -3056,7 +3069,7 @@ def _build_recurring_bills_overview(
     conn: sqlite3.Connection,
     as_of_date: date | None = None,
 ) -> dict[str, Any]:
-    ref = as_of_date or date.today()
+    ref = as_of_date or _ist_today()
     wallets_map = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM wallets").fetchall()}
     bill_rows = conn.execute("SELECT * FROM recurring_bills ORDER BY is_paused ASC, due_day ASC, id ASC").fetchall()
     pay_rows = conn.execute(
@@ -3271,7 +3284,7 @@ def pay_recurring_bill(
     as_of_date: date | None = None,
     db_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    ref = as_of_date or date.today()
+    ref = as_of_date or _ist_today()
     pdate_str = (paid_date or ref.strftime("%Y-%m-%d")).strip()
     try:
         date.fromisoformat(pdate_str)

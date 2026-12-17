@@ -39,10 +39,9 @@
   }
 
   function todayISO() {
-    const d = new Date();
-    const off = d.getTimezoneOffset();
-    const local = new Date(d.getTime() - off * 60000);
-    return local.toISOString().slice(0, 10);
+    // Always evaluate dates in Indian Standard Time (IST, UTC+05:30)
+    const istMs = Date.now() + 330 * 60000;
+    return new Date(istMs).toISOString().slice(0, 10);
   }
 
   function round2(n) {
