@@ -589,7 +589,10 @@
     let tab = options.initialTab || 'expense';
     if (isEdit) {
       if (tx.action_type === 'invest_buy' || tx.action_type === 'invest_sell') tab = 'invest';
-      else if (tx.action_type === 'transfer' && (tx.category_name === 'Lend' || tx.category_name === 'Borrow')) tab = 'lend_borrow';
+      else if (
+        (tx.action_type === 'transfer' && (tx.category_name === 'Lend' || tx.category_name === 'Borrow')) ||
+        (tx.action_type === 'expense' && tx.borrow_mode === 'liability_only')
+      ) tab = 'lend_borrow';
       else tab = tx.action_type;
     }
 
@@ -1435,21 +1438,33 @@
       const walletOpts = wallets
         .map((w) => `<option value="${w.id}">${esc(w.name)}</option>`)
         .join('');
+      const expCatOpts = (meta.categories.expense || [])
+        .map((c) => `<option value="${esc(c.name)}">${esc(c.name)}</option>`)
+        .join('');
       const peopleListOpts = people
         .map((p) => `<option value="${esc(p.name)}"></option>`)
         .join('');
 
       let initKind = 'lend';
+      let initBorrowMode = 'cash_bank';
       let initCounterparty = '';
       let initWalletId = wallets[0]?.id || '';
+      let initCategory = meta.categories.expense.some((c) => c.name === 'Other') ? 'Other' : (meta.categories.expense[0]?.name || 'Other');
       if (isEdit) {
-        initKind = tx.category_name === 'Borrow' ? 'borrow' : 'lend';
-        if (initKind === 'lend') {
-          initWalletId = tx.from_id || initWalletId;
-          initCounterparty = tx.to_name || '';
+        if (tx.action_type === 'expense' && tx.borrow_mode === 'liability_only') {
+          initKind = 'borrow';
+          initBorrowMode = 'liability_only';
+          initCounterparty = tx.paid_by_person_name || tx.paid_by_label || '';
+          initCategory = tx.category_name || initCategory;
         } else {
-          initWalletId = tx.to_id || initWalletId;
-          initCounterparty = tx.from_name || '';
+          initKind = tx.category_name === 'Borrow' ? 'borrow' : 'lend';
+          if (initKind === 'lend') {
+            initWalletId = tx.from_id || initWalletId;
+            initCounterparty = tx.to_name || '';
+          } else {
+            initWalletId = tx.to_id || initWalletId;
+            initCounterparty = tx.from_name || '';
+          }
         }
       }
 
@@ -1471,16 +1486,25 @@
             </div>
             <div>
               <div class="flex items-center justify-between gap-1 mb-1">
-                <label class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Counterparty</label>
+                <label class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Counterparty / Friend</label>
                 <span class="lb-person-hint text-[10px] font-semibold"></span>
               </div>
-              <input name="counterparty" list="lb-counterparty-list" type="text" placeholder="Type or pick name..." value="${esc(initCounterparty)}" required
+              <input name="counterparty" list="lb-counterparty-list" type="text" placeholder="Type or pick friend..." value="${esc(initCounterparty)}" required
                 class="w-full px-3 py-2 rounded-xl border text-sm" />
             </div>
-            <div>
-              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Account / Wallet</label>
+            <div class="lb-wallet-wrap">
+              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Account / Bank</label>
               <select name="wallet_id" class="w-full px-3 py-2 rounded-xl border text-sm">
                 ${walletOpts}
+              </select>
+            </div>
+            <div class="lb-category-wrap hidden">
+              <div class="flex items-center justify-between gap-1 mb-1">
+                <label class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Category (Optional)</label>
+                <span class="text-[10px] font-semibold text-amber-600 dark:text-amber-300">No bank credit</span>
+              </div>
+              <select name="category_name" class="w-full px-3 py-2 rounded-xl border text-sm">
+                ${expCatOpts || '<option value="Other">Other</option>'}
               </select>
             </div>
             <div>
@@ -1494,6 +1518,33 @@
                 class="w-full px-3 py-2 rounded-xl border text-sm" />
             </div>
           </div>
+
+          <!-- Two Sub-Options Under Borrowed Money -->
+          <div class="lb-borrow-mode-wrap hidden space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-semibold text-slate-600 dark:text-[#94A3B8]">How was this borrowed?</span>
+              <span class="lb-no-bank-pill hidden text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-700 dark:text-amber-300">
+                No bank account will be credited
+              </span>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <label class="lb-mode-card cursor-pointer glass-subcard p-3 flex items-start gap-2.5 transition" data-mode-card="cash_bank">
+                <input type="radio" name="borrow_mode" value="cash_bank" class="mt-0.5 w-4 h-4 text-sky-400 shrink-0" />
+                <div class="min-w-0">
+                  <div class="text-xs sm:text-sm font-semibold leading-snug">Cash / Bank Received (Credit Account)</div>
+                  <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-0.5">Credits selected Bank / Cash wallet &amp; increases friend payable.</div>
+                </div>
+              </label>
+              <label class="lb-mode-card cursor-pointer glass-subcard p-3 flex items-start gap-2.5 transition" data-mode-card="liability_only">
+                <input type="radio" name="borrow_mode" value="liability_only" class="mt-0.5 w-4 h-4 text-sky-400 shrink-0" />
+                <div class="min-w-0">
+                  <div class="text-xs sm:text-sm font-semibold leading-snug">Friend Paid My Bill (Liability Only — No Bank Credit)</div>
+                  <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-0.5">Adds to friend payable only • Zero credit to Bank, Card, or Cash.</div>
+                </div>
+              </label>
+            </div>
+          </div>
+
           <div class="flex flex-wrap items-center justify-between gap-2">
             <span class="lb-effect-hint text-xs text-slate-500 dark:text-[#94A3B8]"></span>
             <div class="flex items-center gap-2">
@@ -1508,12 +1559,51 @@
       const form = $('.tx-lb-form', container);
       form.elements['lb_kind'].value = initKind;
       if (initWalletId) form.wallet_id.value = String(initWalletId);
+      if (initCategory && form.category_name) {
+        if (!Array.from(form.category_name.options).some((o) => o.value === initCategory)) {
+          const opt = document.createElement('option');
+          opt.value = initCategory;
+          opt.textContent = initCategory;
+          form.category_name.appendChild(opt);
+        }
+        form.category_name.value = initCategory;
+      }
+      const modeRadios = $$('input[name="borrow_mode"]', form);
+      modeRadios.forEach((r) => {
+        r.checked = r.value === initBorrowMode;
+      });
 
       const personHint = $('.lb-person-hint', form);
       const effectHint = $('.lb-effect-hint', form);
+      const modeWrap = $('.lb-borrow-mode-wrap', form);
+      const walletWrap = $('.lb-wallet-wrap', form);
+      const categoryWrap = $('.lb-category-wrap', form);
+      const noBankPill = $('.lb-no-bank-pill', form);
+
+      function getBorrowMode() {
+        const checked = modeRadios.find((r) => r.checked);
+        return checked ? checked.value : 'cash_bank';
+      }
 
       function updateHints() {
         const kind = form.elements['lb_kind'].value;
+        const bMode = getBorrowMode();
+        const isLiabilityOnly = kind === 'borrow' && bMode === 'liability_only';
+
+        modeWrap.classList.toggle('hidden', kind !== 'borrow');
+        walletWrap.classList.toggle('hidden', isLiabilityOnly);
+        form.wallet_id.disabled = isLiabilityOnly;
+        categoryWrap.classList.toggle('hidden', !isLiabilityOnly);
+        noBankPill.classList.toggle('hidden', !isLiabilityOnly);
+        form.note.placeholder = isLiabilityOnly ? 'Dinner bill paid by friend...' : 'Reason, return date...';
+
+        $$('.lb-mode-card', form).forEach((card) => {
+          const active = card.dataset.modeCard === bMode;
+          card.className = active
+            ? 'lb-mode-card cursor-pointer glass-subcard glass-pill-active p-3 flex items-start gap-2.5 transition'
+            : 'lb-mode-card cursor-pointer glass-subcard p-3 flex items-start gap-2.5 transition hover:border-white/25';
+        });
+
         const cname = form.counterparty.value.trim();
         const wName = form.wallet_id.selectedOptions[0]?.textContent || 'Wallet';
         const match = state.people.find((p) => p.name.toLowerCase() === cname.toLowerCase());
@@ -1529,12 +1619,15 @@
 
         if (kind === 'lend') {
           effectHint.textContent = `Deducts from ${wName} and adds to ${cname || 'counterparty'}'s Receivable (+₹ owed to you).`;
+        } else if (isLiabilityOnly) {
+          effectHint.textContent = `No bank, card, or cash wallet credited. Only increases ${cname || 'friend'}'s Payable (-₹ you owe them).`;
         } else {
           effectHint.textContent = `Credits ${wName} and adds to ${cname || 'counterparty'}'s Payable (-₹ you owe them).`;
         }
       }
 
       form.elements['lb_kind'].addEventListener('change', updateHints);
+      modeRadios.forEach((r) => r.addEventListener('change', updateHints));
       form.counterparty.addEventListener('input', updateHints);
       form.wallet_id.addEventListener('change', updateHints);
       updateHints();
@@ -1553,24 +1646,49 @@
             person = await api('/api/people', { method: 'POST', body: { name: cname } });
           }
           const kind = form.elements['lb_kind'].value;
-          const wid = Number(form.wallet_id.value);
-          const payload = {
-            date: form.date.value,
-            action_type: 'transfer',
-            from_type: kind === 'lend' ? 'wallet' : 'person',
-            from_id: kind === 'lend' ? wid : person.id,
-            to_type: kind === 'lend' ? 'person' : 'wallet',
-            to_id: kind === 'lend' ? person.id : wid,
-            amount: round2(parseFloat(form.amount.value)),
-            category_name: kind === 'lend' ? 'Lend' : 'Borrow',
-            note: form.note.value.trim(),
-          };
+          const bMode = getBorrowMode();
+          const isLiabilityOnly = kind === 'borrow' && bMode === 'liability_only';
+          const amt = round2(parseFloat(form.amount.value));
+          let payload;
+          if (isLiabilityOnly) {
+            payload = {
+              date: form.date.value,
+              action_type: 'expense',
+              paid_by_type: 'person',
+              paid_by_person_id: person.id,
+              amount: amt,
+              category_name: form.category_name.value || 'Other',
+              is_split: false,
+              borrow_mode: 'liability_only',
+              note: form.note.value.trim(),
+            };
+          } else {
+            const wid = Number(form.wallet_id.value);
+            payload = {
+              date: form.date.value,
+              action_type: 'transfer',
+              from_type: kind === 'lend' ? 'wallet' : 'person',
+              from_id: kind === 'lend' ? wid : person.id,
+              to_type: kind === 'lend' ? 'person' : 'wallet',
+              to_id: kind === 'lend' ? person.id : wid,
+              amount: amt,
+              category_name: kind === 'lend' ? 'Lend' : 'Borrow',
+              borrow_mode: kind === 'borrow' ? 'cash_bank' : '',
+              note: form.note.value.trim(),
+            };
+          }
           if (isEdit) {
             await api(`/api/transactions/${tx.id}`, { method: 'PUT', body: payload });
-            showToast(kind === 'lend' ? 'Lend entry updated' : 'Borrow entry updated');
+            showToast(kind === 'lend' ? 'Lend entry updated' : isLiabilityOnly ? 'Bill paid by friend updated' : 'Borrow entry updated');
           } else {
             await api('/api/transactions', { method: 'POST', body: payload });
-            showToast(kind === 'lend' ? `Lent to ${person.name}` : `Borrowed from ${person.name}`);
+            showToast(
+              kind === 'lend'
+                ? `Lent to ${person.name}`
+                : isLiabilityOnly
+                ? `${person.name} paid bill recorded (Liability Only)`
+                : `Borrowed from ${person.name}`
+            );
           }
           await options.onSuccess?.();
         } catch (err) {
@@ -1964,10 +2082,13 @@
       listEl.innerHTML = entries
         .map((en) => {
           const cls = en.delta >= 0 ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]';
+          const libBadge = en.borrow_mode === 'liability_only'
+            ? `<span class="ml-1.5 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-700 dark:text-amber-300">Liability Only</span>`
+            : '';
           return `
             <div class="glass-subcard p-3 rounded-xl flex items-center justify-between gap-2">
               <div class="min-w-0">
-                <div class="text-xs font-semibold truncate">${esc(en.summary)}</div>
+                <div class="text-xs font-semibold truncate">${esc(en.summary)}${libBadge}</div>
                 <div class="text-[11px] text-slate-400 dark:text-[#94A3B8]">${esc(en.date)}${en.note ? ' • ' + esc(en.note) : ''}</div>
               </div>
               <div class="text-xs sm:text-sm font-bold ${cls} tabular-nums">${fmtINR(en.delta, true)}</div>
@@ -2566,9 +2687,17 @@
             </div>`;
         }
         let [label, bCls] = badgeMap[tx.action_type] || [tx.action_type, 'bg-slate-500/15 text-slate-700 dark:text-[#94A3B8]'];
+        let extraBadges = '';
         let title = '';
         if (tx.action_type === 'expense') {
-          title = `${tx.category_name} • Paid by ${tx.paid_by_label}`;
+          if (tx.borrow_mode === 'liability_only') {
+            label = 'Borrow';
+            bCls = 'bg-purple-500/15 text-purple-800 dark:text-purple-300 border border-purple-500/25';
+            extraBadges += `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-800 dark:text-amber-300">Bill Paid by Friend • Liability Only</span>`;
+            title = `${tx.paid_by_label} paid your bill (${tx.category_name}) • No bank credit`;
+          } else {
+            title = `${tx.category_name} • Paid by ${tx.paid_by_label}`;
+          }
         } else if (tx.action_type === 'income') {
           title = `${tx.category_name} → ${tx.wallet_name}`;
         } else if (tx.action_type === 'transfer') {
@@ -2579,6 +2708,7 @@
           } else if (tx.category_name === 'Borrow') {
             label = 'Borrow';
             bCls = 'bg-purple-500/15 text-purple-800 dark:text-purple-300 border border-purple-500/25';
+            extraBadges += `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/25 text-emerald-700 dark:text-[#10B981]">Bank / Cash Credited</span>`;
             title = `Borrowed from ${tx.from_name} → ${tx.to_name}`;
           } else {
             title = `${tx.from_name} → ${tx.to_name}`;
@@ -2605,6 +2735,7 @@
             <div class="min-w-0">
               <div class="flex flex-wrap items-center gap-2">
                 <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${bCls}">${label}</span>
+                ${extraBadges}
                 ${tx.is_split ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-violet-500/15 border border-violet-500/25 text-violet-700 dark:text-violet-300">Split</span>` : ''}
                 <span class="text-xs text-slate-400 dark:text-[#94A3B8]">${esc(tx.date)}</span>
               </div>

@@ -670,6 +670,16 @@ class FinanceAppTestSuite(unittest.TestCase):
             self.assertIn(f'data-settings-open="{panel}"', html, f"Missing Settings menu item {panel}")
             self.assertIn(f'data-settings-panel="{panel}"', html, f"Missing Settings panel {panel}")
 
+        # Verify Borrow sub-options UI contract & History badge labels
+        for marker in (
+            "Cash / Bank Received (Credit Account)",
+            "Friend Paid My Bill (Liability Only",
+            "No bank account will be credited",
+            "Bill Paid by Friend",
+            "Liability Only",
+        ):
+            self.assertIn(marker, js, f"Missing Borrow liability-only UI marker in app.js: {marker}")
+
         # Verify every static #id referenced via $('#...') in app.js exists in index.html or app.js
         html_ids = set(re.findall(r'id="([^"]+)"', html))
         js_created_ids = set(re.findall(r'id="([^"]+)"', js))
@@ -1036,6 +1046,150 @@ class FinanceAppTestSuite(unittest.TestCase):
         self.assertAlmostEqual(w_bal["SBI"], -1200.0)
         self.assertAlmostEqual(p_bal["Rohit"], 700.0)
         self._assert_accounting_conservation("after editing lend")
+
+        # Test Case 1: Standard Borrow ("Cash / Bank Received") with fresh friend Priya
+        p_priya = self.client.post("/api/people", json={"name": "Priya"}).json()
+        priya_id = p_priya["id"]
+        # Seed ICICI with ₹5,000 so bank balances are realistic before borrowing
+        self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-17",
+                "action_type": "income",
+                "wallet_id": wallets["ICICI"],
+                "amount": 5000.0,
+                "category_name": "Salary",
+                "note": "Seed balance",
+            },
+        )
+        r_cash_borrow = self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-18",
+                "action_type": "transfer",
+                "from_type": "person",
+                "from_id": priya_id,
+                "to_type": "wallet",
+                "to_id": wallets["SBI"],
+                "amount": 1000.0,
+                "category_name": "Borrow",
+                "borrow_mode": "cash_bank",
+                "note": "Direct UPI borrow",
+            },
+        )
+        self.assertEqual(r_cash_borrow.status_code, 201)
+        w_before_bill = {w["name"]: w["balance"] for w in self.client.get("/api/dashboard").json()["wallets"]}
+        p_before_bill = {p["name"]: p["balance"] for p in self.client.get("/api/people").json()}
+        self.assertAlmostEqual(w_before_bill["SBI"], -200.0)  # -1200 + 1000
+        self.assertAlmostEqual(p_before_bill["Priya"], -1000.0)  # Payable ₹1,000
+        self._assert_accounting_conservation("after standard cash_bank borrow")
+
+        # Test Case 2: Friend Paid My Bill ("Liability Only — No Bank Credit")
+        r_lib_borrow = self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-18",
+                "action_type": "expense",
+                "paid_by_type": "person",
+                "paid_by_person_id": priya_id,
+                "amount": 650.0,
+                "category_name": "Food",
+                "is_split": False,
+                "borrow_mode": "liability_only",
+                "note": "Dinner bill paid by friend",
+            },
+        )
+        self.assertEqual(r_lib_borrow.status_code, 201)
+        lib_tx = r_lib_borrow.json()
+        self.assertEqual(lib_tx["borrow_mode"], "liability_only")
+        self.assertIsNone(lib_tx["wallet_id"])
+        lib_tx_id = lib_tx["id"]
+
+        w_after_bill = {w["name"]: w["balance"] for w in self.client.get("/api/dashboard").json()["wallets"]}
+        # Strictly guarantee ALL wallets (Bank, Card, Cash) remain 100% unchanged
+        for wname, prev_bal in w_before_bill.items():
+            self.assertAlmostEqual(w_after_bill[wname], prev_bal, msg=f"Wallet {wname} changed unexpectedly!")
+
+        p_after_bill = {p["name"]: p["balance"] for p in self.client.get("/api/people").json()}
+        self.assertAlmostEqual(p_after_bill["Priya"], -1650.0)  # -1000 - 650 combined payable
+        self._assert_accounting_conservation("after friend-paid liability_only borrow")
+
+        # Person ledger and search must reflect liability_only accurately
+        ledger = self.client.get(f"/api/people/{priya_id}/ledger").json()
+        self.assertAlmostEqual(ledger["person"]["balance"], -1650.0)
+        lib_entry = next(e for e in ledger["entries"] if e["id"] == lib_tx_id)
+        self.assertEqual(lib_entry["borrow_mode"], "liability_only")
+        self.assertAlmostEqual(lib_entry["delta"], -650.0)
+        self.assertIn("Liability only", lib_entry["summary"])
+        search_res = self.client.get("/api/transactions?search=liability").json()
+        self.assertTrue(any(t["id"] == lib_tx_id for t in search_res))
+
+        # Test Case 3: Partial & Full Settlement of combined Payable against chosen Bank/Cash account
+        r_part_settle = self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-18",
+                "action_type": "transfer",
+                "from_type": "wallet",
+                "from_id": wallets["ICICI"],
+                "to_type": "person",
+                "to_id": priya_id,
+                "amount": 500.0,
+                "note": "Partial repayment",
+            },
+        )
+        self.assertEqual(r_part_settle.status_code, 201)
+        w_part = {w["name"]: w["balance"] for w in self.client.get("/api/dashboard").json()["wallets"]}
+        p_part = {p["name"]: p["balance"] for p in self.client.get("/api/people").json()}
+        self.assertAlmostEqual(w_part["ICICI"], 4500.0)  # 5000 - 500
+        self.assertAlmostEqual(p_part["Priya"], -1150.0)  # -1650 + 500
+        self._assert_accounting_conservation("after partial settlement of combined payable")
+
+        r_full_settle = self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-18",
+                "action_type": "transfer",
+                "from_type": "wallet",
+                "from_id": wallets["Cash"],
+                "to_type": "person",
+                "to_id": priya_id,
+                "amount": 1150.0,
+                "note": "Final repayment",
+            },
+        )
+        self.assertEqual(r_full_settle.status_code, 201)
+        w_full = {w["name"]: w["balance"] for w in self.client.get("/api/dashboard").json()["wallets"]}
+        p_full = {p["name"]: p["balance"] for p in self.client.get("/api/people").json()}
+        self.assertAlmostEqual(w_full["Cash"], -650.0)  # 500 - 1150
+        self.assertAlmostEqual(p_full["Priya"], 0.0)
+        self._assert_accounting_conservation("after full settlement of combined payable")
+
+        # Edit & Delete rollback check on liability_only entry
+        r_lib_edit = self.client.put(
+            f"/api/transactions/{lib_tx_id}",
+            json={
+                "date": "2026-12-18",
+                "action_type": "expense",
+                "paid_by_type": "person",
+                "paid_by_person_id": priya_id,
+                "amount": 800.0,
+                "category_name": "Food",
+                "is_split": False,
+                "borrow_mode": "liability_only",
+                "note": "Updated dinner bill",
+            },
+        )
+        self.assertEqual(r_lib_edit.status_code, 200)
+        p_edited = {p["name"]: p["balance"] for p in self.client.get("/api/people").json()}
+        self.assertAlmostEqual(p_edited["Priya"], -150.0)  # settled 1650 against 1800 total -> owes 150
+        self._assert_accounting_conservation("after editing liability_only entry")
+
+        r_lib_del = self.client.delete(f"/api/transactions/{lib_tx_id}")
+        self.assertEqual(r_lib_del.status_code, 200)
+        p_deleted = {p["name"]: p["balance"] for p in self.client.get("/api/people").json()}
+        self.assertAlmostEqual(p_deleted["Priya"], 650.0)  # over-settled 1650 against 1000 loan
+        self._assert_accounting_conservation("after deleting liability_only entry")
 
     def test_09_savings_and_reserves_isolation(self) -> None:
         self._login()

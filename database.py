@@ -672,6 +672,7 @@ def _init_db_internal(db_path: str | Path | None = None) -> None:
             category_name TEXT NOT NULL DEFAULT '',
             asset_id INTEGER REFERENCES assets(id),
             quantity REAL NOT NULL DEFAULT 0.0,
+            borrow_mode TEXT NOT NULL DEFAULT '',
             note TEXT NOT NULL DEFAULT '',
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
@@ -742,6 +743,17 @@ def _init_db_internal(db_path: str | Path | None = None) -> None:
             conn.execute(f"ALTER TABLE wallets ADD COLUMN opening_unbilled {float_type} NOT NULL DEFAULT 0.0")
         if "opening_cycle_date" not in wallet_cols:
             conn.execute("ALTER TABLE wallets ADD COLUMN opening_cycle_date TEXT NOT NULL DEFAULT ''")
+        if is_pg:
+            tx_cols = {
+                r["name"]
+                for r in conn.execute(
+                    "SELECT column_name AS name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'transactions'"
+                ).fetchall()
+            }
+        else:
+            tx_cols = {r["name"] for r in conn.execute("PRAGMA table_info(transactions)").fetchall()}
+        if "borrow_mode" not in tx_cols:
+            conn.execute("ALTER TABLE transactions ADD COLUMN borrow_mode TEXT NOT NULL DEFAULT ''")
         _seed_defaults(conn)
 
 
@@ -1579,7 +1591,10 @@ def get_person_ledger(person_id: int, db_path: str | Path | None = None) -> dict
                 summary = f"You paid via {wname} (Total ₹{r['amount']:.2f})"
             elif r["action_type"] == "expense" and r["paid_by_person_id"] == person_id:
                 delta = -float(r["my_share"])
-                summary = f"{person['name']} paid (Total ₹{r['amount']:.2f}, Your share ₹{r['my_share']:.2f})"
+                if (r["borrow_mode"] or "") == "liability_only":
+                    summary = f"{person['name']} paid your bill (Liability only)"
+                else:
+                    summary = f"{person['name']} paid (Total ₹{r['amount']:.2f}, Your share ₹{r['my_share']:.2f})"
             elif r["action_type"] == "transfer":
                 if r["from_type"] == "person" and r["from_id"] == person_id:
                     delta = -float(r["amount"])
@@ -1596,6 +1611,7 @@ def get_person_ledger(person_id: int, db_path: str | Path | None = None) -> dict
                     "date": r["date"],
                     "action_type": r["action_type"],
                     "category_name": r["category_name"],
+                    "borrow_mode": r["borrow_mode"] or "",
                     "note": r["note"],
                     "amount": round2(r["amount"]),
                     "delta": round2(delta),
@@ -1944,6 +1960,7 @@ def _hydrate_transactions(conn: sqlite3.Connection, rows: list[sqlite3.Row]) -> 
                 "asset_type": asset["asset_type"] if asset else "",
                 "asset_name": asset["name"] if asset else "",
                 "quantity": round(float(r["quantity"]), 4),
+                "borrow_mode": r["borrow_mode"] or "",
                 "note": r["note"],
                 "splits": splits_by_tx.get(tid, []),
                 "created_at": r["created_at"],
@@ -1995,14 +2012,14 @@ def list_transactions(
             q = f"%{search.strip()}%"
             clauses.append(
                 """(
-                    t.note LIKE ? OR t.category_name LIKE ? OR t.date LIKE ?
+                    t.note LIKE ? OR t.category_name LIKE ? OR t.date LIKE ? OR t.borrow_mode LIKE ?
                     OR EXISTS (SELECT 1 FROM wallets w WHERE (w.id = t.wallet_id OR (t.from_type='wallet' AND w.id=t.from_id) OR (t.to_type='wallet' AND w.id=t.to_id)) AND w.name LIKE ?)
                     OR EXISTS (SELECT 1 FROM people p WHERE (p.id = t.paid_by_person_id OR (t.from_type='person' AND p.id=t.from_id) OR (t.to_type='person' AND p.id=t.to_id)) AND p.name LIKE ?)
                     OR EXISTS (SELECT 1 FROM transaction_splits ts JOIN people p2 ON p2.id = ts.person_id WHERE ts.transaction_id = t.id AND p2.name LIKE ?)
                     OR EXISTS (SELECT 1 FROM assets a WHERE a.id = t.asset_id AND (a.name LIKE ? OR a.asset_type LIKE ?))
                 )"""
             )
-            params.extend([q, q, q, q, q, q, q, q])
+            params.extend([q, q, q, q, q, q, q, q, q])
 
         sql = f"""
             SELECT t.*
@@ -2049,6 +2066,9 @@ def _validate_and_normalize_tx(conn: sqlite3.Connection, data: dict[str, Any]) -
         raise ValueError("Amount must be greater than 0")
 
     note = (data.get("note") or "").strip()
+    borrow_mode = (data.get("borrow_mode") or "").strip()
+    if borrow_mode not in ("", "cash_bank", "liability_only"):
+        raise ValueError("Invalid borrow_mode")
 
     normalized: dict[str, Any] = {
         "date": date_str,
@@ -2067,6 +2087,7 @@ def _validate_and_normalize_tx(conn: sqlite3.Connection, data: dict[str, Any]) -
         "category_name": (data.get("category_name") or "").strip(),
         "asset_id": None,
         "quantity": 0.0,
+        "borrow_mode": "",
         "note": note,
         "splits": [],
     }
@@ -2085,6 +2106,11 @@ def _validate_and_normalize_tx(conn: sqlite3.Connection, data: dict[str, Any]) -
             normalized["paid_by_person_id"] = pid
         else:
             raise ValueError("paid_by_type must be 'wallet' or 'person'")
+
+        if borrow_mode == "liability_only":
+            if paid_by_type != "person":
+                raise ValueError("Liability-only borrow requires a friend as payer and cannot credit or debit a wallet")
+            normalized["borrow_mode"] = "liability_only"
 
         if not normalized["category_name"]:
             normalized["category_name"] = "Other"
@@ -2238,8 +2264,8 @@ def create_transaction(data: dict[str, Any], db_path: str | Path | None = None) 
             INSERT INTO transactions (
                 date, action_type, amount, my_share, is_split, split_mode, include_me,
                 wallet_id, paid_by_person_id, from_type, from_id, to_type, to_id,
-                category_name, asset_id, quantity, note, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                category_name, asset_id, quantity, borrow_mode, note, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 tx["date"],
@@ -2258,6 +2284,7 @@ def create_transaction(data: dict[str, Any], db_path: str | Path | None = None) 
                 tx["category_name"],
                 tx["asset_id"],
                 tx["quantity"],
+                tx["borrow_mode"],
                 tx["note"],
                 now,
                 now,
@@ -2290,7 +2317,7 @@ def update_transaction(tx_id: int, data: dict[str, Any], db_path: str | Path | N
             UPDATE transactions
             SET date = ?, action_type = ?, amount = ?, my_share = ?, is_split = ?, split_mode = ?, include_me = ?,
                 wallet_id = ?, paid_by_person_id = ?, from_type = ?, from_id = ?, to_type = ?, to_id = ?,
-                category_name = ?, asset_id = ?, quantity = ?, note = ?, updated_at = ?
+                category_name = ?, asset_id = ?, quantity = ?, borrow_mode = ?, note = ?, updated_at = ?
             WHERE id = ?
             """,
             (
@@ -2310,6 +2337,7 @@ def update_transaction(tx_id: int, data: dict[str, Any], db_path: str | Path | N
                 tx["category_name"],
                 tx["asset_id"],
                 tx["quantity"],
+                tx["borrow_mode"],
                 tx["note"],
                 now,
                 tx_id,

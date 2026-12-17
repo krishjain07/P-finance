@@ -87,9 +87,10 @@ def generate_excel_bytes(db_path: str | Path | None = None) -> bytes:
     }
 
     for tx in txs:
+        is_liability_borrow = tx["action_type"] == "expense" and tx.get("borrow_mode") == "liability_only"
         if tx["action_type"] == "expense":
             from_col = tx["paid_by_label"]
-            to_col = "Personal" if not tx["is_split"] else "Shared"
+            to_col = "Liability Only" if is_liability_borrow else ("Personal" if not tx["is_split"] else "Shared")
         elif tx["action_type"] == "income":
             from_col = tx["category_name"]
             to_col = tx["wallet_name"]
@@ -100,6 +101,7 @@ def generate_excel_bytes(db_path: str | Path | None = None) -> bytes:
             from_col = tx["wallet_name"] if tx["action_type"] == "invest_buy" else tx["asset_name"]
             to_col = tx["asset_name"] if tx["action_type"] == "invest_buy" else tx["wallet_name"]
 
+        action_label = "Borrow (Bill Paid)" if is_liability_borrow else action_labels.get(tx["action_type"], tx["action_type"])
         split_desc = ", ".join(
             f"{s['person_name']}: ₹{s['share_amount']:.2f}" for s in tx["splits"]
         )
@@ -107,7 +109,7 @@ def generate_excel_bytes(db_path: str | Path | None = None) -> bytes:
             [
                 tx["id"],
                 tx["date"],
-                action_labels.get(tx["action_type"], tx["action_type"]),
+                action_label,
                 from_col,
                 to_col,
                 tx["category_name"],

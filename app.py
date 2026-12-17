@@ -132,6 +132,7 @@ class TransactionPayload(BaseModel):
     asset_type: str | None = None
     asset_name: str | None = None
     quantity: float = 0.0
+    borrow_mode: str = ""
     note: str = ""
     splits: list[SplitItemPayload] = Field(default_factory=list)
 
