@@ -360,8 +360,11 @@ def _connect_postgres(pg_url: str) -> _PgConnectionWrapper:
 
 
 _BLOB_PATHNAME = "finledger/finance.db"
+_BLOB_SNAPSHOT_PREFIX = "finledger/db/"
+_BLOB_KEEP_SNAPSHOTS = 5
 _BLOB_LOCK = threading.RLock()
 _BLOB_STATE: dict[str, Any] = {
+    "pathname": None,
     "etag": None,
     "last_head_ts": 0.0,
     "suppress_sync": 0,
@@ -373,9 +376,21 @@ def _blob_sdk():
     return blob_sync, BlobNotFoundError
 
 
+def _blob_write_local(local_path: Path, body: bytes) -> None:
+    if len(body) < 16 or body[:16] != b"SQLite format 3\x00":
+        raise ValueError("Remote Vercel Blob finance.db is not a valid SQLite file")
+    tmp_dl = local_path.with_suffix(".db.dl")
+    tmp_dl.write_bytes(body)
+    os.replace(tmp_dl, local_path)
+    for suffix in ("-wal", "-shm"):
+        sidecar = Path(str(local_path) + suffix)
+        sidecar.unlink(missing_ok=True)
+
+
 def _blob_pull(force_head: bool = False) -> tuple[bool, bool]:
     """
-    Sync latest finance.db from Vercel Private Blob if newer than local staging copy.
+    Sync latest finance.db from Vercel Private Blob using immutable versioned snapshots
+    so CDN edge caching can never return a stale DB body after an update.
     Returns (remote_exists, downloaded_new).
     """
     if not _active_blob_token():
@@ -386,37 +401,51 @@ def _blob_pull(force_head: bool = False) -> tuple[bool, bool]:
         local_path = get_db_path()
         local_path.parent.mkdir(parents=True, exist_ok=True)
         now_m = time.monotonic()
-        min_age = 0.4 if force_head else 2.0
-        if local_path.exists() and (now_m - _BLOB_STATE["last_head_ts"]) < min_age:
+        # Only collapse duplicate pulls inside the exact same request (<50ms) unless force_head
+        if not force_head and local_path.exists() and (now_m - _BLOB_STATE["last_head_ts"]) < 0.05:
             return True, False
 
         blob_sync, BlobNotFoundError = _blob_sdk()
+        snapshots = list(blob_sync.query_blobs(prefix=_BLOB_SNAPSHOT_PREFIX, page_size=50))
+        _BLOB_STATE["last_head_ts"] = time.monotonic()
+
+        if snapshots:
+            latest = max(snapshots, key=lambda b: (b.uploaded_at, b.pathname))
+            if (
+                local_path.exists()
+                and _BLOB_STATE["pathname"] == latest.pathname
+                and _BLOB_STATE["etag"] == latest.etag
+            ):
+                return True, False
+
+            res = blob_sync.get_blob(latest.url, access="private")
+            _blob_write_local(local_path, res.body)
+            _BLOB_STATE["pathname"] = latest.pathname
+            _BLOB_STATE["etag"] = latest.etag
+            return True, True
+
+        # Backward compatibility: migrate seamlessly from legacy finledger/finance.db if present
         try:
             head = blob_sync.head_blob(_BLOB_PATHNAME)
         except BlobNotFoundError:
-            _BLOB_STATE["last_head_ts"] = now_m
             return False, False
 
-        _BLOB_STATE["last_head_ts"] = now_m
-        if local_path.exists() and _BLOB_STATE["etag"] and head.etag == _BLOB_STATE["etag"]:
+        if (
+            local_path.exists()
+            and _BLOB_STATE["pathname"] == _BLOB_PATHNAME
+            and _BLOB_STATE["etag"] == head.etag
+        ):
             return True, False
 
-        res = blob_sync.get_blob(_BLOB_PATHNAME, access="private")
-        if len(res.body) < 16 or res.body[:16] != b"SQLite format 3\x00":
-            raise ValueError("Remote Vercel Blob finance.db is not a valid SQLite file")
-
-        tmp_dl = local_path.with_suffix(".db.dl")
-        tmp_dl.write_bytes(res.body)
-        os.replace(tmp_dl, local_path)
-        for suffix in ("-wal", "-shm"):
-            sidecar = Path(str(local_path) + suffix)
-            sidecar.unlink(missing_ok=True)
-        _BLOB_STATE["etag"] = res.metadata.etag
+        res = blob_sync.get_blob(head.url, access="private")
+        _blob_write_local(local_path, res.body)
+        _BLOB_STATE["pathname"] = _BLOB_PATHNAME
+        _BLOB_STATE["etag"] = head.etag
         return True, True
 
 
 def _blob_push(target_path: Path | None = None) -> None:
-    """Create a clean checkpointed SQLite snapshot and upload atomically to Vercel Private Blob."""
+    """Create a clean checkpointed SQLite snapshot and upload to an uncached immutable Blob key."""
     if not _active_blob_token():
         return
     with _BLOB_LOCK:
@@ -441,17 +470,32 @@ def _blob_push(target_path: Path | None = None) -> None:
         finally:
             snap_path.unlink(missing_ok=True)
 
+        new_pathname = f"{_BLOB_SNAPSHOT_PREFIX}v-{time.time_ns():020d}-{secrets.token_hex(3)}.db"
         put_res = blob_sync.put_blob(
-            _BLOB_PATHNAME,
+            new_pathname,
             data,
             access="private",
             content_type="application/x-sqlite3",
             add_random_suffix=False,
-            allow_overwrite=True,
+            allow_overwrite=False,
             cache_control_max_age=0,
         )
+        _BLOB_STATE["pathname"] = put_res.pathname
         _BLOB_STATE["etag"] = put_res.etag
         _BLOB_STATE["last_head_ts"] = time.monotonic()
+
+        # Trim older snapshots cleanly (keep latest 5 so concurrent reads never 404)
+        try:
+            snapshots = sorted(
+                blob_sync.query_blobs(prefix=_BLOB_SNAPSHOT_PREFIX, page_size=50),
+                key=lambda b: (b.uploaded_at, b.pathname),
+                reverse=True,
+            )
+            stale_urls = [b.url for b in snapshots[_BLOB_KEEP_SNAPSHOTS:]]
+            if stale_urls:
+                blob_sync.delete_blob(stale_urls)
+        except Exception:
+            pass
 
 
 def sync_blob_for_request(force_head: bool = False) -> None:

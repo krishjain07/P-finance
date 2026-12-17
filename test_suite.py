@@ -1265,8 +1265,14 @@ class FinanceAppTestSuite(unittest.TestCase):
                 cache_control="max-age=0",
             )
 
-        def fake_get(pathname: str, *, access: str) -> GetResult:
-            item = remote_store[pathname]
+        def fake_get(url_or_path: str, *, access: str) -> GetResult:
+            # Support both full URL and pathname lookup
+            item = None
+            for k, v in remote_store.items():
+                if url_or_path == k or url_or_path.endswith("/" + k):
+                    item = v
+                    break
+            assert item is not None, f"Blob not found: {url_or_path}"
             meta = types.SimpleNamespace(etag=item["etag"])
             return GetResult(metadata=meta, body=item["body"])
 
@@ -1274,7 +1280,11 @@ class FinanceAppTestSuite(unittest.TestCase):
             assert access == "private"
             etag_counter[0] += 1
             etag = f"etag-{etag_counter[0]}"
-            remote_store[pathname] = {"body": bytes(body), "etag": etag}
+            remote_store[pathname] = {
+                "body": bytes(body),
+                "etag": etag,
+                "uploaded_at": datetime.now(timezone.utc),
+            }
             return PutResult(
                 url=f"https://mock.private.blob.vercel-storage.com/{pathname}",
                 download_url=f"https://mock.private.blob.vercel-storage.com/{pathname}",
@@ -1284,7 +1294,37 @@ class FinanceAppTestSuite(unittest.TestCase):
                 etag=etag,
             )
 
-        fake_sdk = types.SimpleNamespace(head_blob=fake_head, get_blob=fake_get, put_blob=fake_put)
+        def fake_query(*, prefix: str | None = None, page_size: int | None = None, cursor: str | None = None):
+            from vercel.blob import ListBlob
+            out = []
+            for k, v in remote_store.items():
+                if not prefix or k.startswith(prefix):
+                    out.append(
+                        ListBlob(
+                            url=f"https://mock.private.blob.vercel-storage.com/{k}",
+                            download_url=f"https://mock.private.blob.vercel-storage.com/{k}",
+                            pathname=k,
+                            size=len(v["body"]),
+                            uploaded_at=v["uploaded_at"],
+                            etag=v["etag"],
+                        )
+                    )
+            return iter(out)
+
+        def fake_delete(url_or_paths, *, if_match: str | None = None) -> None:
+            items = [url_or_paths] if isinstance(url_or_paths, str) else list(url_or_paths)
+            for u in items:
+                for k in list(remote_store.keys()):
+                    if u == k or u.endswith("/" + k):
+                        remote_store.pop(k, None)
+
+        fake_sdk = types.SimpleNamespace(
+            head_blob=fake_head,
+            get_blob=fake_get,
+            put_blob=fake_put,
+            query_blobs=fake_query,
+            delete_blob=fake_delete,
+        )
         container_a_db = Path(self._tmp_dir.name) / "blob_a.db"
         container_b_db = Path(self._tmp_dir.name) / "blob_b.db"
 
@@ -1293,7 +1333,7 @@ class FinanceAppTestSuite(unittest.TestCase):
         old_state = dict(db._BLOB_STATE)
         try:
             os.environ["BLOB_READ_WRITE_TOKEN"] = "vercel_blob_rw_mock_token"
-            db._BLOB_STATE.update({"etag": None, "last_head_ts": 0.0, "suppress_sync": 0})
+            db._BLOB_STATE.update({"pathname": None, "etag": None, "last_head_ts": 0.0, "suppress_sync": 0})
 
             with patch.object(db, "_blob_sdk", return_value=(fake_sdk, BlobNotFoundError)):
                 with patch.object(db, "get_db_path", return_value=container_a_db):
@@ -1303,14 +1343,67 @@ class FinanceAppTestSuite(unittest.TestCase):
                     db.init_db()
                     # Restore existing populated test DB into Blob
                     db.create_person("BlobTestFriend")
-                    self.assertIn(db._BLOB_PATHNAME, remote_store)
+                    self.assertTrue(any(k.startswith(db._BLOB_SNAPSHOT_PREFIX) for k in remote_store))
+                    state_a = dict(db._BLOB_STATE)
 
                 # Simulate fresh cold container B with empty disk pulling from Blob
-                db._BLOB_STATE.update({"etag": None, "last_head_ts": 0.0, "suppress_sync": 0})
+                db._BLOB_STATE.update({"pathname": None, "etag": None, "last_head_ts": 0.0, "suppress_sync": 0})
                 with patch.object(db, "get_db_path", return_value=container_b_db):
                     db.sync_blob_for_request(force_head=True)
                     people_b = [p["name"] for p in db.get_people()]
                     self.assertIn("BlobTestFriend", people_b)
+
+                    # Also verify a credit card split expense written from B updates A immediately
+                    wallets_b = {w["name"]: w["id"] for w in db.get_wallets()}
+                    people_map_b = {p["name"]: p["id"] for p in db.get_people()}
+                    db.create_transaction({
+                        "date": "2026-12-17",
+                        "action_type": "expense",
+                        "paid_by_type": "wallet",
+                        "wallet_id": wallets_b["Axis Bank Credit Card"],
+                        "amount": 900.0,
+                        "category_name": "Food",
+                        "is_split": True,
+                        "split_mode": "equal",
+                        "include_me": True,
+                        "splits": [
+                            {"person_id": people_map_b["Garvit"], "share_amount": 300.0},
+                            {"person_id": people_map_b["Hriday"], "share_amount": 300.0},
+                        ],
+                    })
+
+                # Restore Container A's own in-memory state (separate serverless instance >50ms later)
+                state_a["last_head_ts"] = state_a["last_head_ts"] - 1.0
+                db._BLOB_STATE.update(state_a)
+                with patch.object(db, "get_db_path", return_value=container_a_db):
+                    db.sync_blob_for_request(force_head=False)
+                    dash_a = db.get_dashboard()
+                    cc_a = next(w for w in dash_a["wallets"] if w["name"] == "Axis Bank Credit Card")
+                    p_a = {p["name"]: p["balance"] for p in db.get_people()}
+                    self.assertAlmostEqual(cc_a["balance"], -900.0)
+                    self.assertAlmostEqual(p_a["Garvit"], 300.0)
+                    self.assertAlmostEqual(p_a["Hriday"], 300.0)
+
+                # Verify legacy finledger/finance.db fallback works when no finledger/db/* snapshots exist
+                latest_snap = max(
+                    (k for k in remote_store if k.startswith(db._BLOB_SNAPSHOT_PREFIX)),
+                    key=lambda k: (remote_store[k]["uploaded_at"], k),
+                )
+                legacy_body = remote_store[latest_snap]["body"]
+                for k in list(remote_store.keys()):
+                    remote_store.pop(k, None)
+                remote_store[db._BLOB_PATHNAME] = {
+                    "body": legacy_body,
+                    "etag": "etag-legacy",
+                    "uploaded_at": datetime.now(timezone.utc),
+                }
+                legacy_db = Path(self._tmp_dir.name) / "blob_legacy.db"
+                db._BLOB_STATE.update({"pathname": None, "etag": None, "last_head_ts": 0.0, "suppress_sync": 0})
+                with patch.object(db, "get_db_path", return_value=legacy_db):
+                    db.sync_blob_for_request(force_head=False)
+                    p_legacy = {p["name"]: p["balance"] for p in db.get_people()}
+                    self.assertIn("BlobTestFriend", p_legacy)
+                    self.assertAlmostEqual(p_legacy["Garvit"], 300.0)
         finally:
             db._BLOB_STATE.update(old_state)
             if old_tok is None:
