@@ -14,6 +14,9 @@
     people: [],
     reserves: null,
     bills: null,
+    autopays: null,
+    notifications: null,
+    notifFilter: 'all',
     transactions: [],
     charts: { allocation: null, expenses: null },
     theme: localStorage.getItem('pf_theme') || 'dark',
@@ -233,6 +236,8 @@
     navigateTo('settings');
   });
 
+  $('#header-notif-btn').addEventListener('click', () => navigateTo('notifications'));
+
   $('#header-privacy-btn').addEventListener('click', async () => {
     const next = !state.privacyBlur;
     applyPrivacyBlur(next);
@@ -250,6 +255,7 @@
     investments: 'Investments Portfolio',
     reserves: 'Savings & Reserves',
     bills: 'Recurring Bills & Dues',
+    notifications: 'Notifications & Alerts',
     history: 'Transaction History',
     settings: 'Settings & Backup',
   };
@@ -280,7 +286,11 @@
     if (screen === 'people') renderPeopleScreen();
     if (screen === 'investments') renderInvestmentsScreen();
     if (screen === 'reserves') renderReservesScreen();
-    if (screen === 'bills') renderBillsScreen();
+    if (screen === 'bills') {
+      renderBillsScreen();
+      renderAutoPaysSection();
+    }
+    if (screen === 'notifications') renderNotificationsScreen();
     if (screen === 'settings') renderSettingsScreen();
     if (!opts.skipScroll) {
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -310,7 +320,7 @@
   // Data Refresh
   // -------------------------------------------------------------------------
   async function refreshAll() {
-    const [meta, dashboard, investments, people, reserves, bills] = await Promise.all([
+    const [meta, dashboard, investments, people, reserves, bills, autopays, notifications] = await Promise.all([
       api('/api/meta'),
       api('/api/dashboard'),
       api('/api/investments'),
@@ -324,6 +334,14 @@
         if (err && err.message === 'Authentication required') throw err;
         return { summary: { active_count: 0, paused_count: 0, overdue_count: 0, due_count: 0, pending_count: 0, upcoming_count: 0, paid_count: 0, total_due_now: 0, upcoming_total: 0, total_monthly_commitment: 0 }, bills: [], recent_payments: [] };
       }),
+      api('/api/autopays').catch((err) => {
+        if (err && err.message === 'Authentication required') throw err;
+        return { summary: { now_ist: '', active_count: 0, paused_count: 0, cancelled_count: 0, completed_count: 0, monthly_autopay_total: 0 }, autopays: [], recent_executions: [] };
+      }),
+      api('/api/notifications').catch((err) => {
+        if (err && err.message === 'Authentication required') throw err;
+        return { now_ist: '', unread_count: 0, notifications: [] };
+      }),
     ]);
     state.meta = meta;
     state.dashboard = dashboard;
@@ -331,6 +349,15 @@
     state.people = people;
     state.reserves = reserves;
     state.bills = bills;
+    state.autopays = autopays;
+    state.notifications = notifications;
+
+    const unread = Number(notifications?.unread_count ?? dashboard?.unread_notifications ?? 0);
+    [$('#nav-notif-badge'), $('#header-notif-badge')].forEach((badge) => {
+      if (!badge) return;
+      badge.textContent = unread > 99 ? '99+' : String(unread);
+      badge.classList.toggle('hidden', unread <= 0);
+    });
 
     const prefs = meta.preferences || {};
     state.userId = prefs.user_id || state.userId || 'admin';
@@ -347,6 +374,8 @@
     renderInvestmentsScreen();
     renderReservesScreen();
     renderBillsScreen();
+    renderAutoPaysSection();
+    renderNotificationsScreen();
     renderSettingsScreen();
     populateHistoryFilters();
     if (state.currentScreen === 'history') {
@@ -2630,6 +2659,389 @@
   });
 
   // -------------------------------------------------------------------------
+  // AUTO-PAY MANDATES (Inside Bills & Dues)
+  // -------------------------------------------------------------------------
+  function renderAutoPaysSection() {
+    const ov = state.autopays;
+    if (!ov) return;
+    const { summary, autopays, recent_executions } = ov;
+
+    const clkEl = $('#autopay-ist-clock');
+    if (clkEl && summary.now_ist) {
+      clkEl.textContent = `IST Clock: ${summary.now_ist}`;
+    }
+
+    $('#autopay-summary-strip').innerHTML = `
+      <div class="glass-card p-4 border-emerald-400/30">
+        <div class="text-xs font-medium text-emerald-700 dark:text-[#10B981]">Active Monthly Auto-Pay</div>
+        <div class="text-xl sm:text-2xl font-bold mt-1">${moneySpan(summary.monthly_autopay_total)}</div>
+        <div class="text-[11px] text-slate-400 dark:text-[#94A3B8] mt-0.5">${summary.active_count} active mandate(s)</div>
+      </div>
+      <div class="glass-card p-4 border-sky-400/30">
+        <div class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Mandate States</div>
+        <div class="text-sm sm:text-base font-bold mt-1.5 tabular-nums">${summary.paused_count} Paused • ${summary.completed_count} Completed</div>
+        <div class="text-[11px] text-slate-400 dark:text-[#94A3B8] mt-0.5">${summary.cancelled_count} cancelled mandate(s)</div>
+      </div>
+      <div class="glass-card p-4">
+        <div class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Auto-Executed Cycles</div>
+        <div class="text-xl sm:text-2xl font-bold mt-1 text-sky-600 dark:text-[#38BDF8] tabular-nums">${recent_executions.length}</div>
+        <div class="text-[11px] text-slate-400 dark:text-[#94A3B8] mt-0.5">Posted automatically in IST</div>
+      </div>`;
+
+    const grid = $('#autopays-grid');
+    if (autopays.length === 0) {
+      grid.innerHTML = `
+        <div class="md:col-span-2 lg:col-span-3 glass-card p-7 text-center space-y-2.5">
+          <div class="text-sm font-semibold">No Auto-Pay Mandates Yet</div>
+          <p class="text-xs text-slate-500 dark:text-[#94A3B8] max-w-md mx-auto">
+            Add SIPs, EMIs, OTT subscriptions, or recurring bank auto-debits with start date, exact IST debit time, duration, pause &amp; cancel controls.
+          </p>
+          <button type="button" id="autopay-empty-new-btn" class="px-4 py-2 rounded-xl glass-btn-emerald text-xs font-semibold">
+            + Add Auto-Pay
+          </button>
+        </div>`;
+      $('#autopay-empty-new-btn')?.addEventListener('click', () => openAutoPayModal(null));
+    } else {
+      const badgeClsMap = {
+        active: 'bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 dark:text-[#10B981]',
+        paused: 'bg-amber-500/20 border border-amber-400/40 text-amber-800 dark:text-amber-300',
+        cancelled: 'bg-rose-500/15 border border-rose-500/30 text-rose-700 dark:text-[#F43F5E]',
+        completed: 'glass-pill-active',
+      };
+      grid.innerHTML = autopays
+        .map((a) => {
+          const bCls = badgeClsMap[a.status] || badgeClsMap.paused;
+          const durText = a.duration_months > 0 ? `${a.executed_count}/${a.duration_months} debits` : `${a.executed_count} debits (Ongoing)`;
+          const isCancelled = a.status === 'cancelled';
+          const isCompleted = a.status === 'completed';
+          const isPaused = a.status === 'paused';
+          return `
+            <div class="glass-card glass-card-interactive p-4 sm:p-5 flex flex-col justify-between gap-3.5">
+              <div class="space-y-3">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="min-w-0">
+                    <h4 class="text-sm sm:text-base font-bold truncate">${esc(a.name)}</h4>
+                    <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-0.5">${esc(a.wallet_name)} • ${esc(a.category_name)}</div>
+                  </div>
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase shrink-0 ${bCls}">${esc(a.status)}</span>
+                </div>
+
+                <div class="flex items-baseline justify-between gap-2">
+                  <div class="text-lg sm:text-xl font-bold">${moneySpan(a.amount)}</div>
+                  <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] tabular-nums">Every ${esc(ordinalDay(a.debit_day))} at ${esc(a.debit_time)} IST</div>
+                </div>
+
+                <div class="glass-subcard p-2.5 rounded-xl text-xs space-y-0.5">
+                  <div class="font-medium text-slate-700 dark:text-[#CBD5E1]">
+                    ${a.next_debit_label ? `Next Debit: ${esc(a.next_debit_label)}` : isCompleted ? 'Completed all scheduled cycles' : isCancelled ? 'Mandate cancelled (no future debits)' : 'Paused (no auto-debits while paused)'}
+                  </div>
+                  <div class="text-[10px] text-slate-400 dark:text-[#94A3B8]">
+                    Starts ${esc(a.start_date)} • ${esc(durText)}${a.end_date_preview ? ` • Ends ${esc(a.end_date_preview)}` : ''}
+                  </div>
+                </div>
+
+                ${a.note ? `<p class="text-xs text-slate-500 dark:text-[#94A3B8] line-clamp-2">${esc(a.note)}</p>` : ''}
+              </div>
+
+              <div class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-900/10 dark:border-white/[0.08]">
+                ${!isCancelled && !isCompleted ? `<button type="button" data-autopay-toggle="${a.id}" class="flex-1 px-2.5 py-1.5 rounded-xl glass-btn-ghost text-[11px] font-semibold">${isPaused ? 'Resume' : 'Pause'}</button>` : ''}
+                ${!isCancelled && !isCompleted ? `<button type="button" data-autopay-cancel="${a.id}" class="px-2.5 py-1.5 rounded-xl glass-btn-ghost text-amber-600 dark:text-amber-300 text-[11px] font-semibold">Cancel</button>` : ''}
+                <button type="button" data-autopay-edit="${a.id}" class="px-2.5 py-1.5 rounded-xl glass-btn-ghost text-[11px] font-semibold">Edit</button>
+                <button type="button" data-autopay-delete="${a.id}" class="px-2.5 py-1.5 rounded-xl glass-btn-ghost text-rose-600 dark:text-[#F43F5E] text-[11px] font-semibold">Delete</button>
+              </div>
+            </div>`;
+        })
+        .join('');
+    }
+
+    $('#autopay-exec-count').textContent = `${recent_executions.length} execution(s)`;
+    const tbody = $('#autopay-exec-tbody');
+    if (recent_executions.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="5" class="px-4 py-6 text-center text-xs text-slate-400 dark:text-[#94A3B8]">No auto-pay debits executed yet.</td></tr>`;
+    } else {
+      tbody.innerHTML = recent_executions
+        .map(
+          (ex) => `
+          <tr class="glass-table-row">
+            <td class="px-4 py-2.5 whitespace-nowrap font-mono text-xs">${esc(ex.scheduled_at_ist)} IST</td>
+            <td class="px-3 py-2.5 font-semibold">${esc(ex.autopay_name)}</td>
+            <td class="px-3 py-2.5 text-xs"><span class="px-2 py-0.5 rounded-full glass-subcard font-mono">#${ex.cycle_index} (${esc(ex.cycle_key)})</span></td>
+            <td class="px-3 py-2.5 text-xs text-slate-500 dark:text-[#94A3B8]">${esc(ex.wallet_name || '—')}</td>
+            <td class="px-4 py-2.5 text-right font-bold text-rose-600 dark:text-[#F43F5E]">${moneySpan(ex.amount)}</td>
+          </tr>`
+        )
+        .join('');
+    }
+  }
+
+  function updateAutoPayPreview() {
+    const startVal = $('#apm-start-date').value || todayISO();
+    const dayVal = Number($('#apm-debit-day').value) || 1;
+    const timeVal = $('#apm-debit-time').value || '09:00';
+    const durVal = Number($('#apm-duration').value) || 0;
+    const wSel = $('#apm-wallet');
+    const wName = wSel.selectedOptions[0]?.textContent || 'selected account';
+    const previewEl = $('#apm-preview');
+    if (!previewEl) return;
+    const durLbl = durVal > 0 ? `for ${durVal} month(s)` : 'Ongoing until paused/cancelled';
+    previewEl.innerHTML = `Auto-debits <strong>${esc(wName)}</strong> on the <strong>${esc(ordinalDay(dayVal))} of every month at ${esc(timeVal)} IST</strong> starting <strong>${esc(startVal)}</strong> (${esc(durLbl)}).`;
+  }
+
+  function openAutoPayModal(ap = null) {
+    const meta = state.meta;
+    if (!meta) return;
+    const wallets = [...meta.wallets];
+    const cats = [...meta.categories.expense];
+
+    const daySel = $('#apm-debit-day');
+    if (daySel && daySel.options.length === 0) {
+      daySel.innerHTML = Array.from({ length: 31 }, (_, i) => {
+        const d = i + 1;
+        return `<option value="${d}">${ordinalDay(d)} of every month</option>`;
+      }).join('');
+    }
+
+    const wSel = $('#apm-wallet');
+    wSel.innerHTML = wallets.map((w) => `<option value="${w.id}">${esc(w.name)}</option>`).join('');
+    const cSel = $('#apm-category');
+    if (ap?.category_name && !cats.some((c) => c.name === ap.category_name)) {
+      cats.push({ id: -1, name: ap.category_name });
+    }
+    cSel.innerHTML = cats.map((c) => `<option value="${esc(c.name)}">${esc(c.name)}</option>`).join('');
+
+    const isEdit = Boolean(ap);
+    const today = todayISO();
+    const todayDay = Number(today.split('-')[2]) || 1;
+    $('#apm-id').value = isEdit ? String(ap.id) : '';
+    $('#apm-title').textContent = isEdit ? `Edit Auto-Pay: ${ap.name}` : 'Add Auto-Pay Mandate';
+    $('#apm-submit-btn').textContent = isEdit ? 'Save Changes' : 'Save Auto-Pay';
+    $('#apm-name').value = isEdit ? ap.name : '';
+    $('#apm-amount').value = isEdit ? String(ap.amount) : '';
+    $('#apm-start-date').value = isEdit ? ap.start_date : today;
+    $('#apm-debit-time').value = isEdit ? ap.debit_time : '09:00';
+    $('#apm-debit-day').value = isEdit ? String(ap.debit_day) : String(todayDay);
+    $('#apm-duration').value = isEdit ? String(ap.duration_months || 0) : '0';
+    $('#apm-note').value = isEdit ? ap.note || '' : '';
+    if (isEdit && ap.wallet_id) wSel.value = String(ap.wallet_id);
+    else if (wallets[0]) wSel.value = String(wallets[0].id);
+    const defaultCat = cats.some((c) => c.name === 'Bills') ? 'Bills' : (cats[0]?.name || 'Other');
+    cSel.value = isEdit ? ap.category_name || defaultCat : defaultCat;
+
+    updateAutoPayPreview();
+    $('#autopay-modal').classList.remove('hidden');
+    $('#apm-name').focus();
+  }
+
+  $('#autopay-new-btn').addEventListener('click', () => openAutoPayModal(null));
+  $('#apm-close-btn').addEventListener('click', () => $('#autopay-modal').classList.add('hidden'));
+  $('#apm-cancel-btn').addEventListener('click', () => $('#autopay-modal').classList.add('hidden'));
+  $('#apm-start-date').addEventListener('change', () => {
+    const val = $('#apm-start-date').value;
+    if (val && !$('#apm-id').value) {
+      const d = Number(val.split('-')[2]);
+      if (d >= 1 && d <= 31) $('#apm-debit-day').value = String(d);
+    }
+    updateAutoPayPreview();
+  });
+  ['#apm-debit-day', '#apm-debit-time', '#apm-duration', '#apm-wallet'].forEach((sel) => {
+    $(sel).addEventListener('change', updateAutoPayPreview);
+  });
+
+  $('#apm-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const aid = $('#apm-id').value;
+    const payload = {
+      name: $('#apm-name').value.trim(),
+      amount: round2(parseFloat($('#apm-amount').value)),
+      start_date: $('#apm-start-date').value,
+      debit_day: Number($('#apm-debit-day').value),
+      debit_time: $('#apm-debit-time').value || '09:00',
+      duration_months: Number($('#apm-duration').value) || 0,
+      wallet_id: Number($('#apm-wallet').value),
+      category_name: $('#apm-category').value || 'Bills',
+      note: $('#apm-note').value.trim(),
+    };
+    try {
+      if (aid) {
+        await api(`/api/autopays/${aid}`, { method: 'PUT', body: payload });
+        showToast('Auto-Pay mandate updated');
+      } else {
+        const res = await api('/api/autopays', { method: 'POST', body: payload });
+        showToast(res.executed_count > 0 ? `Auto-Pay saved & ${res.executed_count} due debit executed!` : 'Auto-Pay scheduled (IST)');
+      }
+      $('#autopay-modal').classList.add('hidden');
+      await refreshAll();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  document.addEventListener('click', async (e) => {
+    const toggleBtn = e.target.closest('[data-autopay-toggle]');
+    if (toggleBtn) {
+      const ap = state.autopays?.autopays.find((x) => x.id === Number(toggleBtn.dataset.autopayToggle));
+      if (!ap) return;
+      const nextStatus = ap.status === 'paused' ? 'active' : 'paused';
+      try {
+        await api(`/api/autopays/${ap.id}`, { method: 'PATCH', body: { status: nextStatus } });
+        showToast(nextStatus === 'active' ? `Resumed ${ap.name}` : `Paused ${ap.name}`);
+        await refreshAll();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+      return;
+    }
+    const cancelBtn = e.target.closest('[data-autopay-cancel]');
+    if (cancelBtn) {
+      const ap = state.autopays?.autopays.find((x) => x.id === Number(cancelBtn.dataset.autopayCancel));
+      if (!ap) return;
+      if (!confirm(`Cancel Auto-Pay "${ap.name}"? Future scheduled debits will stop permanently, while past History stays intact.`)) return;
+      try {
+        await api(`/api/autopays/${ap.id}`, { method: 'PATCH', body: { status: 'cancelled' } });
+        showToast(`Cancelled Auto-Pay: ${ap.name}`);
+        await refreshAll();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+      return;
+    }
+    const editBtn = e.target.closest('[data-autopay-edit]');
+    if (editBtn) {
+      const ap = state.autopays?.autopays.find((x) => x.id === Number(editBtn.dataset.autopayEdit));
+      if (ap) openAutoPayModal(ap);
+      return;
+    }
+    const delBtn = e.target.closest('[data-autopay-delete]');
+    if (delBtn) {
+      const ap = state.autopays?.autopays.find((x) => x.id === Number(delBtn.dataset.autopayDelete));
+      if (!ap) return;
+      if (!confirm(`Delete Auto-Pay "${ap.name}"? Past transactions already executed remain in History.`)) return;
+      try {
+        await api(`/api/autopays/${ap.id}`, { method: 'DELETE' });
+        showToast('Auto-Pay deleted');
+        await refreshAll();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // SCREEN 3D: NOTIFICATIONS CENTER
+  // -------------------------------------------------------------------------
+  function renderNotificationsScreen() {
+    const data = state.notifications;
+    if (!data) return;
+    const nowEl = $('#notif-now-ist');
+    if (nowEl && data.now_ist) nowEl.textContent = data.now_ist;
+
+    $$('.notif-filter-btn').forEach((btn) => {
+      const active = btn.dataset.notifFilter === state.notifFilter;
+      btn.className = active
+        ? 'notif-filter-btn px-3 py-1.5 rounded-xl text-xs font-semibold glass-pill-active transition'
+        : 'notif-filter-btn px-3 py-1.5 rounded-xl text-xs font-semibold glass-btn-ghost transition';
+    });
+
+    const all = data.notifications || [];
+    const filtered = all.filter((n) => {
+      if (state.notifFilter === 'unread') return !n.is_read;
+      if (state.notifFilter === 'debit_credit') {
+        return ['debit', 'credit', 'bill_paid', 'autopay_executed'].includes(n.notif_type);
+      }
+      if (state.notifFilter === 'autopay') {
+        return n.notif_type.startsWith('autopay_');
+      }
+      if (state.notifFilter === 'bills') {
+        return ['bill_due', 'bill_overdue', 'bill_paid', 'card_due'].includes(n.notif_type);
+      }
+      return true;
+    });
+
+    const listEl = $('#notifications-list');
+    if (filtered.length === 0) {
+      listEl.innerHTML = `<div class="glass-card p-8 text-center text-sm text-slate-400 dark:text-[#94A3B8]">No notifications in this view.</div>`;
+      return;
+    }
+
+    const typeMeta = {
+      debit: ['Debit', 'bg-rose-500/15 text-rose-700 dark:text-[#F43F5E] border border-rose-500/25'],
+      credit: ['Credit', 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/25'],
+      autopay_upcoming: ['Auto-Pay Reminder', 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30'],
+      autopay_executed: ['Auto-Pay Debited', 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/25'],
+      autopay_completed: ['Auto-Pay Done', 'glass-pill-active'],
+      autopay_paused: ['Auto-Pay Updated', 'bg-slate-500/15 text-slate-700 dark:text-[#94A3B8] border border-white/15'],
+      bill_due: ['Bill Due', 'bg-sky-500/15 text-sky-700 dark:text-[#38BDF8] border border-sky-500/25'],
+      bill_overdue: ['Bill Overdue', 'bg-rose-500/20 text-rose-700 dark:text-[#F43F5E] border border-rose-500/35'],
+      bill_paid: ['Bill Paid', 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/25'],
+      card_due: ['Credit Card Due', 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30'],
+    };
+
+    listEl.innerHTML = filtered
+      .map((n) => {
+        const [lbl, bCls] = typeMeta[n.notif_type] || [n.notif_type, 'bg-slate-500/15 text-slate-600 dark:text-[#94A3B8]'];
+        const unreadCls = !n.is_read ? 'border-l-[3px] border-l-[#38BDF8]' : 'opacity-80';
+        return `
+          <div class="glass-card glass-card-interactive p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${unreadCls}">
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                ${!n.is_read ? '<span class="w-2 h-2 rounded-full bg-[#38BDF8]"></span>' : ''}
+                <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${bCls}">${esc(lbl)}</span>
+                <span class="text-[11px] font-mono text-slate-400 dark:text-[#94A3B8]">${esc(n.notify_at_ist)} IST</span>
+              </div>
+              <div class="text-sm font-bold mt-1">${esc(n.title)}</div>
+              <div class="text-xs text-slate-500 dark:text-[#CBD5E1] mt-0.5">${esc(n.message)}</div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              ${n.bill_id || n.autopay_id || n.notif_type === 'card_due' ? `<button type="button" data-open-bills-tab="1" class="px-2.5 py-1 rounded-lg glass-btn-ghost text-xs font-semibold">View Bills →</button>` : ''}
+              ${!n.is_read ? `<button type="button" data-notif-read="${n.id}" class="px-2.5 py-1 rounded-lg glass-btn-primary text-xs font-semibold">Mark Read</button>` : ''}
+            </div>
+          </div>`;
+      })
+      .join('');
+  }
+
+  $('#notif-filters').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-notif-filter]');
+    if (!btn) return;
+    state.notifFilter = btn.dataset.notifFilter;
+    renderNotificationsScreen();
+  });
+
+  $('#notif-mark-all-btn').addEventListener('click', async () => {
+    try {
+      await api('/api/notifications/read', { method: 'POST', body: { mark_all: true } });
+      await refreshAll();
+      showToast('All notifications marked read');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  $('#notif-clear-read-btn').addEventListener('click', async () => {
+    try {
+      await api('/api/notifications/clear-read', { method: 'DELETE' });
+      await refreshAll();
+      showToast('Cleared read notifications');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  document.addEventListener('click', async (e) => {
+    const readBtn = e.target.closest('[data-notif-read]');
+    if (!readBtn) return;
+    try {
+      await api('/api/notifications/read', {
+        method: 'POST',
+        body: { notification_id: Number(readBtn.dataset.notifRead), mark_all: false },
+      });
+      await refreshAll();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  // -------------------------------------------------------------------------
   // SCREEN 3C: RECURRING MONTHLY BILLS & DUES
   // -------------------------------------------------------------------------
   function renderBillsScreen() {
@@ -3007,6 +3419,389 @@
   });
 
   // -------------------------------------------------------------------------
+  // AUTO-PAY MANDATES (Inside Bills & Dues)
+  // -------------------------------------------------------------------------
+  function renderAutoPaysSection() {
+    const ov = state.autopays;
+    if (!ov) return;
+    const { summary, autopays, recent_executions } = ov;
+
+    const clkEl = $('#autopay-ist-clock');
+    if (clkEl && summary.now_ist) {
+      clkEl.textContent = `IST Clock: ${summary.now_ist}`;
+    }
+
+    $('#autopay-summary-strip').innerHTML = `
+      <div class="glass-card p-4 border-emerald-400/30">
+        <div class="text-xs font-medium text-emerald-700 dark:text-[#10B981]">Active Monthly Auto-Pay</div>
+        <div class="text-xl sm:text-2xl font-bold mt-1">${moneySpan(summary.monthly_autopay_total)}</div>
+        <div class="text-[11px] text-slate-400 dark:text-[#94A3B8] mt-0.5">${summary.active_count} active mandate(s)</div>
+      </div>
+      <div class="glass-card p-4 border-sky-400/30">
+        <div class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Mandate States</div>
+        <div class="text-sm sm:text-base font-bold mt-1.5 tabular-nums">${summary.paused_count} Paused • ${summary.completed_count} Completed</div>
+        <div class="text-[11px] text-slate-400 dark:text-[#94A3B8] mt-0.5">${summary.cancelled_count} cancelled mandate(s)</div>
+      </div>
+      <div class="glass-card p-4">
+        <div class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Auto-Executed Cycles</div>
+        <div class="text-xl sm:text-2xl font-bold mt-1 text-sky-600 dark:text-[#38BDF8] tabular-nums">${recent_executions.length}</div>
+        <div class="text-[11px] text-slate-400 dark:text-[#94A3B8] mt-0.5">Posted automatically in IST</div>
+      </div>`;
+
+    const grid = $('#autopays-grid');
+    if (autopays.length === 0) {
+      grid.innerHTML = `
+        <div class="md:col-span-2 lg:col-span-3 glass-card p-7 text-center space-y-2.5">
+          <div class="text-sm font-semibold">No Auto-Pay Mandates Yet</div>
+          <p class="text-xs text-slate-500 dark:text-[#94A3B8] max-w-md mx-auto">
+            Add SIPs, EMIs, OTT subscriptions, or recurring bank auto-debits with start date, exact IST debit time, duration, pause &amp; cancel controls.
+          </p>
+          <button type="button" id="autopay-empty-new-btn" class="px-4 py-2 rounded-xl glass-btn-emerald text-xs font-semibold">
+            + Add Auto-Pay
+          </button>
+        </div>`;
+      $('#autopay-empty-new-btn')?.addEventListener('click', () => openAutoPayModal(null));
+    } else {
+      const badgeClsMap = {
+        active: 'bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 dark:text-[#10B981]',
+        paused: 'bg-amber-500/20 border border-amber-400/40 text-amber-800 dark:text-amber-300',
+        cancelled: 'bg-rose-500/15 border border-rose-500/30 text-rose-700 dark:text-[#F43F5E]',
+        completed: 'glass-pill-active',
+      };
+      grid.innerHTML = autopays
+        .map((a) => {
+          const bCls = badgeClsMap[a.status] || badgeClsMap.paused;
+          const durText = a.duration_months > 0 ? `${a.executed_count}/${a.duration_months} debits` : `${a.executed_count} debits (Ongoing)`;
+          const isCancelled = a.status === 'cancelled';
+          const isCompleted = a.status === 'completed';
+          const isPaused = a.status === 'paused';
+          return `
+            <div class="glass-card glass-card-interactive p-4 sm:p-5 flex flex-col justify-between gap-3.5">
+              <div class="space-y-3">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="min-w-0">
+                    <h4 class="text-sm sm:text-base font-bold truncate">${esc(a.name)}</h4>
+                    <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-0.5">${esc(a.wallet_name)} • ${esc(a.category_name)}</div>
+                  </div>
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase shrink-0 ${bCls}">${esc(a.status)}</span>
+                </div>
+
+                <div class="flex items-baseline justify-between gap-2">
+                  <div class="text-lg sm:text-xl font-bold">${moneySpan(a.amount)}</div>
+                  <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] tabular-nums">Every ${esc(ordinalDay(a.debit_day))} at ${esc(a.debit_time)} IST</div>
+                </div>
+
+                <div class="glass-subcard p-2.5 rounded-xl text-xs space-y-0.5">
+                  <div class="font-medium text-slate-700 dark:text-[#CBD5E1]">
+                    ${a.next_debit_label ? `Next Debit: ${esc(a.next_debit_label)}` : isCompleted ? 'Completed all scheduled cycles' : isCancelled ? 'Mandate cancelled (no future debits)' : 'Paused (no auto-debits while paused)'}
+                  </div>
+                  <div class="text-[10px] text-slate-400 dark:text-[#94A3B8]">
+                    Starts ${esc(a.start_date)} • ${esc(durText)}${a.end_date_preview ? ` • Ends ${esc(a.end_date_preview)}` : ''}
+                  </div>
+                </div>
+
+                ${a.note ? `<p class="text-xs text-slate-500 dark:text-[#94A3B8] line-clamp-2">${esc(a.note)}</p>` : ''}
+              </div>
+
+              <div class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-900/10 dark:border-white/[0.08]">
+                ${!isCancelled && !isCompleted ? `<button type="button" data-autopay-toggle="${a.id}" class="flex-1 px-2.5 py-1.5 rounded-xl glass-btn-ghost text-[11px] font-semibold">${isPaused ? 'Resume' : 'Pause'}</button>` : ''}
+                ${!isCancelled && !isCompleted ? `<button type="button" data-autopay-cancel="${a.id}" class="px-2.5 py-1.5 rounded-xl glass-btn-ghost text-amber-600 dark:text-amber-300 text-[11px] font-semibold">Cancel</button>` : ''}
+                <button type="button" data-autopay-edit="${a.id}" class="px-2.5 py-1.5 rounded-xl glass-btn-ghost text-[11px] font-semibold">Edit</button>
+                <button type="button" data-autopay-delete="${a.id}" class="px-2.5 py-1.5 rounded-xl glass-btn-ghost text-rose-600 dark:text-[#F43F5E] text-[11px] font-semibold">Delete</button>
+              </div>
+            </div>`;
+        })
+        .join('');
+    }
+
+    $('#autopay-exec-count').textContent = `${recent_executions.length} execution(s)`;
+    const tbody = $('#autopay-exec-tbody');
+    if (recent_executions.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="5" class="px-4 py-6 text-center text-xs text-slate-400 dark:text-[#94A3B8]">No auto-pay debits executed yet.</td></tr>`;
+    } else {
+      tbody.innerHTML = recent_executions
+        .map(
+          (ex) => `
+          <tr class="glass-table-row">
+            <td class="px-4 py-2.5 whitespace-nowrap font-mono text-xs">${esc(ex.scheduled_at_ist)} IST</td>
+            <td class="px-3 py-2.5 font-semibold">${esc(ex.autopay_name)}</td>
+            <td class="px-3 py-2.5 text-xs"><span class="px-2 py-0.5 rounded-full glass-subcard font-mono">#${ex.cycle_index} (${esc(ex.cycle_key)})</span></td>
+            <td class="px-3 py-2.5 text-xs text-slate-500 dark:text-[#94A3B8]">${esc(ex.wallet_name || '—')}</td>
+            <td class="px-4 py-2.5 text-right font-bold text-rose-600 dark:text-[#F43F5E]">${moneySpan(ex.amount)}</td>
+          </tr>`
+        )
+        .join('');
+    }
+  }
+
+  function updateAutoPayPreview() {
+    const startVal = $('#apm-start-date').value || todayISO();
+    const dayVal = Number($('#apm-debit-day').value) || 1;
+    const timeVal = $('#apm-debit-time').value || '09:00';
+    const durVal = Number($('#apm-duration').value) || 0;
+    const wSel = $('#apm-wallet');
+    const wName = wSel.selectedOptions[0]?.textContent || 'selected account';
+    const previewEl = $('#apm-preview');
+    if (!previewEl) return;
+    const durLbl = durVal > 0 ? `for ${durVal} month(s)` : 'Ongoing until paused/cancelled';
+    previewEl.innerHTML = `Auto-debits <strong>${esc(wName)}</strong> on the <strong>${esc(ordinalDay(dayVal))} of every month at ${esc(timeVal)} IST</strong> starting <strong>${esc(startVal)}</strong> (${esc(durLbl)}).`;
+  }
+
+  function openAutoPayModal(ap = null) {
+    const meta = state.meta;
+    if (!meta) return;
+    const wallets = [...meta.wallets];
+    const cats = [...meta.categories.expense];
+
+    const daySel = $('#apm-debit-day');
+    if (daySel && daySel.options.length === 0) {
+      daySel.innerHTML = Array.from({ length: 31 }, (_, i) => {
+        const d = i + 1;
+        return `<option value="${d}">${ordinalDay(d)} of every month</option>`;
+      }).join('');
+    }
+
+    const wSel = $('#apm-wallet');
+    wSel.innerHTML = wallets.map((w) => `<option value="${w.id}">${esc(w.name)}</option>`).join('');
+    const cSel = $('#apm-category');
+    if (ap?.category_name && !cats.some((c) => c.name === ap.category_name)) {
+      cats.push({ id: -1, name: ap.category_name });
+    }
+    cSel.innerHTML = cats.map((c) => `<option value="${esc(c.name)}">${esc(c.name)}</option>`).join('');
+
+    const isEdit = Boolean(ap);
+    const today = todayISO();
+    const todayDay = Number(today.split('-')[2]) || 1;
+    $('#apm-id').value = isEdit ? String(ap.id) : '';
+    $('#apm-title').textContent = isEdit ? `Edit Auto-Pay: ${ap.name}` : 'Add Auto-Pay Mandate';
+    $('#apm-submit-btn').textContent = isEdit ? 'Save Changes' : 'Save Auto-Pay';
+    $('#apm-name').value = isEdit ? ap.name : '';
+    $('#apm-amount').value = isEdit ? String(ap.amount) : '';
+    $('#apm-start-date').value = isEdit ? ap.start_date : today;
+    $('#apm-debit-time').value = isEdit ? ap.debit_time : '09:00';
+    $('#apm-debit-day').value = isEdit ? String(ap.debit_day) : String(todayDay);
+    $('#apm-duration').value = isEdit ? String(ap.duration_months || 0) : '0';
+    $('#apm-note').value = isEdit ? ap.note || '' : '';
+    if (isEdit && ap.wallet_id) wSel.value = String(ap.wallet_id);
+    else if (wallets[0]) wSel.value = String(wallets[0].id);
+    const defaultCat = cats.some((c) => c.name === 'Bills') ? 'Bills' : (cats[0]?.name || 'Other');
+    cSel.value = isEdit ? ap.category_name || defaultCat : defaultCat;
+
+    updateAutoPayPreview();
+    $('#autopay-modal').classList.remove('hidden');
+    $('#apm-name').focus();
+  }
+
+  $('#autopay-new-btn').addEventListener('click', () => openAutoPayModal(null));
+  $('#apm-close-btn').addEventListener('click', () => $('#autopay-modal').classList.add('hidden'));
+  $('#apm-cancel-btn').addEventListener('click', () => $('#autopay-modal').classList.add('hidden'));
+  $('#apm-start-date').addEventListener('change', () => {
+    const val = $('#apm-start-date').value;
+    if (val && !$('#apm-id').value) {
+      const d = Number(val.split('-')[2]);
+      if (d >= 1 && d <= 31) $('#apm-debit-day').value = String(d);
+    }
+    updateAutoPayPreview();
+  });
+  ['#apm-debit-day', '#apm-debit-time', '#apm-duration', '#apm-wallet'].forEach((sel) => {
+    $(sel).addEventListener('change', updateAutoPayPreview);
+  });
+
+  $('#apm-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const aid = $('#apm-id').value;
+    const payload = {
+      name: $('#apm-name').value.trim(),
+      amount: round2(parseFloat($('#apm-amount').value)),
+      start_date: $('#apm-start-date').value,
+      debit_day: Number($('#apm-debit-day').value),
+      debit_time: $('#apm-debit-time').value || '09:00',
+      duration_months: Number($('#apm-duration').value) || 0,
+      wallet_id: Number($('#apm-wallet').value),
+      category_name: $('#apm-category').value || 'Bills',
+      note: $('#apm-note').value.trim(),
+    };
+    try {
+      if (aid) {
+        await api(`/api/autopays/${aid}`, { method: 'PUT', body: payload });
+        showToast('Auto-Pay mandate updated');
+      } else {
+        const res = await api('/api/autopays', { method: 'POST', body: payload });
+        showToast(res.executed_count > 0 ? `Auto-Pay saved & ${res.executed_count} due debit executed!` : 'Auto-Pay scheduled (IST)');
+      }
+      $('#autopay-modal').classList.add('hidden');
+      await refreshAll();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  document.addEventListener('click', async (e) => {
+    const toggleBtn = e.target.closest('[data-autopay-toggle]');
+    if (toggleBtn) {
+      const ap = state.autopays?.autopays.find((x) => x.id === Number(toggleBtn.dataset.autopayToggle));
+      if (!ap) return;
+      const nextStatus = ap.status === 'paused' ? 'active' : 'paused';
+      try {
+        await api(`/api/autopays/${ap.id}`, { method: 'PATCH', body: { status: nextStatus } });
+        showToast(nextStatus === 'active' ? `Resumed ${ap.name}` : `Paused ${ap.name}`);
+        await refreshAll();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+      return;
+    }
+    const cancelBtn = e.target.closest('[data-autopay-cancel]');
+    if (cancelBtn) {
+      const ap = state.autopays?.autopays.find((x) => x.id === Number(cancelBtn.dataset.autopayCancel));
+      if (!ap) return;
+      if (!confirm(`Cancel Auto-Pay "${ap.name}"? Future scheduled debits will stop permanently, while past History stays intact.`)) return;
+      try {
+        await api(`/api/autopays/${ap.id}`, { method: 'PATCH', body: { status: 'cancelled' } });
+        showToast(`Cancelled Auto-Pay: ${ap.name}`);
+        await refreshAll();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+      return;
+    }
+    const editBtn = e.target.closest('[data-autopay-edit]');
+    if (editBtn) {
+      const ap = state.autopays?.autopays.find((x) => x.id === Number(editBtn.dataset.autopayEdit));
+      if (ap) openAutoPayModal(ap);
+      return;
+    }
+    const delBtn = e.target.closest('[data-autopay-delete]');
+    if (delBtn) {
+      const ap = state.autopays?.autopays.find((x) => x.id === Number(delBtn.dataset.autopayDelete));
+      if (!ap) return;
+      if (!confirm(`Delete Auto-Pay "${ap.name}"? Past transactions already executed remain in History.`)) return;
+      try {
+        await api(`/api/autopays/${ap.id}`, { method: 'DELETE' });
+        showToast('Auto-Pay deleted');
+        await refreshAll();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // SCREEN 3D: NOTIFICATIONS CENTER
+  // -------------------------------------------------------------------------
+  function renderNotificationsScreen() {
+    const data = state.notifications;
+    if (!data) return;
+    const nowEl = $('#notif-now-ist');
+    if (nowEl && data.now_ist) nowEl.textContent = data.now_ist;
+
+    $$('.notif-filter-btn').forEach((btn) => {
+      const active = btn.dataset.notifFilter === state.notifFilter;
+      btn.className = active
+        ? 'notif-filter-btn px-3 py-1.5 rounded-xl text-xs font-semibold glass-pill-active transition'
+        : 'notif-filter-btn px-3 py-1.5 rounded-xl text-xs font-semibold glass-btn-ghost transition';
+    });
+
+    const all = data.notifications || [];
+    const filtered = all.filter((n) => {
+      if (state.notifFilter === 'unread') return !n.is_read;
+      if (state.notifFilter === 'debit_credit') {
+        return ['debit', 'credit', 'bill_paid', 'autopay_executed'].includes(n.notif_type);
+      }
+      if (state.notifFilter === 'autopay') {
+        return n.notif_type.startsWith('autopay_');
+      }
+      if (state.notifFilter === 'bills') {
+        return ['bill_due', 'bill_overdue', 'bill_paid', 'card_due'].includes(n.notif_type);
+      }
+      return true;
+    });
+
+    const listEl = $('#notifications-list');
+    if (filtered.length === 0) {
+      listEl.innerHTML = `<div class="glass-card p-8 text-center text-sm text-slate-400 dark:text-[#94A3B8]">No notifications in this view.</div>`;
+      return;
+    }
+
+    const typeMeta = {
+      debit: ['Debit', 'bg-rose-500/15 text-rose-700 dark:text-[#F43F5E] border border-rose-500/25'],
+      credit: ['Credit', 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/25'],
+      autopay_upcoming: ['Auto-Pay Reminder', 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30'],
+      autopay_executed: ['Auto-Pay Debited', 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/25'],
+      autopay_completed: ['Auto-Pay Done', 'glass-pill-active'],
+      autopay_paused: ['Auto-Pay Updated', 'bg-slate-500/15 text-slate-700 dark:text-[#94A3B8] border border-white/15'],
+      bill_due: ['Bill Due', 'bg-sky-500/15 text-sky-700 dark:text-[#38BDF8] border border-sky-500/25'],
+      bill_overdue: ['Bill Overdue', 'bg-rose-500/20 text-rose-700 dark:text-[#F43F5E] border border-rose-500/35'],
+      bill_paid: ['Bill Paid', 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/25'],
+      card_due: ['Credit Card Due', 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30'],
+    };
+
+    listEl.innerHTML = filtered
+      .map((n) => {
+        const [lbl, bCls] = typeMeta[n.notif_type] || [n.notif_type, 'bg-slate-500/15 text-slate-600 dark:text-[#94A3B8]'];
+        const unreadCls = !n.is_read ? 'border-l-[3px] border-l-[#38BDF8]' : 'opacity-80';
+        return `
+          <div class="glass-card glass-card-interactive p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${unreadCls}">
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                ${!n.is_read ? '<span class="w-2 h-2 rounded-full bg-[#38BDF8]"></span>' : ''}
+                <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${bCls}">${esc(lbl)}</span>
+                <span class="text-[11px] font-mono text-slate-400 dark:text-[#94A3B8]">${esc(n.notify_at_ist)} IST</span>
+              </div>
+              <div class="text-sm font-bold mt-1">${esc(n.title)}</div>
+              <div class="text-xs text-slate-500 dark:text-[#CBD5E1] mt-0.5">${esc(n.message)}</div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              ${n.bill_id || n.autopay_id || n.notif_type === 'card_due' ? `<button type="button" data-open-bills-tab="1" class="px-2.5 py-1 rounded-lg glass-btn-ghost text-xs font-semibold">View Bills →</button>` : ''}
+              ${!n.is_read ? `<button type="button" data-notif-read="${n.id}" class="px-2.5 py-1 rounded-lg glass-btn-primary text-xs font-semibold">Mark Read</button>` : ''}
+            </div>
+          </div>`;
+      })
+      .join('');
+  }
+
+  $('#notif-filters').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-notif-filter]');
+    if (!btn) return;
+    state.notifFilter = btn.dataset.notifFilter;
+    renderNotificationsScreen();
+  });
+
+  $('#notif-mark-all-btn').addEventListener('click', async () => {
+    try {
+      await api('/api/notifications/read', { method: 'POST', body: { mark_all: true } });
+      await refreshAll();
+      showToast('All notifications marked read');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  $('#notif-clear-read-btn').addEventListener('click', async () => {
+    try {
+      await api('/api/notifications/clear-read', { method: 'DELETE' });
+      await refreshAll();
+      showToast('Cleared read notifications');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  document.addEventListener('click', async (e) => {
+    const readBtn = e.target.closest('[data-notif-read]');
+    if (!readBtn) return;
+    try {
+      await api('/api/notifications/read', {
+        method: 'POST',
+        body: { notification_id: Number(readBtn.dataset.notifRead), mark_all: false },
+      });
+      await refreshAll();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  // -------------------------------------------------------------------------
   // SCREEN 4: HISTORY
   // -------------------------------------------------------------------------
   function populateHistoryFilters() {
@@ -3240,6 +4035,389 @@
       } catch (err) {
         showToast(err.message, 'error');
       }
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // AUTO-PAY MANDATES (Inside Bills & Dues)
+  // -------------------------------------------------------------------------
+  function renderAutoPaysSection() {
+    const ov = state.autopays;
+    if (!ov) return;
+    const { summary, autopays, recent_executions } = ov;
+
+    const clkEl = $('#autopay-ist-clock');
+    if (clkEl && summary.now_ist) {
+      clkEl.textContent = `IST Clock: ${summary.now_ist}`;
+    }
+
+    $('#autopay-summary-strip').innerHTML = `
+      <div class="glass-card p-4 border-emerald-400/30">
+        <div class="text-xs font-medium text-emerald-700 dark:text-[#10B981]">Active Monthly Auto-Pay</div>
+        <div class="text-xl sm:text-2xl font-bold mt-1">${moneySpan(summary.monthly_autopay_total)}</div>
+        <div class="text-[11px] text-slate-400 dark:text-[#94A3B8] mt-0.5">${summary.active_count} active mandate(s)</div>
+      </div>
+      <div class="glass-card p-4 border-sky-400/30">
+        <div class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Mandate States</div>
+        <div class="text-sm sm:text-base font-bold mt-1.5 tabular-nums">${summary.paused_count} Paused • ${summary.completed_count} Completed</div>
+        <div class="text-[11px] text-slate-400 dark:text-[#94A3B8] mt-0.5">${summary.cancelled_count} cancelled mandate(s)</div>
+      </div>
+      <div class="glass-card p-4">
+        <div class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Auto-Executed Cycles</div>
+        <div class="text-xl sm:text-2xl font-bold mt-1 text-sky-600 dark:text-[#38BDF8] tabular-nums">${recent_executions.length}</div>
+        <div class="text-[11px] text-slate-400 dark:text-[#94A3B8] mt-0.5">Posted automatically in IST</div>
+      </div>`;
+
+    const grid = $('#autopays-grid');
+    if (autopays.length === 0) {
+      grid.innerHTML = `
+        <div class="md:col-span-2 lg:col-span-3 glass-card p-7 text-center space-y-2.5">
+          <div class="text-sm font-semibold">No Auto-Pay Mandates Yet</div>
+          <p class="text-xs text-slate-500 dark:text-[#94A3B8] max-w-md mx-auto">
+            Add SIPs, EMIs, OTT subscriptions, or recurring bank auto-debits with start date, exact IST debit time, duration, pause &amp; cancel controls.
+          </p>
+          <button type="button" id="autopay-empty-new-btn" class="px-4 py-2 rounded-xl glass-btn-emerald text-xs font-semibold">
+            + Add Auto-Pay
+          </button>
+        </div>`;
+      $('#autopay-empty-new-btn')?.addEventListener('click', () => openAutoPayModal(null));
+    } else {
+      const badgeClsMap = {
+        active: 'bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 dark:text-[#10B981]',
+        paused: 'bg-amber-500/20 border border-amber-400/40 text-amber-800 dark:text-amber-300',
+        cancelled: 'bg-rose-500/15 border border-rose-500/30 text-rose-700 dark:text-[#F43F5E]',
+        completed: 'glass-pill-active',
+      };
+      grid.innerHTML = autopays
+        .map((a) => {
+          const bCls = badgeClsMap[a.status] || badgeClsMap.paused;
+          const durText = a.duration_months > 0 ? `${a.executed_count}/${a.duration_months} debits` : `${a.executed_count} debits (Ongoing)`;
+          const isCancelled = a.status === 'cancelled';
+          const isCompleted = a.status === 'completed';
+          const isPaused = a.status === 'paused';
+          return `
+            <div class="glass-card glass-card-interactive p-4 sm:p-5 flex flex-col justify-between gap-3.5">
+              <div class="space-y-3">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="min-w-0">
+                    <h4 class="text-sm sm:text-base font-bold truncate">${esc(a.name)}</h4>
+                    <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-0.5">${esc(a.wallet_name)} • ${esc(a.category_name)}</div>
+                  </div>
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase shrink-0 ${bCls}">${esc(a.status)}</span>
+                </div>
+
+                <div class="flex items-baseline justify-between gap-2">
+                  <div class="text-lg sm:text-xl font-bold">${moneySpan(a.amount)}</div>
+                  <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] tabular-nums">Every ${esc(ordinalDay(a.debit_day))} at ${esc(a.debit_time)} IST</div>
+                </div>
+
+                <div class="glass-subcard p-2.5 rounded-xl text-xs space-y-0.5">
+                  <div class="font-medium text-slate-700 dark:text-[#CBD5E1]">
+                    ${a.next_debit_label ? `Next Debit: ${esc(a.next_debit_label)}` : isCompleted ? 'Completed all scheduled cycles' : isCancelled ? 'Mandate cancelled (no future debits)' : 'Paused (no auto-debits while paused)'}
+                  </div>
+                  <div class="text-[10px] text-slate-400 dark:text-[#94A3B8]">
+                    Starts ${esc(a.start_date)} • ${esc(durText)}${a.end_date_preview ? ` • Ends ${esc(a.end_date_preview)}` : ''}
+                  </div>
+                </div>
+
+                ${a.note ? `<p class="text-xs text-slate-500 dark:text-[#94A3B8] line-clamp-2">${esc(a.note)}</p>` : ''}
+              </div>
+
+              <div class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-900/10 dark:border-white/[0.08]">
+                ${!isCancelled && !isCompleted ? `<button type="button" data-autopay-toggle="${a.id}" class="flex-1 px-2.5 py-1.5 rounded-xl glass-btn-ghost text-[11px] font-semibold">${isPaused ? 'Resume' : 'Pause'}</button>` : ''}
+                ${!isCancelled && !isCompleted ? `<button type="button" data-autopay-cancel="${a.id}" class="px-2.5 py-1.5 rounded-xl glass-btn-ghost text-amber-600 dark:text-amber-300 text-[11px] font-semibold">Cancel</button>` : ''}
+                <button type="button" data-autopay-edit="${a.id}" class="px-2.5 py-1.5 rounded-xl glass-btn-ghost text-[11px] font-semibold">Edit</button>
+                <button type="button" data-autopay-delete="${a.id}" class="px-2.5 py-1.5 rounded-xl glass-btn-ghost text-rose-600 dark:text-[#F43F5E] text-[11px] font-semibold">Delete</button>
+              </div>
+            </div>`;
+        })
+        .join('');
+    }
+
+    $('#autopay-exec-count').textContent = `${recent_executions.length} execution(s)`;
+    const tbody = $('#autopay-exec-tbody');
+    if (recent_executions.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="5" class="px-4 py-6 text-center text-xs text-slate-400 dark:text-[#94A3B8]">No auto-pay debits executed yet.</td></tr>`;
+    } else {
+      tbody.innerHTML = recent_executions
+        .map(
+          (ex) => `
+          <tr class="glass-table-row">
+            <td class="px-4 py-2.5 whitespace-nowrap font-mono text-xs">${esc(ex.scheduled_at_ist)} IST</td>
+            <td class="px-3 py-2.5 font-semibold">${esc(ex.autopay_name)}</td>
+            <td class="px-3 py-2.5 text-xs"><span class="px-2 py-0.5 rounded-full glass-subcard font-mono">#${ex.cycle_index} (${esc(ex.cycle_key)})</span></td>
+            <td class="px-3 py-2.5 text-xs text-slate-500 dark:text-[#94A3B8]">${esc(ex.wallet_name || '—')}</td>
+            <td class="px-4 py-2.5 text-right font-bold text-rose-600 dark:text-[#F43F5E]">${moneySpan(ex.amount)}</td>
+          </tr>`
+        )
+        .join('');
+    }
+  }
+
+  function updateAutoPayPreview() {
+    const startVal = $('#apm-start-date').value || todayISO();
+    const dayVal = Number($('#apm-debit-day').value) || 1;
+    const timeVal = $('#apm-debit-time').value || '09:00';
+    const durVal = Number($('#apm-duration').value) || 0;
+    const wSel = $('#apm-wallet');
+    const wName = wSel.selectedOptions[0]?.textContent || 'selected account';
+    const previewEl = $('#apm-preview');
+    if (!previewEl) return;
+    const durLbl = durVal > 0 ? `for ${durVal} month(s)` : 'Ongoing until paused/cancelled';
+    previewEl.innerHTML = `Auto-debits <strong>${esc(wName)}</strong> on the <strong>${esc(ordinalDay(dayVal))} of every month at ${esc(timeVal)} IST</strong> starting <strong>${esc(startVal)}</strong> (${esc(durLbl)}).`;
+  }
+
+  function openAutoPayModal(ap = null) {
+    const meta = state.meta;
+    if (!meta) return;
+    const wallets = [...meta.wallets];
+    const cats = [...meta.categories.expense];
+
+    const daySel = $('#apm-debit-day');
+    if (daySel && daySel.options.length === 0) {
+      daySel.innerHTML = Array.from({ length: 31 }, (_, i) => {
+        const d = i + 1;
+        return `<option value="${d}">${ordinalDay(d)} of every month</option>`;
+      }).join('');
+    }
+
+    const wSel = $('#apm-wallet');
+    wSel.innerHTML = wallets.map((w) => `<option value="${w.id}">${esc(w.name)}</option>`).join('');
+    const cSel = $('#apm-category');
+    if (ap?.category_name && !cats.some((c) => c.name === ap.category_name)) {
+      cats.push({ id: -1, name: ap.category_name });
+    }
+    cSel.innerHTML = cats.map((c) => `<option value="${esc(c.name)}">${esc(c.name)}</option>`).join('');
+
+    const isEdit = Boolean(ap);
+    const today = todayISO();
+    const todayDay = Number(today.split('-')[2]) || 1;
+    $('#apm-id').value = isEdit ? String(ap.id) : '';
+    $('#apm-title').textContent = isEdit ? `Edit Auto-Pay: ${ap.name}` : 'Add Auto-Pay Mandate';
+    $('#apm-submit-btn').textContent = isEdit ? 'Save Changes' : 'Save Auto-Pay';
+    $('#apm-name').value = isEdit ? ap.name : '';
+    $('#apm-amount').value = isEdit ? String(ap.amount) : '';
+    $('#apm-start-date').value = isEdit ? ap.start_date : today;
+    $('#apm-debit-time').value = isEdit ? ap.debit_time : '09:00';
+    $('#apm-debit-day').value = isEdit ? String(ap.debit_day) : String(todayDay);
+    $('#apm-duration').value = isEdit ? String(ap.duration_months || 0) : '0';
+    $('#apm-note').value = isEdit ? ap.note || '' : '';
+    if (isEdit && ap.wallet_id) wSel.value = String(ap.wallet_id);
+    else if (wallets[0]) wSel.value = String(wallets[0].id);
+    const defaultCat = cats.some((c) => c.name === 'Bills') ? 'Bills' : (cats[0]?.name || 'Other');
+    cSel.value = isEdit ? ap.category_name || defaultCat : defaultCat;
+
+    updateAutoPayPreview();
+    $('#autopay-modal').classList.remove('hidden');
+    $('#apm-name').focus();
+  }
+
+  $('#autopay-new-btn').addEventListener('click', () => openAutoPayModal(null));
+  $('#apm-close-btn').addEventListener('click', () => $('#autopay-modal').classList.add('hidden'));
+  $('#apm-cancel-btn').addEventListener('click', () => $('#autopay-modal').classList.add('hidden'));
+  $('#apm-start-date').addEventListener('change', () => {
+    const val = $('#apm-start-date').value;
+    if (val && !$('#apm-id').value) {
+      const d = Number(val.split('-')[2]);
+      if (d >= 1 && d <= 31) $('#apm-debit-day').value = String(d);
+    }
+    updateAutoPayPreview();
+  });
+  ['#apm-debit-day', '#apm-debit-time', '#apm-duration', '#apm-wallet'].forEach((sel) => {
+    $(sel).addEventListener('change', updateAutoPayPreview);
+  });
+
+  $('#apm-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const aid = $('#apm-id').value;
+    const payload = {
+      name: $('#apm-name').value.trim(),
+      amount: round2(parseFloat($('#apm-amount').value)),
+      start_date: $('#apm-start-date').value,
+      debit_day: Number($('#apm-debit-day').value),
+      debit_time: $('#apm-debit-time').value || '09:00',
+      duration_months: Number($('#apm-duration').value) || 0,
+      wallet_id: Number($('#apm-wallet').value),
+      category_name: $('#apm-category').value || 'Bills',
+      note: $('#apm-note').value.trim(),
+    };
+    try {
+      if (aid) {
+        await api(`/api/autopays/${aid}`, { method: 'PUT', body: payload });
+        showToast('Auto-Pay mandate updated');
+      } else {
+        const res = await api('/api/autopays', { method: 'POST', body: payload });
+        showToast(res.executed_count > 0 ? `Auto-Pay saved & ${res.executed_count} due debit executed!` : 'Auto-Pay scheduled (IST)');
+      }
+      $('#autopay-modal').classList.add('hidden');
+      await refreshAll();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  document.addEventListener('click', async (e) => {
+    const toggleBtn = e.target.closest('[data-autopay-toggle]');
+    if (toggleBtn) {
+      const ap = state.autopays?.autopays.find((x) => x.id === Number(toggleBtn.dataset.autopayToggle));
+      if (!ap) return;
+      const nextStatus = ap.status === 'paused' ? 'active' : 'paused';
+      try {
+        await api(`/api/autopays/${ap.id}`, { method: 'PATCH', body: { status: nextStatus } });
+        showToast(nextStatus === 'active' ? `Resumed ${ap.name}` : `Paused ${ap.name}`);
+        await refreshAll();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+      return;
+    }
+    const cancelBtn = e.target.closest('[data-autopay-cancel]');
+    if (cancelBtn) {
+      const ap = state.autopays?.autopays.find((x) => x.id === Number(cancelBtn.dataset.autopayCancel));
+      if (!ap) return;
+      if (!confirm(`Cancel Auto-Pay "${ap.name}"? Future scheduled debits will stop permanently, while past History stays intact.`)) return;
+      try {
+        await api(`/api/autopays/${ap.id}`, { method: 'PATCH', body: { status: 'cancelled' } });
+        showToast(`Cancelled Auto-Pay: ${ap.name}`);
+        await refreshAll();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+      return;
+    }
+    const editBtn = e.target.closest('[data-autopay-edit]');
+    if (editBtn) {
+      const ap = state.autopays?.autopays.find((x) => x.id === Number(editBtn.dataset.autopayEdit));
+      if (ap) openAutoPayModal(ap);
+      return;
+    }
+    const delBtn = e.target.closest('[data-autopay-delete]');
+    if (delBtn) {
+      const ap = state.autopays?.autopays.find((x) => x.id === Number(delBtn.dataset.autopayDelete));
+      if (!ap) return;
+      if (!confirm(`Delete Auto-Pay "${ap.name}"? Past transactions already executed remain in History.`)) return;
+      try {
+        await api(`/api/autopays/${ap.id}`, { method: 'DELETE' });
+        showToast('Auto-Pay deleted');
+        await refreshAll();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // SCREEN 3D: NOTIFICATIONS CENTER
+  // -------------------------------------------------------------------------
+  function renderNotificationsScreen() {
+    const data = state.notifications;
+    if (!data) return;
+    const nowEl = $('#notif-now-ist');
+    if (nowEl && data.now_ist) nowEl.textContent = data.now_ist;
+
+    $$('.notif-filter-btn').forEach((btn) => {
+      const active = btn.dataset.notifFilter === state.notifFilter;
+      btn.className = active
+        ? 'notif-filter-btn px-3 py-1.5 rounded-xl text-xs font-semibold glass-pill-active transition'
+        : 'notif-filter-btn px-3 py-1.5 rounded-xl text-xs font-semibold glass-btn-ghost transition';
+    });
+
+    const all = data.notifications || [];
+    const filtered = all.filter((n) => {
+      if (state.notifFilter === 'unread') return !n.is_read;
+      if (state.notifFilter === 'debit_credit') {
+        return ['debit', 'credit', 'bill_paid', 'autopay_executed'].includes(n.notif_type);
+      }
+      if (state.notifFilter === 'autopay') {
+        return n.notif_type.startsWith('autopay_');
+      }
+      if (state.notifFilter === 'bills') {
+        return ['bill_due', 'bill_overdue', 'bill_paid', 'card_due'].includes(n.notif_type);
+      }
+      return true;
+    });
+
+    const listEl = $('#notifications-list');
+    if (filtered.length === 0) {
+      listEl.innerHTML = `<div class="glass-card p-8 text-center text-sm text-slate-400 dark:text-[#94A3B8]">No notifications in this view.</div>`;
+      return;
+    }
+
+    const typeMeta = {
+      debit: ['Debit', 'bg-rose-500/15 text-rose-700 dark:text-[#F43F5E] border border-rose-500/25'],
+      credit: ['Credit', 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/25'],
+      autopay_upcoming: ['Auto-Pay Reminder', 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30'],
+      autopay_executed: ['Auto-Pay Debited', 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/25'],
+      autopay_completed: ['Auto-Pay Done', 'glass-pill-active'],
+      autopay_paused: ['Auto-Pay Updated', 'bg-slate-500/15 text-slate-700 dark:text-[#94A3B8] border border-white/15'],
+      bill_due: ['Bill Due', 'bg-sky-500/15 text-sky-700 dark:text-[#38BDF8] border border-sky-500/25'],
+      bill_overdue: ['Bill Overdue', 'bg-rose-500/20 text-rose-700 dark:text-[#F43F5E] border border-rose-500/35'],
+      bill_paid: ['Bill Paid', 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/25'],
+      card_due: ['Credit Card Due', 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30'],
+    };
+
+    listEl.innerHTML = filtered
+      .map((n) => {
+        const [lbl, bCls] = typeMeta[n.notif_type] || [n.notif_type, 'bg-slate-500/15 text-slate-600 dark:text-[#94A3B8]'];
+        const unreadCls = !n.is_read ? 'border-l-[3px] border-l-[#38BDF8]' : 'opacity-80';
+        return `
+          <div class="glass-card glass-card-interactive p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${unreadCls}">
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                ${!n.is_read ? '<span class="w-2 h-2 rounded-full bg-[#38BDF8]"></span>' : ''}
+                <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${bCls}">${esc(lbl)}</span>
+                <span class="text-[11px] font-mono text-slate-400 dark:text-[#94A3B8]">${esc(n.notify_at_ist)} IST</span>
+              </div>
+              <div class="text-sm font-bold mt-1">${esc(n.title)}</div>
+              <div class="text-xs text-slate-500 dark:text-[#CBD5E1] mt-0.5">${esc(n.message)}</div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              ${n.bill_id || n.autopay_id || n.notif_type === 'card_due' ? `<button type="button" data-open-bills-tab="1" class="px-2.5 py-1 rounded-lg glass-btn-ghost text-xs font-semibold">View Bills →</button>` : ''}
+              ${!n.is_read ? `<button type="button" data-notif-read="${n.id}" class="px-2.5 py-1 rounded-lg glass-btn-primary text-xs font-semibold">Mark Read</button>` : ''}
+            </div>
+          </div>`;
+      })
+      .join('');
+  }
+
+  $('#notif-filters').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-notif-filter]');
+    if (!btn) return;
+    state.notifFilter = btn.dataset.notifFilter;
+    renderNotificationsScreen();
+  });
+
+  $('#notif-mark-all-btn').addEventListener('click', async () => {
+    try {
+      await api('/api/notifications/read', { method: 'POST', body: { mark_all: true } });
+      await refreshAll();
+      showToast('All notifications marked read');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  $('#notif-clear-read-btn').addEventListener('click', async () => {
+    try {
+      await api('/api/notifications/clear-read', { method: 'DELETE' });
+      await refreshAll();
+      showToast('Cleared read notifications');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  document.addEventListener('click', async (e) => {
+    const readBtn = e.target.closest('[data-notif-read]');
+    if (!readBtn) return;
+    try {
+      await api('/api/notifications/read', {
+        method: 'POST',
+        body: { notification_id: Number(readBtn.dataset.notifRead), mark_all: false },
+      });
+      await refreshAll();
+    } catch (err) {
+      showToast(err.message, 'error');
     }
   });
 
@@ -3801,6 +4979,389 @@
     }
   });
 
+  // -------------------------------------------------------------------------
+  // AUTO-PAY MANDATES (Inside Bills & Dues)
+  // -------------------------------------------------------------------------
+  function renderAutoPaysSection() {
+    const ov = state.autopays;
+    if (!ov) return;
+    const { summary, autopays, recent_executions } = ov;
+
+    const clkEl = $('#autopay-ist-clock');
+    if (clkEl && summary.now_ist) {
+      clkEl.textContent = `IST Clock: ${summary.now_ist}`;
+    }
+
+    $('#autopay-summary-strip').innerHTML = `
+      <div class="glass-card p-4 border-emerald-400/30">
+        <div class="text-xs font-medium text-emerald-700 dark:text-[#10B981]">Active Monthly Auto-Pay</div>
+        <div class="text-xl sm:text-2xl font-bold mt-1">${moneySpan(summary.monthly_autopay_total)}</div>
+        <div class="text-[11px] text-slate-400 dark:text-[#94A3B8] mt-0.5">${summary.active_count} active mandate(s)</div>
+      </div>
+      <div class="glass-card p-4 border-sky-400/30">
+        <div class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Mandate States</div>
+        <div class="text-sm sm:text-base font-bold mt-1.5 tabular-nums">${summary.paused_count} Paused • ${summary.completed_count} Completed</div>
+        <div class="text-[11px] text-slate-400 dark:text-[#94A3B8] mt-0.5">${summary.cancelled_count} cancelled mandate(s)</div>
+      </div>
+      <div class="glass-card p-4">
+        <div class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Auto-Executed Cycles</div>
+        <div class="text-xl sm:text-2xl font-bold mt-1 text-sky-600 dark:text-[#38BDF8] tabular-nums">${recent_executions.length}</div>
+        <div class="text-[11px] text-slate-400 dark:text-[#94A3B8] mt-0.5">Posted automatically in IST</div>
+      </div>`;
+
+    const grid = $('#autopays-grid');
+    if (autopays.length === 0) {
+      grid.innerHTML = `
+        <div class="md:col-span-2 lg:col-span-3 glass-card p-7 text-center space-y-2.5">
+          <div class="text-sm font-semibold">No Auto-Pay Mandates Yet</div>
+          <p class="text-xs text-slate-500 dark:text-[#94A3B8] max-w-md mx-auto">
+            Add SIPs, EMIs, OTT subscriptions, or recurring bank auto-debits with start date, exact IST debit time, duration, pause &amp; cancel controls.
+          </p>
+          <button type="button" id="autopay-empty-new-btn" class="px-4 py-2 rounded-xl glass-btn-emerald text-xs font-semibold">
+            + Add Auto-Pay
+          </button>
+        </div>`;
+      $('#autopay-empty-new-btn')?.addEventListener('click', () => openAutoPayModal(null));
+    } else {
+      const badgeClsMap = {
+        active: 'bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 dark:text-[#10B981]',
+        paused: 'bg-amber-500/20 border border-amber-400/40 text-amber-800 dark:text-amber-300',
+        cancelled: 'bg-rose-500/15 border border-rose-500/30 text-rose-700 dark:text-[#F43F5E]',
+        completed: 'glass-pill-active',
+      };
+      grid.innerHTML = autopays
+        .map((a) => {
+          const bCls = badgeClsMap[a.status] || badgeClsMap.paused;
+          const durText = a.duration_months > 0 ? `${a.executed_count}/${a.duration_months} debits` : `${a.executed_count} debits (Ongoing)`;
+          const isCancelled = a.status === 'cancelled';
+          const isCompleted = a.status === 'completed';
+          const isPaused = a.status === 'paused';
+          return `
+            <div class="glass-card glass-card-interactive p-4 sm:p-5 flex flex-col justify-between gap-3.5">
+              <div class="space-y-3">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="min-w-0">
+                    <h4 class="text-sm sm:text-base font-bold truncate">${esc(a.name)}</h4>
+                    <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-0.5">${esc(a.wallet_name)} • ${esc(a.category_name)}</div>
+                  </div>
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase shrink-0 ${bCls}">${esc(a.status)}</span>
+                </div>
+
+                <div class="flex items-baseline justify-between gap-2">
+                  <div class="text-lg sm:text-xl font-bold">${moneySpan(a.amount)}</div>
+                  <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] tabular-nums">Every ${esc(ordinalDay(a.debit_day))} at ${esc(a.debit_time)} IST</div>
+                </div>
+
+                <div class="glass-subcard p-2.5 rounded-xl text-xs space-y-0.5">
+                  <div class="font-medium text-slate-700 dark:text-[#CBD5E1]">
+                    ${a.next_debit_label ? `Next Debit: ${esc(a.next_debit_label)}` : isCompleted ? 'Completed all scheduled cycles' : isCancelled ? 'Mandate cancelled (no future debits)' : 'Paused (no auto-debits while paused)'}
+                  </div>
+                  <div class="text-[10px] text-slate-400 dark:text-[#94A3B8]">
+                    Starts ${esc(a.start_date)} • ${esc(durText)}${a.end_date_preview ? ` • Ends ${esc(a.end_date_preview)}` : ''}
+                  </div>
+                </div>
+
+                ${a.note ? `<p class="text-xs text-slate-500 dark:text-[#94A3B8] line-clamp-2">${esc(a.note)}</p>` : ''}
+              </div>
+
+              <div class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-900/10 dark:border-white/[0.08]">
+                ${!isCancelled && !isCompleted ? `<button type="button" data-autopay-toggle="${a.id}" class="flex-1 px-2.5 py-1.5 rounded-xl glass-btn-ghost text-[11px] font-semibold">${isPaused ? 'Resume' : 'Pause'}</button>` : ''}
+                ${!isCancelled && !isCompleted ? `<button type="button" data-autopay-cancel="${a.id}" class="px-2.5 py-1.5 rounded-xl glass-btn-ghost text-amber-600 dark:text-amber-300 text-[11px] font-semibold">Cancel</button>` : ''}
+                <button type="button" data-autopay-edit="${a.id}" class="px-2.5 py-1.5 rounded-xl glass-btn-ghost text-[11px] font-semibold">Edit</button>
+                <button type="button" data-autopay-delete="${a.id}" class="px-2.5 py-1.5 rounded-xl glass-btn-ghost text-rose-600 dark:text-[#F43F5E] text-[11px] font-semibold">Delete</button>
+              </div>
+            </div>`;
+        })
+        .join('');
+    }
+
+    $('#autopay-exec-count').textContent = `${recent_executions.length} execution(s)`;
+    const tbody = $('#autopay-exec-tbody');
+    if (recent_executions.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="5" class="px-4 py-6 text-center text-xs text-slate-400 dark:text-[#94A3B8]">No auto-pay debits executed yet.</td></tr>`;
+    } else {
+      tbody.innerHTML = recent_executions
+        .map(
+          (ex) => `
+          <tr class="glass-table-row">
+            <td class="px-4 py-2.5 whitespace-nowrap font-mono text-xs">${esc(ex.scheduled_at_ist)} IST</td>
+            <td class="px-3 py-2.5 font-semibold">${esc(ex.autopay_name)}</td>
+            <td class="px-3 py-2.5 text-xs"><span class="px-2 py-0.5 rounded-full glass-subcard font-mono">#${ex.cycle_index} (${esc(ex.cycle_key)})</span></td>
+            <td class="px-3 py-2.5 text-xs text-slate-500 dark:text-[#94A3B8]">${esc(ex.wallet_name || '—')}</td>
+            <td class="px-4 py-2.5 text-right font-bold text-rose-600 dark:text-[#F43F5E]">${moneySpan(ex.amount)}</td>
+          </tr>`
+        )
+        .join('');
+    }
+  }
+
+  function updateAutoPayPreview() {
+    const startVal = $('#apm-start-date').value || todayISO();
+    const dayVal = Number($('#apm-debit-day').value) || 1;
+    const timeVal = $('#apm-debit-time').value || '09:00';
+    const durVal = Number($('#apm-duration').value) || 0;
+    const wSel = $('#apm-wallet');
+    const wName = wSel.selectedOptions[0]?.textContent || 'selected account';
+    const previewEl = $('#apm-preview');
+    if (!previewEl) return;
+    const durLbl = durVal > 0 ? `for ${durVal} month(s)` : 'Ongoing until paused/cancelled';
+    previewEl.innerHTML = `Auto-debits <strong>${esc(wName)}</strong> on the <strong>${esc(ordinalDay(dayVal))} of every month at ${esc(timeVal)} IST</strong> starting <strong>${esc(startVal)}</strong> (${esc(durLbl)}).`;
+  }
+
+  function openAutoPayModal(ap = null) {
+    const meta = state.meta;
+    if (!meta) return;
+    const wallets = [...meta.wallets];
+    const cats = [...meta.categories.expense];
+
+    const daySel = $('#apm-debit-day');
+    if (daySel && daySel.options.length === 0) {
+      daySel.innerHTML = Array.from({ length: 31 }, (_, i) => {
+        const d = i + 1;
+        return `<option value="${d}">${ordinalDay(d)} of every month</option>`;
+      }).join('');
+    }
+
+    const wSel = $('#apm-wallet');
+    wSel.innerHTML = wallets.map((w) => `<option value="${w.id}">${esc(w.name)}</option>`).join('');
+    const cSel = $('#apm-category');
+    if (ap?.category_name && !cats.some((c) => c.name === ap.category_name)) {
+      cats.push({ id: -1, name: ap.category_name });
+    }
+    cSel.innerHTML = cats.map((c) => `<option value="${esc(c.name)}">${esc(c.name)}</option>`).join('');
+
+    const isEdit = Boolean(ap);
+    const today = todayISO();
+    const todayDay = Number(today.split('-')[2]) || 1;
+    $('#apm-id').value = isEdit ? String(ap.id) : '';
+    $('#apm-title').textContent = isEdit ? `Edit Auto-Pay: ${ap.name}` : 'Add Auto-Pay Mandate';
+    $('#apm-submit-btn').textContent = isEdit ? 'Save Changes' : 'Save Auto-Pay';
+    $('#apm-name').value = isEdit ? ap.name : '';
+    $('#apm-amount').value = isEdit ? String(ap.amount) : '';
+    $('#apm-start-date').value = isEdit ? ap.start_date : today;
+    $('#apm-debit-time').value = isEdit ? ap.debit_time : '09:00';
+    $('#apm-debit-day').value = isEdit ? String(ap.debit_day) : String(todayDay);
+    $('#apm-duration').value = isEdit ? String(ap.duration_months || 0) : '0';
+    $('#apm-note').value = isEdit ? ap.note || '' : '';
+    if (isEdit && ap.wallet_id) wSel.value = String(ap.wallet_id);
+    else if (wallets[0]) wSel.value = String(wallets[0].id);
+    const defaultCat = cats.some((c) => c.name === 'Bills') ? 'Bills' : (cats[0]?.name || 'Other');
+    cSel.value = isEdit ? ap.category_name || defaultCat : defaultCat;
+
+    updateAutoPayPreview();
+    $('#autopay-modal').classList.remove('hidden');
+    $('#apm-name').focus();
+  }
+
+  $('#autopay-new-btn').addEventListener('click', () => openAutoPayModal(null));
+  $('#apm-close-btn').addEventListener('click', () => $('#autopay-modal').classList.add('hidden'));
+  $('#apm-cancel-btn').addEventListener('click', () => $('#autopay-modal').classList.add('hidden'));
+  $('#apm-start-date').addEventListener('change', () => {
+    const val = $('#apm-start-date').value;
+    if (val && !$('#apm-id').value) {
+      const d = Number(val.split('-')[2]);
+      if (d >= 1 && d <= 31) $('#apm-debit-day').value = String(d);
+    }
+    updateAutoPayPreview();
+  });
+  ['#apm-debit-day', '#apm-debit-time', '#apm-duration', '#apm-wallet'].forEach((sel) => {
+    $(sel).addEventListener('change', updateAutoPayPreview);
+  });
+
+  $('#apm-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const aid = $('#apm-id').value;
+    const payload = {
+      name: $('#apm-name').value.trim(),
+      amount: round2(parseFloat($('#apm-amount').value)),
+      start_date: $('#apm-start-date').value,
+      debit_day: Number($('#apm-debit-day').value),
+      debit_time: $('#apm-debit-time').value || '09:00',
+      duration_months: Number($('#apm-duration').value) || 0,
+      wallet_id: Number($('#apm-wallet').value),
+      category_name: $('#apm-category').value || 'Bills',
+      note: $('#apm-note').value.trim(),
+    };
+    try {
+      if (aid) {
+        await api(`/api/autopays/${aid}`, { method: 'PUT', body: payload });
+        showToast('Auto-Pay mandate updated');
+      } else {
+        const res = await api('/api/autopays', { method: 'POST', body: payload });
+        showToast(res.executed_count > 0 ? `Auto-Pay saved & ${res.executed_count} due debit executed!` : 'Auto-Pay scheduled (IST)');
+      }
+      $('#autopay-modal').classList.add('hidden');
+      await refreshAll();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  document.addEventListener('click', async (e) => {
+    const toggleBtn = e.target.closest('[data-autopay-toggle]');
+    if (toggleBtn) {
+      const ap = state.autopays?.autopays.find((x) => x.id === Number(toggleBtn.dataset.autopayToggle));
+      if (!ap) return;
+      const nextStatus = ap.status === 'paused' ? 'active' : 'paused';
+      try {
+        await api(`/api/autopays/${ap.id}`, { method: 'PATCH', body: { status: nextStatus } });
+        showToast(nextStatus === 'active' ? `Resumed ${ap.name}` : `Paused ${ap.name}`);
+        await refreshAll();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+      return;
+    }
+    const cancelBtn = e.target.closest('[data-autopay-cancel]');
+    if (cancelBtn) {
+      const ap = state.autopays?.autopays.find((x) => x.id === Number(cancelBtn.dataset.autopayCancel));
+      if (!ap) return;
+      if (!confirm(`Cancel Auto-Pay "${ap.name}"? Future scheduled debits will stop permanently, while past History stays intact.`)) return;
+      try {
+        await api(`/api/autopays/${ap.id}`, { method: 'PATCH', body: { status: 'cancelled' } });
+        showToast(`Cancelled Auto-Pay: ${ap.name}`);
+        await refreshAll();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+      return;
+    }
+    const editBtn = e.target.closest('[data-autopay-edit]');
+    if (editBtn) {
+      const ap = state.autopays?.autopays.find((x) => x.id === Number(editBtn.dataset.autopayEdit));
+      if (ap) openAutoPayModal(ap);
+      return;
+    }
+    const delBtn = e.target.closest('[data-autopay-delete]');
+    if (delBtn) {
+      const ap = state.autopays?.autopays.find((x) => x.id === Number(delBtn.dataset.autopayDelete));
+      if (!ap) return;
+      if (!confirm(`Delete Auto-Pay "${ap.name}"? Past transactions already executed remain in History.`)) return;
+      try {
+        await api(`/api/autopays/${ap.id}`, { method: 'DELETE' });
+        showToast('Auto-Pay deleted');
+        await refreshAll();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // SCREEN 3D: NOTIFICATIONS CENTER
+  // -------------------------------------------------------------------------
+  function renderNotificationsScreen() {
+    const data = state.notifications;
+    if (!data) return;
+    const nowEl = $('#notif-now-ist');
+    if (nowEl && data.now_ist) nowEl.textContent = data.now_ist;
+
+    $$('.notif-filter-btn').forEach((btn) => {
+      const active = btn.dataset.notifFilter === state.notifFilter;
+      btn.className = active
+        ? 'notif-filter-btn px-3 py-1.5 rounded-xl text-xs font-semibold glass-pill-active transition'
+        : 'notif-filter-btn px-3 py-1.5 rounded-xl text-xs font-semibold glass-btn-ghost transition';
+    });
+
+    const all = data.notifications || [];
+    const filtered = all.filter((n) => {
+      if (state.notifFilter === 'unread') return !n.is_read;
+      if (state.notifFilter === 'debit_credit') {
+        return ['debit', 'credit', 'bill_paid', 'autopay_executed'].includes(n.notif_type);
+      }
+      if (state.notifFilter === 'autopay') {
+        return n.notif_type.startsWith('autopay_');
+      }
+      if (state.notifFilter === 'bills') {
+        return ['bill_due', 'bill_overdue', 'bill_paid', 'card_due'].includes(n.notif_type);
+      }
+      return true;
+    });
+
+    const listEl = $('#notifications-list');
+    if (filtered.length === 0) {
+      listEl.innerHTML = `<div class="glass-card p-8 text-center text-sm text-slate-400 dark:text-[#94A3B8]">No notifications in this view.</div>`;
+      return;
+    }
+
+    const typeMeta = {
+      debit: ['Debit', 'bg-rose-500/15 text-rose-700 dark:text-[#F43F5E] border border-rose-500/25'],
+      credit: ['Credit', 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/25'],
+      autopay_upcoming: ['Auto-Pay Reminder', 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30'],
+      autopay_executed: ['Auto-Pay Debited', 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/25'],
+      autopay_completed: ['Auto-Pay Done', 'glass-pill-active'],
+      autopay_paused: ['Auto-Pay Updated', 'bg-slate-500/15 text-slate-700 dark:text-[#94A3B8] border border-white/15'],
+      bill_due: ['Bill Due', 'bg-sky-500/15 text-sky-700 dark:text-[#38BDF8] border border-sky-500/25'],
+      bill_overdue: ['Bill Overdue', 'bg-rose-500/20 text-rose-700 dark:text-[#F43F5E] border border-rose-500/35'],
+      bill_paid: ['Bill Paid', 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/25'],
+      card_due: ['Credit Card Due', 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30'],
+    };
+
+    listEl.innerHTML = filtered
+      .map((n) => {
+        const [lbl, bCls] = typeMeta[n.notif_type] || [n.notif_type, 'bg-slate-500/15 text-slate-600 dark:text-[#94A3B8]'];
+        const unreadCls = !n.is_read ? 'border-l-[3px] border-l-[#38BDF8]' : 'opacity-80';
+        return `
+          <div class="glass-card glass-card-interactive p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${unreadCls}">
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                ${!n.is_read ? '<span class="w-2 h-2 rounded-full bg-[#38BDF8]"></span>' : ''}
+                <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${bCls}">${esc(lbl)}</span>
+                <span class="text-[11px] font-mono text-slate-400 dark:text-[#94A3B8]">${esc(n.notify_at_ist)} IST</span>
+              </div>
+              <div class="text-sm font-bold mt-1">${esc(n.title)}</div>
+              <div class="text-xs text-slate-500 dark:text-[#CBD5E1] mt-0.5">${esc(n.message)}</div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              ${n.bill_id || n.autopay_id || n.notif_type === 'card_due' ? `<button type="button" data-open-bills-tab="1" class="px-2.5 py-1 rounded-lg glass-btn-ghost text-xs font-semibold">View Bills →</button>` : ''}
+              ${!n.is_read ? `<button type="button" data-notif-read="${n.id}" class="px-2.5 py-1 rounded-lg glass-btn-primary text-xs font-semibold">Mark Read</button>` : ''}
+            </div>
+          </div>`;
+      })
+      .join('');
+  }
+
+  $('#notif-filters').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-notif-filter]');
+    if (!btn) return;
+    state.notifFilter = btn.dataset.notifFilter;
+    renderNotificationsScreen();
+  });
+
+  $('#notif-mark-all-btn').addEventListener('click', async () => {
+    try {
+      await api('/api/notifications/read', { method: 'POST', body: { mark_all: true } });
+      await refreshAll();
+      showToast('All notifications marked read');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  $('#notif-clear-read-btn').addEventListener('click', async () => {
+    try {
+      await api('/api/notifications/clear-read', { method: 'DELETE' });
+      await refreshAll();
+      showToast('Cleared read notifications');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  document.addEventListener('click', async (e) => {
+    const readBtn = e.target.closest('[data-notif-read]');
+    if (!readBtn) return;
+    try {
+      await api('/api/notifications/read', {
+        method: 'POST',
+        body: { notification_id: Number(readBtn.dataset.notifRead), mark_all: false },
+      });
+      await refreshAll();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
   // Export Excel & Backup / Restore / Reset
   function triggerDownload(url) {
     const a = document.createElement('a');
@@ -3901,6 +5462,13 @@
     renderQuickAddTabs();
     $('#qa-form-container').scrollIntoView({ behavior: 'smooth', block: 'center' });
   });
+
+  // Periodic 60s IST Auto-Pay & Notification Sync while app is unlocked
+  setInterval(() => {
+    if (!$('#app-shell').classList.contains('hidden')) {
+      refreshAll().catch(() => {});
+    }
+  }, 60000);
 
   // Boot
   initAuth();

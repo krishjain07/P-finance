@@ -669,6 +669,15 @@ class FinanceAppTestSuite(unittest.TestCase):
             "bm-due-next-month",
             "bm-schedule-preview",
             "pay-bill-modal",
+            "autopay-new-btn",
+            "autopays-grid",
+            "autopay-modal",
+            "apm-debit-time",
+            "apm-duration",
+            "screen-notifications",
+            "notifications-list",
+            "header-notif-btn",
+            "nav-notif-badge",
         ):
             self.assertIn(f'id="{required_id}"', html, f"Missing DOM element #{required_id}")
 
@@ -1903,6 +1912,143 @@ class FinanceAppTestSuite(unittest.TestCase):
             )
             self.assertEqual(tx_res.status_code, 201)
             self.assertEqual(tx_res.json()["date"], "2026-12-18")
+
+    # ------------------------------------------------------------------
+    # 15. Auto-Pay Mandates (IST Date+Time, Duration, Pause/Cancel) & Notifications
+    # ------------------------------------------------------------------
+    def test_15_autopay_scheduled_ist_and_notifications(self) -> None:
+        self._login()
+        _, wallets, _ = self._meta_maps()
+
+        # 1. Income triggers an instant Credit notification
+        r_inc = self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-18",
+                "action_type": "income",
+                "wallet_id": wallets["ICICI"],
+                "amount": 10000.0,
+                "category_name": "Salary",
+                "note": "Monthly salary",
+            },
+        )
+        self.assertEqual(r_inc.status_code, 201)
+
+        # 2. Schedule Auto-Pay: Netflix ₹649 on 20th of every month at 10:00 IST for 3 months
+        r_ap = self.client.post(
+            "/api/autopays?as_of_dt=2026-12-18T12:00",
+            json={
+                "name": "Netflix",
+                "amount": 649.0,
+                "start_date": "2026-12-18",
+                "debit_day": 20,
+                "debit_time": "10:00",
+                "duration_months": 3,
+                "wallet_id": wallets["ICICI"],
+                "category_name": "Bills",
+                "note": "Family plan",
+            },
+        )
+        self.assertEqual(r_ap.status_code, 201, r_ap.text)
+        ap = r_ap.json()
+        self.assertEqual(ap["status"], "active")
+        self.assertEqual(ap["executed_count"], 0)
+        self.assertEqual(ap["next_debit_at_ist"], "2026-12-20 10:00")
+
+        # Pre-debit 24h reminder triggers on 2026-12-19 10:05 IST without debiting yet
+        notifs_pre = self.client.get("/api/notifications?as_of_dt=2026-12-19T10:05").json()
+        self.assertTrue(
+            any(n["notif_type"] == "autopay_upcoming" and "Netflix" in n["title"] for n in notifs_pre["notifications"])
+        )
+        dash_pre = self.client.get("/api/dashboard?as_of_dt=2026-12-20T09:59").json()
+        icici_pre = next(w for w in dash_pre["wallets"] if w["name"] == "ICICI")["balance"]
+        self.assertAlmostEqual(icici_pre, 10000.0)  # 1 minute before 10:00 IST -> not debited yet!
+
+        # Exact scheduled IST time arrives: 2026-12-20 10:00 IST -> Auto-Pay debits ₹649 automatically!
+        dash_due = self.client.get("/api/dashboard?as_of_dt=2026-12-20T10:00").json()
+        icici_due = next(w for w in dash_due["wallets"] if w["name"] == "ICICI")["balance"]
+        self.assertAlmostEqual(icici_due, 9351.0)  # 10000 - 649
+        self._assert_accounting_conservation("after 1st Auto-Pay debit")
+
+        # Re-polling at 10:05 IST must NOT double-debit!
+        dash_dup = self.client.get("/api/dashboard?as_of_dt=2026-12-20T10:05").json()
+        self.assertAlmostEqual(
+            next(w for w in dash_dup["wallets"] if w["name"] == "ICICI")["balance"],
+            9351.0,
+        )
+
+        # Pause mandate -> advancing to Jan 20 10:30 IST does NOT debit while paused!
+        self.assertEqual(
+            self.client.patch(f"/api/autopays/{ap['id']}?as_of_dt=2027-01-19T10:00", json={"status": "paused"}).json()["status"],
+            "paused",
+        )
+        dash_paused = self.client.get("/api/dashboard?as_of_dt=2027-01-20T10:30").json()
+        self.assertAlmostEqual(
+            next(w for w in dash_paused["wallets"] if w["name"] == "ICICI")["balance"],
+            9351.0,
+        )
+
+        # Resume mandate -> Jan cycle catches up and debits 2nd installment; Feb cycle completes 3/3!
+        r_res = self.client.patch(f"/api/autopays/{ap['id']}?as_of_dt=2027-01-20T11:00", json={"status": "active"})
+        self.assertEqual(r_res.status_code, 200)
+        self.assertEqual(r_res.json()["executed_count"], 2)
+
+        ap_done_ov = self.client.get("/api/autopays?as_of_dt=2027-02-20T10:00").json()
+        ap_done = next(a for a in ap_done_ov["autopays"] if a["id"] == ap["id"])
+        self.assertEqual(ap_done["executed_count"], 3)
+        self.assertEqual(ap_done["status"], "completed")
+        self.assertAlmostEqual(
+            next(w for w in self.client.get("/api/dashboard?as_of_dt=2027-03-20T10:00").json()["wallets"] if w["name"] == "ICICI")["balance"],
+            8053.0,  # 10000 - 3 * 649 (4th month does NOT execute)
+        )
+        self._assert_accounting_conservation("after completing 3-month Auto-Pay duration")
+
+        # Cancel an ongoing Auto-Pay -> stops future debits cleanly
+        r_ap2 = self.client.post(
+            "/api/autopays?as_of_dt=2026-12-18T12:00",
+            json={
+                "name": "Ongoing SIP",
+                "amount": 1500.0,
+                "start_date": "2026-12-25",
+                "debit_day": 25,
+                "debit_time": "08:30",
+                "duration_months": 0,
+                "wallet_id": wallets["SBI"],
+            },
+        )
+        self.assertEqual(r_ap2.status_code, 201)
+        ap2_id = r_ap2.json()["id"]
+        self.assertEqual(
+            self.client.patch(f"/api/autopays/{ap2_id}?as_of_dt=2026-12-20T10:00", json={"status": "cancelled"}).json()["status"],
+            "cancelled",
+        )
+        self.assertAlmostEqual(
+            next(w for w in self.client.get("/api/dashboard?as_of_dt=2027-01-25T10:00").json()["wallets"] if w["name"] == "SBI")["balance"],
+            0.0,
+        )
+
+        # Verify Notifications contain Credit, Auto-Pay Executed/Completed, Debit, Bill Due & Mark Read / Clear
+        self.client.post(
+            "/api/bills?as_of=2026-12-26",
+            json={"name": "Rent Test", "amount": 5000.0, "gen_day": 26, "due_day": 2, "due_next_month": True, "default_wallet_id": wallets["ICICI"]},
+        )
+        notifs = self.client.get("/api/notifications?as_of_dt=2026-12-26T09:15").json()
+        types_seen = {n["notif_type"] for n in notifs["notifications"]}
+        self.assertIn("credit", types_seen)
+        self.assertIn("autopay_upcoming", types_seen)
+        self.assertIn("autopay_executed", types_seen)
+        self.assertIn("autopay_completed", types_seen)
+        self.assertIn("bill_due", types_seen)
+        self.assertGreater(notifs["unread_count"], 0)
+
+        first_id = notifs["notifications"][0]["id"]
+        self.client.post("/api/notifications/read", json={"notification_id": first_id, "mark_all": False})
+        self.client.post("/api/notifications/read", json={"mark_all": True})
+        after_read = self.client.get("/api/notifications?as_of_dt=2026-12-26T09:15").json()
+        self.assertEqual(after_read["unread_count"], 0)
+        r_clr = self.client.delete("/api/notifications/clear-read")
+        self.assertEqual(r_clr.status_code, 200)
+        self.assertGreater(r_clr.json()["deleted"], 0)
 
 
 if __name__ == "__main__":

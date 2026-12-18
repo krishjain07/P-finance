@@ -175,6 +175,9 @@ _TABLES_WITH_ID = {
     "reserve_entries",
     "recurring_bills",
     "recurring_bill_payments",
+    "autopays",
+    "autopay_executions",
+    "notifications",
 }
 
 
@@ -753,12 +756,64 @@ def _init_db_internal(db_path: str | Path | None = None) -> None:
             UNIQUE(bill_id, cycle_key)
         )
         """,
+        """
+        CREATE TABLE IF NOT EXISTS autopays (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            amount REAL NOT NULL CHECK(amount > 0),
+            start_date TEXT NOT NULL,
+            debit_day INTEGER NOT NULL CHECK(debit_day BETWEEN 1 AND 31),
+            debit_time TEXT NOT NULL DEFAULT '09:00',
+            duration_months INTEGER NOT NULL DEFAULT 0 CHECK(duration_months >= 0),
+            wallet_id INTEGER NOT NULL REFERENCES wallets(id),
+            category_name TEXT NOT NULL DEFAULT 'Bills',
+            note TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'paused', 'cancelled', 'completed')),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS autopay_executions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            autopay_id INTEGER NOT NULL REFERENCES autopays(id) ON DELETE CASCADE,
+            cycle_key TEXT NOT NULL,
+            cycle_index INTEGER NOT NULL DEFAULT 1,
+            scheduled_at_ist TEXT NOT NULL,
+            executed_at_ist TEXT NOT NULL,
+            amount REAL NOT NULL CHECK(amount > 0),
+            wallet_id INTEGER REFERENCES wallets(id) ON DELETE SET NULL,
+            transaction_id INTEGER REFERENCES transactions(id) ON DELETE SET NULL,
+            created_at TEXT NOT NULL,
+            UNIQUE(autopay_id, cycle_key)
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS notifications (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            event_key TEXT NOT NULL UNIQUE,
+            notif_type TEXT NOT NULL,
+            severity TEXT NOT NULL DEFAULT 'info',
+            title TEXT NOT NULL,
+            message TEXT NOT NULL,
+            amount REAL,
+            wallet_id INTEGER,
+            transaction_id INTEGER,
+            bill_id INTEGER,
+            autopay_id INTEGER,
+            notify_at_ist TEXT NOT NULL,
+            is_read INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL
+        )
+        """,
         "CREATE INDEX IF NOT EXISTS idx_tx_date ON transactions(date DESC, id DESC)",
         "CREATE INDEX IF NOT EXISTS idx_tx_action ON transactions(action_type)",
         "CREATE INDEX IF NOT EXISTS idx_splits_tx ON transaction_splits(transaction_id)",
         "CREATE INDEX IF NOT EXISTS idx_splits_person ON transaction_splits(person_id)",
         "CREATE INDEX IF NOT EXISTS idx_reserve_entries_res ON reserve_entries(reserve_id, date DESC, id DESC)",
         "CREATE INDEX IF NOT EXISTS idx_bill_payments_cycle ON recurring_bill_payments(bill_id, cycle_key)",
+        "CREATE INDEX IF NOT EXISTS idx_autopay_exec_cycle ON autopay_executions(autopay_id, cycle_key)",
+        "CREATE INDEX IF NOT EXISTS idx_notifications_time ON notifications(is_read, notify_at_ist DESC, id DESC)",
     ]
     with atomic_tx(db_path) as conn:
         is_pg = getattr(conn, "is_postgres", False)
@@ -1745,7 +1800,18 @@ def get_investments_summary(db_path: str | Path | None = None) -> dict[str, Any]
         conn.close()
 
 
-def get_dashboard(as_of_date: date | None = None, db_path: str | Path | None = None) -> dict[str, Any]:
+def get_dashboard(
+    as_of_date: date | None = None,
+    as_of_dt: datetime | None = None,
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    if as_of_dt is not None:
+        sync_ist_automations(as_of_dt=as_of_dt, db_path=db_path)
+        if as_of_date is None:
+            as_of_date = as_of_dt.astimezone(IST).date()
+    elif as_of_date is None:
+        sync_ist_automations(db_path=db_path)
+
     conn = get_connection(db_path)
     try:
         wallet_balances = _compute_wallet_balances(conn)
@@ -1847,6 +1913,9 @@ def get_dashboard(as_of_date: date | None = None, db_path: str | Path | None = N
 
         bills_overview = _build_recurring_bills_overview(conn, as_of_date=as_of_date)
         bill_reminders = [b for b in bills_overview["bills"] if b["status"] in ("overdue", "due")]
+        now_ist = (as_of_dt.astimezone(IST) if as_of_dt else _ist_now())
+        autopays_ov = _build_autopays_overview(conn, now_ist)
+        unread_notifications = conn.execute("SELECT COUNT(*) FROM notifications WHERE is_read = 0").fetchone()[0]
 
         return {
             "kpis": {
@@ -1866,6 +1935,8 @@ def get_dashboard(as_of_date: date | None = None, db_path: str | Path | None = N
             "card_reminders": card_reminders,
             "bill_reminders": bill_reminders,
             "bills_summary": bills_overview["summary"],
+            "autopays_summary": autopays_ov["summary"],
+            "unread_notifications": int(unread_notifications),
             "charts": {
                 "allocation": allocation,
                 "expense_breakdown": monthly_categories,
@@ -2361,7 +2432,9 @@ def create_transaction(data: dict[str, Any], db_path: str | Path | None = None) 
             _validate_asset_timeline(conn, tx["asset_id"])
 
         row = conn.execute("SELECT * FROM transactions WHERE id = ?", (tx_id,)).fetchone()
-        return _hydrate_transactions(conn, [row])[0]
+        hydrated = _hydrate_transactions(conn, [row])[0]
+        _emit_tx_notification(conn, hydrated, _ist_now())
+        return hydrated
 
 
 def update_transaction(tx_id: int, data: dict[str, Any], db_path: str | Path | None = None) -> dict[str, Any]:
@@ -2420,9 +2493,15 @@ def update_transaction(tx_id: int, data: dict[str, Any], db_path: str | Path | N
             "UPDATE recurring_bill_payments SET paid_date = ?, paid_amount = ?, wallet_id = ? WHERE transaction_id = ?",
             (tx["date"], tx["amount"], tx["wallet_id"], tx_id),
         )
+        conn.execute(
+            "UPDATE autopay_executions SET amount = ?, wallet_id = ? WHERE transaction_id = ?",
+            (tx["amount"], tx["wallet_id"], tx_id),
+        )
 
         row = conn.execute("SELECT * FROM transactions WHERE id = ?", (tx_id,)).fetchone()
-        return _hydrate_transactions(conn, [row])[0]
+        hydrated = _hydrate_transactions(conn, [row])[0]
+        _emit_tx_notification(conn, hydrated, _ist_now())
+        return hydrated
 
 
 def delete_transaction(tx_id: int, db_path: str | Path | None = None) -> None:
@@ -3206,6 +3285,8 @@ def get_recurring_bills_overview(
     as_of_date: date | None = None,
     db_path: str | Path | None = None,
 ) -> dict[str, Any]:
+    if as_of_date is None:
+        sync_ist_automations(db_path=db_path)
     conn = get_connection(db_path)
     try:
         return _build_recurring_bills_overview(conn, as_of_date=as_of_date)
@@ -3452,6 +3533,22 @@ def pay_recurring_bill(
             (bill_id, cycle_key, pdate_str, paid_amt, wid, tx_id, now),
         )
 
+        wrow = conn.execute("SELECT name FROM wallets WHERE id = ?", (wid,)).fetchone()
+        wname = wrow["name"] if wrow else "Account"
+        _insert_notification(
+            conn,
+            event_key=f"bill_paid:{bill_id}:{cycle_key}:{tx_id}",
+            notif_type="bill_paid",
+            severity="success",
+            title=f"Bill Paid & Debited: {row['name']} (₹{paid_amt:,.2f})",
+            message=f"Debited ₹{paid_amt:,.2f} from {wname} for cycle {cycle_key} on {pdate_str}.",
+            amount=paid_amt,
+            wallet_id=wid,
+            transaction_id=tx_id,
+            bill_id=bill_id,
+            notify_at_ist=_ist_now().strftime("%Y-%m-%d %H:%M"),
+        )
+
         overview = _build_recurring_bills_overview(conn, as_of_date=ref)
         updated_bill = next(b for b in overview["bills"] if b["id"] == bill_id)
         tx_row = conn.execute("SELECT * FROM transactions WHERE id = ?", (tx_id,)).fetchone()
@@ -3460,6 +3557,833 @@ def pay_recurring_bill(
             "transaction": _hydrate_transactions(conn, [tx_row])[0],
             "overview": overview,
         }
+
+
+# ---------------------------------------------------------------------------
+# Auto-Pay Mandates & Scheduled IST Debits + Smart Notifications
+# ---------------------------------------------------------------------------
+
+def _parse_hhmm(time_str: str | None) -> tuple[int, int, str]:
+    s = (time_str or "09:00").strip()
+    m = re.match(r"^(\d{1,2}):(\d{2})$", s)
+    if not m:
+        raise ValueError("Debit time must be in HH:MM (24-hour IST) format")
+    hh = int(m.group(1))
+    mm = int(m.group(2))
+    if not (0 <= hh <= 23 and 0 <= mm <= 59):
+        raise ValueError("Debit time hours must be 00-23 and minutes 00-59")
+    return hh, mm, f"{hh:02d}:{mm:02d}"
+
+
+def _add_months_ym(year: int, month: int, offset: int) -> tuple[int, int]:
+    total = (year * 12 + (month - 1)) + offset
+    return total // 12, (total % 12) + 1
+
+
+def _autopay_first_ym(start_d: date, debit_day: int) -> tuple[int, int]:
+    clamped = _bill_date_for_month(start_d.year, start_d.month, debit_day)
+    if start_d <= clamped:
+        return start_d.year, start_d.month
+    return _add_months_ym(start_d.year, start_d.month, 1)
+
+
+def _autopay_schedule_window(
+    start_d: date,
+    debit_day: int,
+    hh: int,
+    mm: int,
+    duration_months: int,
+    now_ist: datetime,
+    executed_keys: set[str],
+) -> tuple[list[tuple[int, str, datetime]], tuple[int, str, datetime] | None]:
+    """
+    Compute (due_unexecuted_occurrences_up_to_now_ist, next_upcoming_occurrence_after_now_ist).
+    Caps total installments strictly to duration_months if duration_months > 0.
+    """
+    fy, fm = _autopay_first_ym(start_d, debit_day)
+    max_scan = duration_months if duration_months > 0 else (
+        max(1, ((now_ist.year - fy) * 12 + (now_ist.month - fm)) + 4)
+    )
+    due_list: list[tuple[int, str, datetime]] = []
+    next_occ: tuple[int, str, datetime] | None = None
+
+    for idx in range(max_scan):
+        cy, cm = _add_months_ym(fy, fm, idx)
+        ckey = f"{cy:04d}-{cm:02d}"
+        occ_d = _bill_date_for_month(cy, cm, debit_day)
+        occ_dt = datetime(occ_d.year, occ_d.month, occ_d.day, hh, mm, tzinfo=IST)
+        if occ_dt <= now_ist:
+            if ckey not in executed_keys:
+                due_list.append((idx + 1, ckey, occ_dt))
+        else:
+            if ckey not in executed_keys and next_occ is None:
+                next_occ = (idx + 1, ckey, occ_dt)
+                break
+    return due_list, next_occ
+
+
+def _insert_notification(
+    conn: sqlite3.Connection,
+    *,
+    event_key: str,
+    notif_type: str,
+    severity: str,
+    title: str,
+    message: str,
+    notify_at_ist: str,
+    amount: float | None = None,
+    wallet_id: int | None = None,
+    transaction_id: int | None = None,
+    bill_id: int | None = None,
+    autopay_id: int | None = None,
+) -> bool:
+    if conn.execute("SELECT 1 FROM notifications WHERE event_key = ?", (event_key,)).fetchone():
+        return False
+    conn.execute(
+        """
+        INSERT INTO notifications (
+            event_key, notif_type, severity, title, message, amount,
+            wallet_id, transaction_id, bill_id, autopay_id, notify_at_ist, is_read, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+        """,
+        (
+            event_key,
+            notif_type,
+            severity,
+            title,
+            message,
+            round2(amount) if amount is not None else None,
+            wallet_id,
+            transaction_id,
+            bill_id,
+            autopay_id,
+            notify_at_ist,
+            _utc_iso(),
+        ),
+    )
+    return True
+
+
+def _emit_tx_notification(conn: sqlite3.Connection, tx: dict[str, Any], now_ist: datetime) -> None:
+    tx_id = tx["id"]
+    amt = float(tx["amount"])
+    cat = tx.get("category_name") or "Transaction"
+    ts_str = now_ist.strftime("%Y-%m-%d %H:%M")
+    d_label = tx["date"]
+    atype = tx["action_type"]
+
+    if atype == "expense":
+        if tx.get("wallet_id"):
+            wrow = conn.execute("SELECT name, wallet_type FROM wallets WHERE id = ?", (tx["wallet_id"],)).fetchone()
+            wname = wrow["name"] if wrow else (tx.get("wallet_name") or "Wallet")
+            is_cc = wrow and wrow["wallet_type"] == "credit_card"
+            kind_lbl = "Credit Card Spend" if is_cc else "Account Debited"
+            _insert_notification(
+                conn,
+                event_key=f"tx_debit:{tx_id}",
+                notif_type="debit",
+                severity="info",
+                title=f"{kind_lbl}: {wname} — ₹{amt:,.2f}",
+                message=f"₹{amt:,.2f} debited via {wname} ({cat}) on {d_label}." + (f" Note: {tx['note']}" if tx.get("note") else ""),
+                amount=amt,
+                wallet_id=tx["wallet_id"],
+                transaction_id=tx_id,
+                notify_at_ist=ts_str,
+            )
+        elif tx.get("paid_by_person_id"):
+            pname = tx.get("paid_by_person_name") or tx.get("paid_by_label") or "Friend"
+            _insert_notification(
+                conn,
+                event_key=f"tx_liability:{tx_id}",
+                notif_type="debit",
+                severity="warning",
+                title=f"Friend Paid Bill: {pname} — ₹{amt:,.2f}",
+                message=f"{pname} paid ₹{amt:,.2f} ({cat}); payable added ₹{tx['my_share']:,.2f} with zero bank debit.",
+                amount=tx["my_share"],
+                transaction_id=tx_id,
+                notify_at_ist=ts_str,
+            )
+    elif atype == "income":
+        wname = tx.get("wallet_name") or "Account"
+        _insert_notification(
+            conn,
+            event_key=f"tx_credit:{tx_id}",
+            notif_type="credit",
+            severity="success",
+            title=f"Account Credited: {wname} +₹{amt:,.2f}",
+            message=f"+₹{amt:,.2f} credited to {wname} ({cat}) on {d_label}." + (f" Note: {tx['note']}" if tx.get("note") else ""),
+            amount=amt,
+            wallet_id=tx.get("wallet_id"),
+            transaction_id=tx_id,
+            notify_at_ist=ts_str,
+        )
+    elif atype == "transfer":
+        if tx.get("from_type") == "wallet":
+            _insert_notification(
+                conn,
+                event_key=f"tx_debit:{tx_id}",
+                notif_type="debit",
+                severity="info",
+                title=f"Account Debited: {tx.get('from_name', 'Wallet')} — ₹{amt:,.2f}",
+                message=f"₹{amt:,.2f} transferred from {tx.get('from_name', 'Wallet')} → {tx.get('to_name', 'Target')} ({cat}) on {d_label}.",
+                amount=amt,
+                wallet_id=tx.get("from_id"),
+                transaction_id=tx_id,
+                notify_at_ist=ts_str,
+            )
+        if tx.get("to_type") == "wallet":
+            _insert_notification(
+                conn,
+                event_key=f"tx_credit:{tx_id}",
+                notif_type="credit",
+                severity="success",
+                title=f"Account Credited: {tx.get('to_name', 'Wallet')} +₹{amt:,.2f}",
+                message=f"+₹{amt:,.2f} credited to {tx.get('to_name', 'Wallet')} from {tx.get('from_name', 'Source')} ({cat}) on {d_label}.",
+                amount=amt,
+                wallet_id=tx.get("to_id"),
+                transaction_id=tx_id,
+                notify_at_ist=ts_str,
+            )
+    elif atype == "invest_buy":
+        _insert_notification(
+            conn,
+            event_key=f"tx_debit:{tx_id}",
+            notif_type="debit",
+            severity="info",
+            title=f"Investment Debit: {tx.get('wallet_name', 'Wallet')} — ₹{amt:,.2f}",
+            message=f"₹{amt:,.2f} debited for {tx.get('asset_name', 'Asset')} purchase on {d_label}.",
+            amount=amt,
+            wallet_id=tx.get("wallet_id"),
+            transaction_id=tx_id,
+            notify_at_ist=ts_str,
+        )
+    elif atype == "invest_sell":
+        _insert_notification(
+            conn,
+            event_key=f"tx_credit:{tx_id}",
+            notif_type="credit",
+            severity="success",
+            title=f"Investment Credit: {tx.get('wallet_name', 'Wallet')} +₹{amt:,.2f}",
+            message=f"+₹{amt:,.2f} credited from {tx.get('asset_name', 'Asset')} redemption on {d_label}.",
+            amount=amt,
+            wallet_id=tx.get("wallet_id"),
+            transaction_id=tx_id,
+            notify_at_ist=ts_str,
+        )
+
+
+def _compute_pending_ist_work(conn: sqlite3.Connection, now_ist: datetime) -> bool:
+    """Fast read-only check so Vercel Blob stays fast when nothing new is due."""
+    # Check active autopays
+    ap_rows = conn.execute("SELECT * FROM autopays WHERE status = 'active'").fetchall()
+    if ap_rows:
+        exec_rows = conn.execute("SELECT autopay_id, cycle_key FROM autopay_executions").fetchall()
+        exec_map: dict[int, set[str]] = {}
+        for er in exec_rows:
+            exec_map.setdefault(er["autopay_id"], set()).add(er["cycle_key"])
+        for r in ap_rows:
+            sd = date.fromisoformat(r["start_date"])
+            hh, mm, _ = _parse_hhmm(r["debit_time"])
+            dur = int(r["duration_months"] or 0)
+            done_keys = exec_map.get(r["id"], set())
+            if dur > 0 and len(done_keys) >= dur:
+                return True
+            due_list, next_occ = _autopay_schedule_window(sd, int(r["debit_day"]), hh, mm, dur, now_ist, done_keys)
+            if due_list:
+                return True
+            if next_occ is not None:
+                _, n_ckey, n_dt = next_occ
+                if now_ist >= n_dt - timedelta(hours=24):
+                    ev = f"autopay_pre:{r['id']}:{n_ckey}"
+                    if not conn.execute("SELECT 1 FROM notifications WHERE event_key = ?", (ev,)).fetchone():
+                        return True
+
+    # Check recurring bills morning IST reminders (08:00 / 09:00 / 09:30 IST)
+    bills_ov = _build_recurring_bills_overview(conn, as_of_date=now_ist.date())
+    for b in bills_ov["bills"]:
+        if b["status"] == "due":
+            if now_ist >= datetime.combine(date.fromisoformat(b["gen_date"]), datetime.min.time(), tzinfo=IST).replace(hour=9):
+                if not conn.execute("SELECT 1 FROM notifications WHERE event_key = ?", (f"bill_gen:{b['id']}:{b['cycle_key']}",)).fetchone():
+                    return True
+            if b["days_until_due"] == 0 and now_ist.hour >= 8:
+                if not conn.execute("SELECT 1 FROM notifications WHERE event_key = ?", (f"bill_today:{b['id']}:{b['cycle_key']}",)).fetchone():
+                    return True
+        elif b["status"] == "overdue":
+            due_d = date.fromisoformat(b["due_date"])
+            if now_ist >= datetime(due_d.year, due_d.month, due_d.day, 9, 30, tzinfo=IST) + timedelta(days=1):
+                if not conn.execute("SELECT 1 FROM notifications WHERE event_key = ?", (f"bill_overdue:{b['id']}:{b['cycle_key']}",)).fetchone():
+                    return True
+
+    # Check credit card reminders
+    wbal = _compute_wallet_balances(conn)
+    for wr in conn.execute("SELECT * FROM wallets WHERE wallet_type = 'credit_card' AND is_archived = 0").fetchall():
+        cc = _compute_credit_card_details(conn, wr, wbal.get(wr["id"], 0.0), as_of_date=now_ist.date())
+        if cc["billed_due"] >= 0.01:
+            if cc["days_until_due"] < 0:
+                ev = f"cc_over:{wr['id']}:{cc['last_bill_date']}"
+                if not conn.execute("SELECT 1 FROM notifications WHERE event_key = ?", (ev,)).fetchone():
+                    return True
+            elif cc["days_until_due"] == 0 and now_ist.hour >= 8:
+                ev = f"cc_today:{wr['id']}:{cc['last_bill_date']}"
+                if not conn.execute("SELECT 1 FROM notifications WHERE event_key = ?", (ev,)).fetchone():
+                    return True
+            elif cc["days_until_due"] <= 5 and (now_ist.hour >= 9 or cc["days_until_due"] <= 4):
+                ev = f"cc_soon:{wr['id']}:{cc['last_bill_date']}"
+                if not conn.execute("SELECT 1 FROM notifications WHERE event_key = ?", (ev,)).fetchone():
+                    return True
+    return False
+
+
+def _run_ist_automations_in_conn(conn: sqlite3.Connection, now_ist: datetime) -> int:
+    """Execute due Auto-Pays and generate scheduled IST notifications atomically inside conn."""
+    changes = 0
+    wallets_map = {r["id"]: dict(r) for r in conn.execute("SELECT id, name, wallet_type FROM wallets").fetchall()}
+    ap_rows = conn.execute("SELECT * FROM autopays WHERE status = 'active' ORDER BY id ASC").fetchall()
+    exec_rows = conn.execute("SELECT autopay_id, cycle_key FROM autopay_executions").fetchall()
+    exec_map: dict[int, set[str]] = {}
+    for er in exec_rows:
+        exec_map.setdefault(er["autopay_id"], set()).add(er["cycle_key"])
+
+    for r in ap_rows:
+        aid = r["id"]
+        wid = r["wallet_id"]
+        if wid not in wallets_map:
+            continue
+        wname = wallets_map[wid]["name"]
+        amt = round2(float(r["amount"]))
+        sd = date.fromisoformat(r["start_date"])
+        hh, mm, dtime_str = _parse_hhmm(r["debit_time"])
+        dur = int(r["duration_months"] or 0)
+        done_keys = exec_map.setdefault(aid, set())
+
+        due_list, next_occ = _autopay_schedule_window(sd, int(r["debit_day"]), hh, mm, dur, now_ist, done_keys)
+        for cnum, ckey, occ_dt in due_list:
+            if dur > 0 and len(done_keys) >= dur:
+                break
+            occ_date_str = occ_dt.strftime("%Y-%m-%d")
+            occ_ts_str = occ_dt.strftime("%Y-%m-%d %H:%M")
+            cat = (r["category_name"] or "").strip() or "Bills"
+            tx_note = f"Auto-Pay: {r['name']} ({ckey} at {dtime_str} IST)" + (f" • {r['note']}" if r["note"] else "")
+            tx = _validate_and_normalize_tx(
+                conn,
+                {
+                    "date": occ_date_str,
+                    "action_type": "expense",
+                    "paid_by_type": "wallet",
+                    "wallet_id": wid,
+                    "amount": amt,
+                    "category_name": cat,
+                    "is_split": False,
+                    "note": tx_note,
+                },
+            )
+            now_utc = _utc_iso()
+            tx_cur = conn.execute(
+                """
+                INSERT INTO transactions (
+                    date, action_type, amount, my_share, is_split, split_mode, include_me,
+                    wallet_id, paid_by_person_id, from_type, from_id, to_type, to_id,
+                    category_name, asset_id, quantity, borrow_mode, note, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    tx["date"], tx["action_type"], tx["amount"], tx["my_share"], tx["is_split"],
+                    tx["split_mode"], tx["include_me"], tx["wallet_id"], tx["paid_by_person_id"],
+                    tx["from_type"], tx["from_id"], tx["to_type"], tx["to_id"],
+                    tx["category_name"], tx["asset_id"], tx["quantity"], tx["borrow_mode"],
+                    tx["note"], now_utc, now_utc,
+                ),
+            )
+            tx_id = tx_cur.lastrowid
+            conn.execute(
+                """
+                INSERT INTO autopay_executions (
+                    autopay_id, cycle_key, cycle_index, scheduled_at_ist, executed_at_ist,
+                    amount, wallet_id, transaction_id, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (aid, ckey, cnum, occ_ts_str, now_ist.strftime("%Y-%m-%d %H:%M"), amt, wid, tx_id, now_utc),
+            )
+            done_keys.add(ckey)
+            _insert_notification(
+                conn,
+                event_key=f"autopay_exec:{aid}:{ckey}",
+                notif_type="autopay_executed",
+                severity="success",
+                title=f"Auto-Pay Debited: {r['name']} (₹{amt:,.2f})",
+                message=f"₹{amt:,.2f} auto-debited from {wname} for cycle {ckey} (scheduled {occ_ts_str} IST).",
+                amount=amt,
+                wallet_id=wid,
+                transaction_id=tx_id,
+                autopay_id=aid,
+                notify_at_ist=occ_ts_str,
+            )
+            changes += 1
+
+        if dur > 0 and len(done_keys) >= dur:
+            conn.execute("UPDATE autopays SET status = 'completed', updated_at = ? WHERE id = ?", (_utc_iso(), aid))
+            if _insert_notification(
+                conn,
+                event_key=f"autopay_done:{aid}",
+                notif_type="autopay_completed",
+                severity="info",
+                title=f"Auto-Pay Completed: {r['name']}",
+                message=f"All {dur} scheduled monthly payments for {r['name']} via {wname} have completed.",
+                amount=amt,
+                wallet_id=wid,
+                autopay_id=aid,
+                notify_at_ist=now_ist.strftime("%Y-%m-%d %H:%M"),
+            ):
+                changes += 1
+        elif next_occ is not None:
+            _, n_ckey, n_dt = next_occ
+            if now_ist >= n_dt - timedelta(hours=24):
+                pre_dt = n_dt - timedelta(hours=24)
+                if _insert_notification(
+                    conn,
+                    event_key=f"autopay_pre:{aid}:{n_ckey}",
+                    notif_type="autopay_upcoming",
+                    severity="warning",
+                    title=f"Auto-Pay Upcoming: {r['name']} (₹{amt:,.2f})",
+                    message=f"₹{amt:,.2f} will auto-debit from {wname} on {n_dt.strftime('%d %b %Y')} at {dtime_str} IST.",
+                    amount=amt,
+                    wallet_id=wid,
+                    autopay_id=aid,
+                    notify_at_ist=pre_dt.strftime("%Y-%m-%d %H:%M"),
+                ):
+                    changes += 1
+
+    # Recurring Monthly Bills morning IST reminders
+    bills_ov = _build_recurring_bills_overview(conn, as_of_date=now_ist.date())
+    for b in bills_ov["bills"]:
+        gen_d = date.fromisoformat(b["gen_date"])
+        due_d = date.fromisoformat(b["due_date"])
+        if b["status"] == "due":
+            gen_trigger = datetime(gen_d.year, gen_d.month, gen_d.day, 9, 0, tzinfo=IST)
+            if now_ist >= gen_trigger:
+                if _insert_notification(
+                    conn,
+                    event_key=f"bill_gen:{b['id']}:{b['cycle_key']}",
+                    notif_type="bill_due",
+                    severity="info",
+                    title=f"Bill Due: {b['name']} (₹{b['amount']:,.2f})",
+                    message=f"Generated {gen_d.strftime('%d %b')} • Payable by {due_d.strftime('%d %b %Y')} ({b['days_until_due']}d left).",
+                    amount=b["amount"],
+                    wallet_id=b["default_wallet_id"],
+                    bill_id=b["id"],
+                    notify_at_ist=gen_trigger.strftime("%Y-%m-%d %H:%M"),
+                ):
+                    changes += 1
+            if b["days_until_due"] == 0 and now_ist.hour >= 8:
+                today_trigger = datetime(due_d.year, due_d.month, due_d.day, 8, 0, tzinfo=IST)
+                if _insert_notification(
+                    conn,
+                    event_key=f"bill_today:{b['id']}:{b['cycle_key']}",
+                    notif_type="bill_due",
+                    severity="warning",
+                    title=f"Due Today: {b['name']} (₹{b['amount']:,.2f})",
+                    message=f"Final day to pay {b['name']} ({due_d.strftime('%d %b %Y')} IST).",
+                    amount=b["amount"],
+                    wallet_id=b["default_wallet_id"],
+                    bill_id=b["id"],
+                    notify_at_ist=today_trigger.strftime("%Y-%m-%d %H:%M"),
+                ):
+                    changes += 1
+        elif b["status"] == "overdue":
+            over_trigger = datetime(due_d.year, due_d.month, due_d.day, 9, 30, tzinfo=IST) + timedelta(days=1)
+            if now_ist >= over_trigger:
+                if _insert_notification(
+                    conn,
+                    event_key=f"bill_overdue:{b['id']}:{b['cycle_key']}",
+                    notif_type="bill_overdue",
+                    severity="danger",
+                    title=f"Overdue Bill: {b['name']} (₹{b['amount']:,.2f})",
+                    message=f"Was due {due_d.strftime('%d %b %Y')} ({b['days_overdue']} day(s) overdue).",
+                    amount=b["amount"],
+                    wallet_id=b["default_wallet_id"],
+                    bill_id=b["id"],
+                    notify_at_ist=over_trigger.strftime("%Y-%m-%d %H:%M"),
+                ):
+                    changes += 1
+
+    # Credit Card Due Alerts (08:00 - 09:30 IST)
+    wbal = _compute_wallet_balances(conn)
+    for wr in conn.execute("SELECT * FROM wallets WHERE wallet_type = 'credit_card' AND is_archived = 0").fetchall():
+        cc = _compute_credit_card_details(conn, wr, wbal.get(wr["id"], 0.0), as_of_date=now_ist.date())
+        if cc["billed_due"] >= 0.01:
+            due_d = date.fromisoformat(cc["due_date"])
+            if cc["days_until_due"] < 0:
+                t_str = (datetime(due_d.year, due_d.month, due_d.day, 9, 30, tzinfo=IST) + timedelta(days=1)).strftime("%Y-%m-%d %H:%M")
+                if _insert_notification(
+                    conn,
+                    event_key=f"cc_over:{wr['id']}:{cc['last_bill_date']}",
+                    notif_type="card_due",
+                    severity="danger",
+                    title=f"Credit Card Overdue: {wr['name']} (₹{cc['billed_due']:,.2f})",
+                    message=cc["reminder_text"],
+                    amount=cc["billed_due"],
+                    wallet_id=wr["id"],
+                    notify_at_ist=t_str,
+                ):
+                    changes += 1
+            elif cc["days_until_due"] == 0 and now_ist.hour >= 8:
+                if _insert_notification(
+                    conn,
+                    event_key=f"cc_today:{wr['id']}:{cc['last_bill_date']}",
+                    notif_type="card_due",
+                    severity="warning",
+                    title=f"Card Due Today: {wr['name']} (₹{cc['billed_due']:,.2f})",
+                    message=cc["reminder_text"],
+                    amount=cc["billed_due"],
+                    wallet_id=wr["id"],
+                    notify_at_ist=now_ist.strftime("%Y-%m-%d 08:00"),
+                ):
+                    changes += 1
+            elif cc["days_until_due"] <= 5 and (now_ist.hour >= 9 or cc["days_until_due"] <= 4):
+                if _insert_notification(
+                    conn,
+                    event_key=f"cc_soon:{wr['id']}:{cc['last_bill_date']}",
+                    notif_type="card_due",
+                    severity="warning",
+                    title=f"Card Payment Reminder: {wr['name']} (₹{cc['billed_due']:,.2f})",
+                    message=cc["reminder_text"],
+                    amount=cc["billed_due"],
+                    wallet_id=wr["id"],
+                    notify_at_ist=now_ist.strftime("%Y-%m-%d 09:00"),
+                ):
+                    changes += 1
+
+    return changes
+
+
+def sync_ist_automations(
+    as_of_dt: datetime | None = None,
+    db_path: str | Path | None = None,
+) -> int:
+    """Process any due Auto-Pays and scheduled IST notifications if pending."""
+    now_ist = (as_of_dt.astimezone(IST) if as_of_dt else _ist_now())
+    conn = get_connection(db_path)
+    try:
+        needs_write = _compute_pending_ist_work(conn, now_ist)
+    finally:
+        conn.close()
+    if not needs_write:
+        return 0
+    with atomic_tx(db_path) as conn:
+        return _run_ist_automations_in_conn(conn, now_ist)
+
+
+def _build_autopays_overview(
+    conn: sqlite3.Connection,
+    now_ist: datetime,
+) -> dict[str, Any]:
+    wallets_map = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM wallets").fetchall()}
+    ap_rows = conn.execute("SELECT * FROM autopays ORDER BY CASE status WHEN 'active' THEN 0 WHEN 'paused' THEN 1 WHEN 'completed' THEN 2 ELSE 3 END, debit_day ASC, id ASC").fetchall()
+    exec_rows = conn.execute(
+        """
+        SELECT ae.*, ap.name AS autopay_name, w.name AS wallet_name
+        FROM autopay_executions ae
+        JOIN autopays ap ON ap.id = ae.autopay_id
+        LEFT JOIN wallets w ON w.id = ae.wallet_id
+        ORDER BY ae.scheduled_at_ist DESC, ae.id DESC
+        """
+    ).fetchall()
+
+    exec_by_ap: dict[int, list[dict[str, Any]]] = {}
+    recent_executions: list[dict[str, Any]] = []
+    for er in exec_rows:
+        ed = {
+            "id": er["id"],
+            "autopay_id": er["autopay_id"],
+            "autopay_name": er["autopay_name"],
+            "cycle_key": er["cycle_key"],
+            "cycle_index": int(er["cycle_index"]),
+            "scheduled_at_ist": er["scheduled_at_ist"],
+            "executed_at_ist": er["executed_at_ist"],
+            "amount": round2(float(er["amount"])),
+            "wallet_id": er["wallet_id"],
+            "wallet_name": er["wallet_name"] or wallets_map.get(er["wallet_id"], ""),
+            "transaction_id": er["transaction_id"],
+        }
+        exec_by_ap.setdefault(er["autopay_id"], []).append(ed)
+        recent_executions.append(ed)
+
+    autopays: list[dict[str, Any]] = []
+    for r in ap_rows:
+        aid = r["id"]
+        amt = round2(float(r["amount"]))
+        sd = date.fromisoformat(r["start_date"])
+        hh, mm, dtime_str = _parse_hhmm(r["debit_time"])
+        dur = int(r["duration_months"] or 0)
+        done_list = exec_by_ap.get(aid, [])
+        done_keys = {e["cycle_key"] for e in done_list}
+        _, next_occ = _autopay_schedule_window(sd, int(r["debit_day"]), hh, mm, dur, now_ist, done_keys)
+        next_debit_at = next_occ[2].strftime("%Y-%m-%d %H:%M") if (r["status"] == "active" and next_occ) else ""
+        next_debit_label = next_occ[2].strftime("%d %b %Y, %H:%M IST") if (r["status"] == "active" and next_occ) else ""
+
+        end_date_preview = ""
+        if dur > 0:
+            fy, fm = _autopay_first_ym(sd, int(r["debit_day"]))
+            ly, lm = _add_months_ym(fy, fm, dur - 1)
+            end_date_preview = _bill_date_for_month(ly, lm, int(r["debit_day"])).strftime("%Y-%m-%d")
+
+        autopays.append(
+            {
+                "id": aid,
+                "name": r["name"],
+                "amount": amt,
+                "start_date": r["start_date"],
+                "debit_day": int(r["debit_day"]),
+                "debit_time": dtime_str,
+                "duration_months": dur,
+                "wallet_id": r["wallet_id"],
+                "wallet_name": wallets_map.get(r["wallet_id"], ""),
+                "category_name": r["category_name"] or "Bills",
+                "note": r["note"] or "",
+                "status": r["status"],
+                "executed_count": len(done_list),
+                "remaining_count": max(0, dur - len(done_list)) if dur > 0 else None,
+                "next_debit_at_ist": next_debit_at,
+                "next_debit_label": next_debit_label,
+                "end_date_preview": end_date_preview,
+                "created_at": r["created_at"],
+                "updated_at": r["updated_at"],
+            }
+        )
+
+    active_list = [a for a in autopays if a["status"] == "active"]
+    paused_list = [a for a in autopays if a["status"] == "paused"]
+    cancelled_list = [a for a in autopays if a["status"] == "cancelled"]
+    completed_list = [a for a in autopays if a["status"] == "completed"]
+    summary = {
+        "now_ist": now_ist.strftime("%Y-%m-%d %H:%M IST"),
+        "active_count": len(active_list),
+        "paused_count": len(paused_list),
+        "cancelled_count": len(cancelled_list),
+        "completed_count": len(completed_list),
+        "monthly_autopay_total": round2(sum(a["amount"] for a in active_list)),
+    }
+    return {
+        "summary": summary,
+        "autopays": autopays,
+        "recent_executions": recent_executions[:100],
+    }
+
+
+def get_autopays_overview(
+    as_of_dt: datetime | None = None,
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    now_ist = (as_of_dt.astimezone(IST) if as_of_dt else _ist_now())
+    sync_ist_automations(as_of_dt=now_ist, db_path=db_path)
+    conn = get_connection(db_path)
+    try:
+        return _build_autopays_overview(conn, now_ist)
+    finally:
+        conn.close()
+
+
+def create_autopay(
+    name: str,
+    amount: float,
+    start_date: str,
+    debit_day: int,
+    debit_time: str = "09:00",
+    duration_months: int = 0,
+    wallet_id: int = 0,
+    category_name: str = "Bills",
+    note: str = "",
+    as_of_dt: datetime | None = None,
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    clean_name = (name or "").strip()
+    if not clean_name:
+        raise ValueError("Auto-Pay name is required")
+    amt = round2(float(amount))
+    if amt <= 0:
+        raise ValueError("Auto-Pay amount must be greater than 0")
+    sdate_str = (start_date or _today_str()).strip()
+    try:
+        date.fromisoformat(sdate_str)
+    except ValueError as exc:
+        raise ValueError("Start date must be YYYY-MM-DD") from exc
+    d_day = int(debit_day)
+    if not (1 <= d_day <= 31):
+        raise ValueError("Recurrence day of month must be between 1 and 31")
+    _, _, dtime_str = _parse_hhmm(debit_time)
+    dur = int(duration_months or 0)
+    if dur < 0:
+        raise ValueError("Duration cannot be negative (use 0 for Ongoing)")
+    wid = int(wallet_id or 0)
+    cat = (category_name or "").strip() or "Bills"
+    now_ist = (as_of_dt.astimezone(IST) if as_of_dt else _ist_now())
+
+    with atomic_tx(db_path) as conn:
+        if not conn.execute("SELECT 1 FROM wallets WHERE id = ?", (wid,)).fetchone():
+            raise ValueError("Valid bank / wallet account is required for Auto-Pay")
+        now_utc = _utc_iso()
+        cur = conn.execute(
+            """
+            INSERT INTO autopays (
+                name, amount, start_date, debit_day, debit_time, duration_months,
+                wallet_id, category_name, note, status, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)
+            """,
+            (clean_name, amt, sdate_str, d_day, dtime_str, dur, wid, cat, (note or "").strip(), now_utc, now_utc),
+        )
+        aid = cur.lastrowid
+        _run_ist_automations_in_conn(conn, now_ist)
+        ov = _build_autopays_overview(conn, now_ist)
+        return next(a for a in ov["autopays"] if a["id"] == aid)
+
+
+def update_autopay(
+    autopay_id: int,
+    name: str | None = None,
+    amount: float | None = None,
+    start_date: str | None = None,
+    debit_day: int | None = None,
+    debit_time: str | None = None,
+    duration_months: int | None = None,
+    wallet_id: int | None = None,
+    category_name: str | None = None,
+    note: str | None = None,
+    status: str | None = None,
+    as_of_dt: datetime | None = None,
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    now_ist = (as_of_dt.astimezone(IST) if as_of_dt else _ist_now())
+    with atomic_tx(db_path) as conn:
+        row = conn.execute("SELECT * FROM autopays WHERE id = ?", (autopay_id,)).fetchone()
+        if not row:
+            raise ValueError("Auto-Pay mandate not found")
+
+        new_name = name.strip() if name is not None else row["name"]
+        if not new_name:
+            raise ValueError("Auto-Pay name cannot be empty")
+        new_amt = round2(float(amount)) if amount is not None else round2(float(row["amount"]))
+        if new_amt <= 0:
+            raise ValueError("Auto-Pay amount must be greater than 0")
+        new_start = start_date.strip() if start_date is not None else row["start_date"]
+        try:
+            date.fromisoformat(new_start)
+        except ValueError as exc:
+            raise ValueError("Start date must be YYYY-MM-DD") from exc
+        new_day = int(debit_day) if debit_day is not None else int(row["debit_day"])
+        if not (1 <= new_day <= 31):
+            raise ValueError("Recurrence day of month must be between 1 and 31")
+        _, _, new_time = _parse_hhmm(debit_time if debit_time is not None else row["debit_time"])
+        new_dur = int(duration_months) if duration_months is not None else int(row["duration_months"])
+        if new_dur < 0:
+            raise ValueError("Duration cannot be negative")
+        new_wid = int(wallet_id) if wallet_id is not None else int(row["wallet_id"])
+        if not conn.execute("SELECT 1 FROM wallets WHERE id = ?", (new_wid,)).fetchone():
+            raise ValueError("Valid bank / wallet account is required")
+        new_cat = (category_name.strip() or "Bills") if category_name is not None else (row["category_name"] or "Bills")
+        new_note = note.strip() if note is not None else (row["note"] or "")
+
+        new_status = status if status is not None else row["status"]
+        if new_status not in ("active", "paused", "cancelled", "completed"):
+            raise ValueError("Invalid Auto-Pay status")
+        if row["status"] == "cancelled" and new_status == "active" and status == "active":
+            pass  # allow explicit re-activation if user ever edits/resumes
+
+        conn.execute(
+            """
+            UPDATE autopays
+            SET name = ?, amount = ?, start_date = ?, debit_day = ?, debit_time = ?,
+                duration_months = ?, wallet_id = ?, category_name = ?, note = ?, status = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (new_name, new_amt, new_start, new_day, new_time, new_dur, new_wid, new_cat, new_note, new_status, _utc_iso(), autopay_id),
+        )
+        if status in ("paused", "cancelled") and status != row["status"]:
+            _insert_notification(
+                conn,
+                event_key=f"autopay_status:{autopay_id}:{new_status}:{_utc_iso()}",
+                notif_type="autopay_paused",
+                severity="info",
+                title=f"Auto-Pay {new_status.title()}: {new_name}",
+                message=f"Auto-Pay '{new_name}' (₹{new_amt:,.2f}) was marked {new_status}.",
+                amount=new_amt,
+                wallet_id=new_wid,
+                autopay_id=autopay_id,
+                notify_at_ist=now_ist.strftime("%Y-%m-%d %H:%M"),
+            )
+        if new_status == "active":
+            _run_ist_automations_in_conn(conn, now_ist)
+        ov = _build_autopays_overview(conn, now_ist)
+        return next(a for a in ov["autopays"] if a["id"] == autopay_id)
+
+
+def delete_autopay(autopay_id: int, db_path: str | Path | None = None) -> None:
+    with atomic_tx(db_path) as conn:
+        if not conn.execute("SELECT 1 FROM autopays WHERE id = ?", (autopay_id,)).fetchone():
+            raise ValueError("Auto-Pay mandate not found")
+        conn.execute("DELETE FROM autopays WHERE id = ?", (autopay_id,))
+
+
+def get_notifications(
+    as_of_dt: datetime | None = None,
+    limit: int = 200,
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    now_ist = (as_of_dt.astimezone(IST) if as_of_dt else _ist_now())
+    sync_ist_automations(as_of_dt=now_ist, db_path=db_path)
+    conn = get_connection(db_path)
+    try:
+        rows = conn.execute(
+            """
+            SELECT * FROM notifications
+            ORDER BY notify_at_ist DESC, id DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+        items = [
+            {
+                "id": r["id"],
+                "notif_type": r["notif_type"],
+                "severity": r["severity"],
+                "title": r["title"],
+                "message": r["message"],
+                "amount": round2(float(r["amount"])) if r["amount"] is not None else None,
+                "wallet_id": r["wallet_id"],
+                "transaction_id": r["transaction_id"],
+                "bill_id": r["bill_id"],
+                "autopay_id": r["autopay_id"],
+                "notify_at_ist": r["notify_at_ist"],
+                "is_read": bool(r["is_read"]),
+                "created_at": r["created_at"],
+            }
+            for r in rows
+        ]
+        unread_count = conn.execute("SELECT COUNT(*) FROM notifications WHERE is_read = 0").fetchone()[0]
+        return {
+            "now_ist": now_ist.strftime("%Y-%m-%d %H:%M IST"),
+            "unread_count": int(unread_count),
+            "notifications": items,
+        }
+    finally:
+        conn.close()
+
+
+def mark_notifications_read(
+    notification_id: int | None = None,
+    mark_all: bool = False,
+    db_path: str | Path | None = None,
+) -> None:
+    with atomic_tx(db_path) as conn:
+        if mark_all:
+            conn.execute("UPDATE notifications SET is_read = 1 WHERE is_read = 0")
+        elif notification_id is not None:
+            conn.execute("UPDATE notifications SET is_read = 1 WHERE id = ?", (int(notification_id),))
+
+
+def clear_read_notifications(db_path: str | Path | None = None) -> int:
+    with atomic_tx(db_path) as conn:
+        cur = conn.execute("DELETE FROM notifications WHERE is_read = 1")
+        return cur.rowcount or 0
 
 
 # ---------------------------------------------------------------------------
@@ -3474,6 +4398,9 @@ def _export_pg_to_sqlite(pg_conn: Any, dest_path: Path) -> None:
     try:
         dst.execute("BEGIN IMMEDIATE")
         for tbl in (
+            "notifications",
+            "autopay_executions",
+            "autopays",
             "recurring_bill_payments",
             "recurring_bills",
             "reserve_entries",
@@ -3503,6 +4430,9 @@ def _export_pg_to_sqlite(pg_conn: Any, dest_path: Path) -> None:
             "reserve_entries",
             "recurring_bills",
             "recurring_bill_payments",
+            "autopays",
+            "autopay_executions",
+            "notifications",
         )
         for tbl in copy_order:
             rows = pg_conn.execute(f"SELECT * FROM {tbl}").fetchall()
@@ -3537,6 +4467,9 @@ def _import_sqlite_to_pg(sqlite_conn: sqlite3.Connection, pg_conn: Any) -> None:
         for r in sqlite_conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
     }
     delete_order = (
+        "notifications",
+        "autopay_executions",
+        "autopays",
         "recurring_bill_payments",
         "recurring_bills",
         "reserve_entries",
@@ -3569,6 +4502,9 @@ def _import_sqlite_to_pg(sqlite_conn: sqlite3.Connection, pg_conn: Any) -> None:
         "reserve_entries",
         "recurring_bills",
         "recurring_bill_payments",
+        "autopays",
+        "autopay_executions",
+        "notifications",
     )
     for tbl in copy_order:
         if tbl not in sqlite_tables_set or tbl not in pg_tables_set:

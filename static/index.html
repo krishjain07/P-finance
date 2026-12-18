@@ -173,7 +173,9 @@
     #bill-modal input:not([type="checkbox"]):not([type="hidden"]),
     #bill-modal select,
     #pay-bill-modal input:not([type="checkbox"]):not([type="hidden"]),
-    #pay-bill-modal select {
+    #pay-bill-modal select,
+    #autopay-modal input:not([type="checkbox"]):not([type="hidden"]),
+    #autopay-modal select {
       background: rgba(255, 255, 255, 0.76);
       border: 1px solid rgba(15, 23, 42, 0.14);
       color: #0F172A;
@@ -192,7 +194,9 @@
     html.dark #bill-modal input:not([type="checkbox"]):not([type="hidden"]),
     html.dark #bill-modal select,
     html.dark #pay-bill-modal input:not([type="checkbox"]):not([type="hidden"]),
-    html.dark #pay-bill-modal select {
+    html.dark #pay-bill-modal select,
+    html.dark #autopay-modal input:not([type="checkbox"]):not([type="hidden"]),
+    html.dark #autopay-modal select {
       background: rgba(0, 0, 0, 0.35);
       border: 1px solid rgba(255, 255, 255, 0.14);
       color: #F8FAFC;
@@ -210,7 +214,9 @@
     #bill-modal input:focus,
     #bill-modal select:focus,
     #pay-bill-modal input:focus,
-    #pay-bill-modal select:focus {
+    #pay-bill-modal select:focus,
+    #autopay-modal input:focus,
+    #autopay-modal select:focus {
       outline: none;
       border-color: #38BDF8;
       box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.22);
@@ -436,6 +442,13 @@
           <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/></svg>
           <span>Bills &amp; Dues</span>
         </button>
+        <button data-nav="notifications" class="nav-btn w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-sm font-medium transition">
+          <span class="flex items-center gap-3">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/></svg>
+            <span>Notifications</span>
+          </span>
+          <span id="nav-notif-badge" class="hidden text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-rose-500 text-white tabular-nums">0</span>
+        </button>
         <button data-nav="history" class="nav-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition">
           <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
           <span>History</span>
@@ -470,6 +483,12 @@
             <span id="header-user-badge" class="hidden sm:inline-flex text-xs font-medium px-2.5 py-1 rounded-full glass-subcard text-slate-600 dark:text-[#94A3B8]"></span>
             <button id="pin-warning-pill" class="hidden text-xs font-medium px-2.5 py-1 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-800 dark:text-amber-200 hover:bg-amber-500/30 transition">
               Change Login (admin/1234)
+            </button>
+
+            <button id="header-notif-btn" title="Notifications"
+              class="relative p-2 rounded-xl glass-btn-ghost transition">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/></svg>
+              <span id="header-notif-badge" class="hidden absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-bold flex items-center justify-center tabular-nums">0</span>
             </button>
 
             <button id="header-privacy-btn" title="Toggle Privacy Blur"
@@ -701,9 +720,14 @@
                 Track Rent, Wi-Fi, utilities &amp; subscriptions with automatic due alerts and 1-click Pay Now ledger posting.
               </p>
             </div>
-            <button id="bills-new-btn" type="button" class="px-4 py-2 rounded-xl glass-btn-primary text-xs sm:text-sm font-semibold shrink-0">
-              + Add Recurring Bill
-            </button>
+            <div class="flex flex-wrap items-center gap-2 shrink-0">
+              <button id="autopay-new-btn" type="button" class="px-4 py-2 rounded-xl glass-btn-emerald text-xs sm:text-sm font-semibold">
+                + Add Auto-Pay
+              </button>
+              <button id="bills-new-btn" type="button" class="px-4 py-2 rounded-xl glass-btn-primary text-xs sm:text-sm font-semibold">
+                + Add Recurring Bill
+              </button>
+            </div>
           </div>
 
           <div id="bills-summary-strip" class="grid grid-cols-1 sm:grid-cols-3 gap-4"></div>
@@ -733,6 +757,81 @@
               </table>
             </div>
           </div>
+
+          <!-- AUTO-PAY MANDATES (Scheduled IST Debits) -->
+          <div id="bills-autopay-section" class="space-y-4 pt-3 border-t border-slate-900/10 dark:border-white/[0.08]">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <h3 class="text-base font-bold">Auto-Pay Mandates</h3>
+                  <span class="px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 dark:text-[#10B981] text-[10px] font-bold">
+                    Auto-Debits at Scheduled IST Date &amp; Time
+                  </span>
+                </div>
+                <p class="text-xs text-slate-500 dark:text-[#94A3B8] mt-0.5">
+                  Set SIPs, EMIs, OTT subscriptions &amp; auto-debits with start date, time (IST), duration, pause &amp; cancel controls.
+                </p>
+              </div>
+              <span id="autopay-ist-clock" class="text-[11px] font-mono text-slate-500 dark:text-[#94A3B8]"></span>
+            </div>
+
+            <div id="autopay-summary-strip" class="grid grid-cols-1 sm:grid-cols-3 gap-4"></div>
+
+            <div id="autopays-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+
+            <div class="glass-card overflow-hidden">
+              <div class="px-4 py-3.5 border-b border-slate-900/10 dark:border-white/[0.08] flex items-center justify-between gap-2">
+                <div>
+                  <h3 class="text-sm font-bold">Auto-Pay Execution History</h3>
+                  <span class="text-xs text-slate-500 dark:text-[#94A3B8]">Automatic debits posted to your selected Bank / Card</span>
+                </div>
+                <span id="autopay-exec-count" class="text-xs text-slate-500 dark:text-[#94A3B8]"></span>
+              </div>
+              <div class="overflow-x-auto">
+                <table class="w-full text-left text-xs sm:text-sm">
+                  <thead class="bg-slate-900/5 dark:bg-white/[0.04] text-slate-500 dark:text-[#94A3B8] text-[11px] uppercase">
+                    <tr class="border-b border-slate-900/10 dark:border-white/[0.08]">
+                      <th class="px-4 py-2.5">Scheduled (IST)</th>
+                      <th class="px-3 py-2.5">Auto-Pay</th>
+                      <th class="px-3 py-2.5">Installment</th>
+                      <th class="px-3 py-2.5">Debited From</th>
+                      <th class="px-4 py-2.5 text-right">Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody id="autopay-exec-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- SCREEN 3D: NOTIFICATIONS CENTER -->
+        <section id="screen-notifications" class="screen-section hidden space-y-5">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <div class="flex flex-wrap items-center gap-2">
+                <h3 class="text-base font-bold">Notifications &amp; Smart IST Alerts</h3>
+                <span id="notif-now-ist" class="px-2.5 py-0.5 rounded-full glass-pill-active text-[10px] font-bold font-mono">IST</span>
+              </div>
+              <p class="text-xs text-slate-500 dark:text-[#94A3B8] mt-0.5">
+                Instant Debit &amp; Credit alerts • Auto-Pay pre-debit reminders (24h prior) &amp; debit receipts • Bills &amp; Card dues (08:00–09:30 IST).
+              </p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 shrink-0">
+              <button id="notif-mark-all-btn" type="button" class="px-3.5 py-2 rounded-xl glass-btn-primary text-xs font-semibold">Mark All Read</button>
+              <button id="notif-clear-read-btn" type="button" class="px-3.5 py-2 rounded-xl glass-btn-ghost text-xs font-semibold">Clear Read</button>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2" id="notif-filters">
+            <button type="button" data-notif-filter="all" class="notif-filter-btn px-3 py-1.5 rounded-xl text-xs font-semibold glass-pill-active transition">All</button>
+            <button type="button" data-notif-filter="unread" class="notif-filter-btn px-3 py-1.5 rounded-xl text-xs font-semibold glass-btn-ghost transition">Unread</button>
+            <button type="button" data-notif-filter="debit_credit" class="notif-filter-btn px-3 py-1.5 rounded-xl text-xs font-semibold glass-btn-ghost transition">Debits &amp; Credits</button>
+            <button type="button" data-notif-filter="autopay" class="notif-filter-btn px-3 py-1.5 rounded-xl text-xs font-semibold glass-btn-ghost transition">Auto-Pay</button>
+            <button type="button" data-notif-filter="bills" class="notif-filter-btn px-3 py-1.5 rounded-xl text-xs font-semibold glass-btn-ghost transition">Bills &amp; Card Dues</button>
+          </div>
+
+          <div id="notifications-list" class="space-y-2.5"></div>
         </section>
 
         <!-- SCREEN 4: HISTORY -->
@@ -1284,6 +1383,72 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=20"></script>
+  <!-- Create / Edit Auto-Pay Mandate Modal -->
+  <div id="autopay-modal" class="hidden fixed inset-0 z-40 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="glass-modal w-full sm:max-w-md max-h-[90vh] flex flex-col">
+      <div class="p-4 border-b border-slate-900/10 dark:border-white/[0.1] flex items-center justify-between">
+        <h3 id="apm-title" class="font-bold text-base">Add Auto-Pay Mandate</h3>
+        <button id="apm-close-btn" type="button" class="p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 text-slate-500 dark:text-[#94A3B8]">✕</button>
+      </div>
+      <form id="apm-form" class="p-4 overflow-y-auto space-y-3.5">
+        <input id="apm-id" type="hidden" value="" />
+        <div>
+          <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Auto-Pay Name</label>
+          <input id="apm-name" type="text" placeholder="Netflix, SIP, Home EMI, iCloud..." required
+            class="w-full px-3 py-2 rounded-xl text-sm" />
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Debit Amount (₹)</label>
+            <input id="apm-amount" type="number" step="0.01" min="0.01" placeholder="0.00" required
+              class="w-full px-3 py-2 rounded-xl text-sm font-semibold tabular-nums" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Bank / Paying Account</label>
+            <select id="apm-wallet" required class="w-full px-3 py-2 rounded-xl text-sm"></select>
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Start Date (IST)</label>
+            <input id="apm-start-date" type="date" required class="w-full px-3 py-2 rounded-xl text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Debit Time (IST)</label>
+            <input id="apm-debit-time" type="time" value="09:00" required class="w-full px-3 py-2 rounded-xl text-sm font-semibold tabular-nums" />
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Monthly Debit Day</label>
+            <select id="apm-debit-day" required class="w-full px-3 py-2 rounded-xl text-sm font-semibold"></select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Duration (Months)</label>
+            <input id="apm-duration" type="number" min="0" max="600" value="0" required
+              class="w-full px-3 py-2 rounded-xl text-sm font-semibold tabular-nums" />
+            <div class="text-[10px] text-slate-400 dark:text-[#94A3B8] mt-0.5">0 = Ongoing until cancelled</div>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Category</label>
+            <select id="apm-category" class="w-full px-3 py-2 rounded-xl text-sm"></select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Note <span class="opacity-70">(Optional)</span></label>
+            <input id="apm-note" type="text" placeholder="Mandate ref / purpose..." class="w-full px-3 py-2 rounded-xl text-sm" />
+          </div>
+        </div>
+        <div id="apm-preview" class="glass-subcard px-3 py-2 rounded-xl text-xs text-emerald-700 dark:text-[#10B981] font-medium"></div>
+        <div class="flex justify-end gap-2 pt-1">
+          <button id="apm-cancel-btn" type="button" class="px-4 py-2 rounded-xl glass-btn-ghost text-xs sm:text-sm font-semibold">Cancel</button>
+          <button id="apm-submit-btn" type="submit" class="px-5 py-2 rounded-xl glass-btn-emerald text-xs sm:text-sm font-semibold">Save Auto-Pay</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/static/app.js?v=21"></script>
 </body>
 </html>
