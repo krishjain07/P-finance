@@ -65,6 +65,13 @@ def get_storage_info(db_path: str | Path | None = None) -> dict[str, str]:
             "label": f"Permanent Cloud PostgreSQL ({host})",
         }
     if _active_blob_token(db_path):
+        if _BLOB_STATE.get("suspended_error"):
+            return {
+                "mode": "blob_suspended",
+                "persistent": "0",
+                "label": "Vercel Blob Suspended — using temporary local storage",
+                "warning": str(_BLOB_STATE["suspended_error"]),
+            }
         return {
             "mode": "vercel_blob",
             "persistent": "1",
@@ -380,18 +387,30 @@ def _connect_postgres(pg_url: str) -> _PgConnectionWrapper:
 _BLOB_PATHNAME = "finledger/finance.db"
 _BLOB_SNAPSHOT_PREFIX = "finledger/db/"
 _BLOB_KEEP_SNAPSHOTS = 5
+_BLOB_READ_PULL_TTL = 5.0
+_BLOB_PRUNE_EVERY_PUSHES = 10
+_BLOB_SUSPENDED_RETRY_TTL = 60.0
 _BLOB_LOCK = threading.RLock()
 _BLOB_STATE: dict[str, Any] = {
     "pathname": None,
     "etag": None,
     "last_head_ts": 0.0,
     "suppress_sync": 0,
+    "push_count": 0,
+    "suspended_error": None,
+    "suspended_ts": 0.0,
 }
 
 
 def _blob_sdk():
     from vercel.blob import BlobNotFoundError, sync as blob_sync
     return blob_sync, BlobNotFoundError
+
+
+def _is_blob_suspended_error(exc: Exception) -> bool:
+    code = str(getattr(exc, "code", "") or "").lower()
+    msg = str(exc).lower()
+    return code == "store_suspended" or "store is suspended" in msg or "has been suspended" in msg
 
 
 def _blob_write_local(local_path: Path, body: bytes) -> None:
@@ -419,47 +438,67 @@ def _blob_pull(force_head: bool = False) -> tuple[bool, bool]:
         local_path = get_db_path()
         local_path.parent.mkdir(parents=True, exist_ok=True)
         now_m = time.monotonic()
-        # Only collapse duplicate pulls inside the exact same request (<50ms) unless force_head
-        if not force_head and local_path.exists() and (now_m - _BLOB_STATE["last_head_ts"]) < 0.05:
+        if _BLOB_STATE.get("suspended_error") and (now_m - float(_BLOB_STATE.get("suspended_ts", 0.0))) < _BLOB_SUSPENDED_RETRY_TTL:
+            return local_path.exists(), False
+        # Collapse parallel page-load GETs onto a single warm-container check unless force_head
+        if not force_head and local_path.exists() and (now_m - _BLOB_STATE["last_head_ts"]) < _BLOB_READ_PULL_TTL:
             return True, False
 
         blob_sync, BlobNotFoundError = _blob_sdk()
-        snapshots = list(blob_sync.query_blobs(prefix=_BLOB_SNAPSHOT_PREFIX, page_size=50))
-        _BLOB_STATE["last_head_ts"] = time.monotonic()
+        try:
+            snapshots = list(blob_sync.query_blobs(prefix=_BLOB_SNAPSHOT_PREFIX, page_size=50))
+            _BLOB_STATE["last_head_ts"] = time.monotonic()
 
-        if snapshots:
-            latest = max(snapshots, key=lambda b: (b.uploaded_at, b.pathname))
+            if snapshots:
+                latest = max(snapshots, key=lambda b: (b.uploaded_at, b.pathname))
+                if (
+                    local_path.exists()
+                    and _BLOB_STATE["pathname"] == latest.pathname
+                    and _BLOB_STATE["etag"] == latest.etag
+                ):
+                    _BLOB_STATE["suspended_error"] = None
+                    _BLOB_STATE["suspended_ts"] = 0.0
+                    return True, False
+
+                res = blob_sync.get_blob(latest.url, access="private")
+                _blob_write_local(local_path, res.body)
+                _BLOB_STATE["pathname"] = latest.pathname
+                _BLOB_STATE["etag"] = latest.etag
+                _BLOB_STATE["suspended_error"] = None
+                _BLOB_STATE["suspended_ts"] = 0.0
+                return True, True
+
+            # Backward compatibility: migrate seamlessly from legacy finledger/finance.db if present
+            try:
+                head = blob_sync.head_blob(_BLOB_PATHNAME)
+            except BlobNotFoundError:
+                _BLOB_STATE["suspended_error"] = None
+                _BLOB_STATE["suspended_ts"] = 0.0
+                return False, False
+
             if (
                 local_path.exists()
-                and _BLOB_STATE["pathname"] == latest.pathname
-                and _BLOB_STATE["etag"] == latest.etag
+                and _BLOB_STATE["pathname"] == _BLOB_PATHNAME
+                and _BLOB_STATE["etag"] == head.etag
             ):
+                _BLOB_STATE["suspended_error"] = None
+                _BLOB_STATE["suspended_ts"] = 0.0
                 return True, False
 
-            res = blob_sync.get_blob(latest.url, access="private")
+            res = blob_sync.get_blob(head.url, access="private")
             _blob_write_local(local_path, res.body)
-            _BLOB_STATE["pathname"] = latest.pathname
-            _BLOB_STATE["etag"] = latest.etag
+            _BLOB_STATE["pathname"] = _BLOB_PATHNAME
+            _BLOB_STATE["etag"] = head.etag
+            _BLOB_STATE["suspended_error"] = None
+            _BLOB_STATE["suspended_ts"] = 0.0
             return True, True
-
-        # Backward compatibility: migrate seamlessly from legacy finledger/finance.db if present
-        try:
-            head = blob_sync.head_blob(_BLOB_PATHNAME)
-        except BlobNotFoundError:
-            return False, False
-
-        if (
-            local_path.exists()
-            and _BLOB_STATE["pathname"] == _BLOB_PATHNAME
-            and _BLOB_STATE["etag"] == head.etag
-        ):
-            return True, False
-
-        res = blob_sync.get_blob(head.url, access="private")
-        _blob_write_local(local_path, res.body)
-        _BLOB_STATE["pathname"] = _BLOB_PATHNAME
-        _BLOB_STATE["etag"] = head.etag
-        return True, True
+        except Exception as exc:
+            if _is_blob_suspended_error(exc):
+                _BLOB_STATE["suspended_error"] = str(exc)
+                _BLOB_STATE["suspended_ts"] = time.monotonic()
+                _BLOB_STATE["last_head_ts"] = time.monotonic()
+                return local_path.exists(), False
+            raise
 
 
 def _blob_push(target_path: Path | None = None) -> None:
@@ -468,6 +507,9 @@ def _blob_push(target_path: Path | None = None) -> None:
         return
     with _BLOB_LOCK:
         if _BLOB_STATE["suppress_sync"] > 0:
+            return
+        now_m = time.monotonic()
+        if _BLOB_STATE.get("suspended_error") and (now_m - float(_BLOB_STATE.get("suspended_ts", 0.0))) < _BLOB_SUSPENDED_RETRY_TTL:
             return
         local_path = target_path or get_db_path()
         if not local_path.exists():
@@ -489,31 +531,43 @@ def _blob_push(target_path: Path | None = None) -> None:
             snap_path.unlink(missing_ok=True)
 
         new_pathname = f"{_BLOB_SNAPSHOT_PREFIX}v-{time.time_ns():020d}-{secrets.token_hex(3)}.db"
-        put_res = blob_sync.put_blob(
-            new_pathname,
-            data,
-            access="private",
-            content_type="application/x-sqlite3",
-            add_random_suffix=False,
-            allow_overwrite=False,
-            cache_control_max_age=0,
-        )
+        try:
+            put_res = blob_sync.put_blob(
+                new_pathname,
+                data,
+                access="private",
+                content_type="application/x-sqlite3",
+                add_random_suffix=False,
+                allow_overwrite=False,
+                cache_control_max_age=0,
+            )
+        except Exception as exc:
+            if _is_blob_suspended_error(exc):
+                _BLOB_STATE["suspended_error"] = str(exc)
+                _BLOB_STATE["suspended_ts"] = time.monotonic()
+                return
+            raise
+
         _BLOB_STATE["pathname"] = put_res.pathname
         _BLOB_STATE["etag"] = put_res.etag
         _BLOB_STATE["last_head_ts"] = time.monotonic()
+        _BLOB_STATE["suspended_error"] = None
+        _BLOB_STATE["suspended_ts"] = 0.0
+        _BLOB_STATE["push_count"] = int(_BLOB_STATE.get("push_count", 0)) + 1
 
-        # Trim older snapshots cleanly (keep latest 5 so concurrent reads never 404)
-        try:
-            snapshots = sorted(
-                blob_sync.query_blobs(prefix=_BLOB_SNAPSHOT_PREFIX, page_size=50),
-                key=lambda b: (b.uploaded_at, b.pathname),
-                reverse=True,
-            )
-            stale_urls = [b.url for b in snapshots[_BLOB_KEEP_SNAPSHOTS:]]
-            if stale_urls:
-                blob_sync.delete_blob(stale_urls)
-        except Exception:
-            pass
+        # Trim older snapshots periodically (keep latest 5) without spending a list op on every single write
+        if _BLOB_STATE["push_count"] == 1 or (_BLOB_STATE["push_count"] % _BLOB_PRUNE_EVERY_PUSHES == 0):
+            try:
+                snapshots = sorted(
+                    blob_sync.query_blobs(prefix=_BLOB_SNAPSHOT_PREFIX, page_size=50),
+                    key=lambda b: (b.uploaded_at, b.pathname),
+                    reverse=True,
+                )
+                stale_urls = [b.url for b in snapshots[_BLOB_KEEP_SNAPSHOTS:]]
+                if stale_urls:
+                    blob_sync.delete_blob(stale_urls)
+            except Exception:
+                pass
 
 
 def sync_blob_for_request(force_head: bool = False) -> None:
@@ -521,6 +575,14 @@ def sync_blob_for_request(force_head: bool = False) -> None:
     if not _active_blob_token():
         return
     remote_exists, downloaded = _blob_pull(force_head=force_head)
+    if _BLOB_STATE.get("suspended_error"):
+        if not get_db_path().exists():
+            _BLOB_STATE["suppress_sync"] += 1
+            try:
+                init_db()
+            finally:
+                _BLOB_STATE["suppress_sync"] -= 1
+        return
     if not remote_exists:
         if not get_db_path().exists():
             init_db()
@@ -1523,7 +1585,8 @@ def _compute_credit_card_details(
         (wid, wid),
     ).fetchall()
     for r in debit_rows:
-        if r["date"] < last_bill_iso:
+        # Inclusive of statement generation date: tx on/before last_bill_iso is Billed; strictly after is Unbilled
+        if str(r["date"])[:10] <= last_bill_iso:
             billed_charges += float(r["amount"])
         else:
             unbilled_charges += float(r["amount"])

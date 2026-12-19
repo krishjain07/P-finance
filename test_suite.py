@@ -873,16 +873,29 @@ class FinanceAppTestSuite(unittest.TestCase):
                 "action_type": "expense",
                 "paid_by_type": "wallet",
                 "wallet_id": cc_id,
-                "amount": 8000.0,
+                "amount": 6000.0,
                 "category_name": "Shopping",
                 "note": "Pre-bill swipe",
             },
         )
-        # Swipe on 16th Dec -> Unbilled (next cycle)
+        # Swipe ON statement generation date (16th Dec) -> Billed (inclusive <= last_bill_date)
         self.client.post(
             "/api/transactions",
             json={
                 "date": "2026-12-16",
+                "action_type": "expense",
+                "paid_by_type": "wallet",
+                "wallet_id": cc_id,
+                "amount": 2000.0,
+                "category_name": "Shopping",
+                "note": "On-statement-day swipe",
+            },
+        )
+        # Swipe strictly AFTER 16th Dec (17th Dec) -> Unbilled (next cycle)
+        self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-17",
                 "action_type": "expense",
                 "paid_by_type": "wallet",
                 "wallet_id": cc_id,
@@ -892,14 +905,24 @@ class FinanceAppTestSuite(unittest.TestCase):
             },
         )
 
-        dash = db.get_dashboard(as_of_date=date(2026, 12, 16), db_path=self.db_path)
+        # Verify shorter-month clamping for billing_day=31 (Feb non-leap 28, Feb leap 29, Apr 30)
+        lb_feb, nb_feb = db._cycle_dates(date(2026, 2, 28), 31)
+        self.assertEqual(lb_feb, date(2026, 2, 28))
+        self.assertEqual(nb_feb, date(2026, 3, 31))
+        lb_leap, _ = db._cycle_dates(date(2024, 2, 29), 31)
+        self.assertEqual(lb_leap, date(2024, 2, 29))
+        lb_apr, _ = db._cycle_dates(date(2026, 4, 30), 31)
+        self.assertEqual(lb_apr, date(2026, 4, 30))
+
+        dash = db.get_dashboard(as_of_date=date(2026, 12, 17), db_path=self.db_path)
         cc_wallet = next(w for w in dash["wallets"] if w["id"] == cc_id)
         cc = cc_wallet["credit_card"]
         self.assertEqual(cc["last_bill_date"], "2026-12-16")
         self.assertEqual(cc["due_date"], "2027-01-04")
-        self.assertEqual(cc["days_until_due"], 19)
+        self.assertEqual(cc["days_until_due"], 18)
         self.assertAlmostEqual(cc["billed_due"], 8000.0)
         self.assertAlmostEqual(cc["unbilled_amount"], 2500.0)
+        self.assertAlmostEqual(cc["billed_due"] + cc["unbilled_amount"], cc["total_outstanding"])
         self.assertAlmostEqual(cc["total_outstanding"], 10500.0)
         self.assertAlmostEqual(cc["available_limit"], 89500.0)
         self.assertAlmostEqual(cc["utilization_pct"], 10.5)
@@ -1544,8 +1567,8 @@ class FinanceAppTestSuite(unittest.TestCase):
                         ],
                     })
 
-                # Restore Container A's own in-memory state (separate serverless instance >50ms later)
-                state_a["last_head_ts"] = state_a["last_head_ts"] - 1.0
+                # Restore Container A's own in-memory state (separate serverless instance past read TTL)
+                state_a["last_head_ts"] = 0.0
                 db._BLOB_STATE.update(state_a)
                 with patch.object(db, "get_db_path", return_value=container_a_db):
                     db.sync_blob_for_request(force_head=False)
@@ -1576,6 +1599,46 @@ class FinanceAppTestSuite(unittest.TestCase):
                     p_legacy = {p["name"]: p["balance"] for p in db.get_people()}
                     self.assertIn("BlobTestFriend", p_legacy)
                     self.assertAlmostEqual(p_legacy["Garvit"], 300.0)
+
+            # Verify graceful local fallback when Vercel Blob store is suspended (zero 500/save failure)
+            from vercel.blob.errors import BlobStoreSuspendedError
+
+            def suspended_op(*_args, **_kwargs):
+                raise BlobStoreSuspendedError("Store is suspended")
+
+            suspended_sdk = types.SimpleNamespace(
+                head_blob=suspended_op,
+                get_blob=suspended_op,
+                put_blob=suspended_op,
+                query_blobs=suspended_op,
+                delete_blob=suspended_op,
+            )
+            db._BLOB_STATE.update({
+                "pathname": None,
+                "etag": None,
+                "last_head_ts": 0.0,
+                "suppress_sync": 0,
+                "push_count": 0,
+                "suspended_error": None,
+                "suspended_ts": 0.0,
+            })
+            with patch.object(db, "_blob_sdk", return_value=(suspended_sdk, BlobNotFoundError)):
+                with patch.object(db, "get_db_path", return_value=container_a_db):
+                    db.sync_blob_for_request(force_head=False)
+                    susp_info = db.get_storage_info()
+                    self.assertEqual(susp_info["mode"], "blob_suspended")
+                    self.assertEqual(susp_info["persistent"], "0")
+                    cc_w = next(w for w in db.get_wallets() if w["wallet_type"] == "credit_card")
+                    updated_cc = db.update_wallet(
+                        cc_w["id"],
+                        credit_limit=42000.0,
+                        opening_billed=25198.17,
+                        opening_unbilled=0.0,
+                        billing_day=16,
+                        due_days=19,
+                    )
+                    self.assertAlmostEqual(updated_cc["credit_limit"], 42000.0)
+                    self.assertAlmostEqual(updated_cc["opening_billed"], 25198.17)
         finally:
             db._BLOB_STATE.update(old_state)
             if old_tok is None:

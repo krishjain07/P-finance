@@ -4493,13 +4493,21 @@
       const modeCls =
         stor.mode === 'postgres' || stor.mode === 'vercel_blob'
           ? 'text-emerald-600 dark:text-[#10B981]'
+          : stor.mode === 'blob_suspended'
+          ? 'text-rose-600 dark:text-[#F43F5E]'
           : stor.mode === 'ephemeral_sqlite'
           ? 'text-amber-600 dark:text-amber-300'
           : 'text-sky-600 dark:text-[#38BDF8]';
+      const warnHtml =
+        stor.mode === 'blob_suspended'
+          ? `<div class="mt-1.5 text-[11px] text-amber-700 dark:text-amber-300 leading-relaxed">
+              Your Vercel Blob store hit its monthly quota and is suspended on Vercel. Saves work locally in temporary storage until you unsuspend/replace the Blob store (or link PostgreSQL) in Vercel Storage.
+            </div>`
+          : '';
       storEl.innerHTML = `<div class="flex flex-wrap items-center justify-between gap-2">
         <span class="font-semibold ${modeCls}">${esc(stor.label || 'Local SQLite')}</span>
         <span class="text-[11px] text-slate-500 dark:text-[#94A3B8]">${stor.persistent === '1' ? 'Persistent Database' : 'Temporary Storage'}</span>
-      </div>`;
+      </div>${warnHtml}`;
     }
 
     $('#settings-lock-toggle').checked = state.lockEnabled;
@@ -4879,7 +4887,11 @@
       try {
         await api(`/api/wallets/${wid}`, { method: 'PATCH', body });
         await refreshAll();
-        showToast('Wallet settings updated');
+        if (state.meta?.storage?.mode === 'blob_suspended') {
+          showToast('Wallet settings updated locally (Vercel Blob store suspended)');
+        } else {
+          showToast('Wallet settings updated');
+        }
       } catch (err) {
         showToast(err.message, 'error');
       }
@@ -5463,12 +5475,12 @@
     $('#qa-form-container').scrollIntoView({ behavior: 'smooth', block: 'center' });
   });
 
-  // Periodic 60s IST Auto-Pay & Notification Sync while app is unlocked
+  // Periodic 5-min IST Auto-Pay & Notification Sync while app is unlocked & visible (protects Blob quota)
   setInterval(() => {
-    if (!$('#app-shell').classList.contains('hidden')) {
+    if (!document.hidden && !$('#app-shell').classList.contains('hidden')) {
       refreshAll().catch(() => {});
     }
-  }, 60000);
+  }, 300000);
 
   // Boot
   initAuth();
