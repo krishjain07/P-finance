@@ -160,6 +160,15 @@
     $('#app-shell').classList.add('hidden');
     $('#lock-screen').classList.remove('hidden');
     $('#default-pin-hint').classList.toggle('hidden', state.defaultPinChanged);
+    const lockWarnEl = $('#lock-storage-warning');
+    if (lockWarnEl) {
+      if (state.storage?.mode === 'blob_suspended') {
+        lockWarnEl.innerHTML = '<strong>Vercel Blob Store Suspended:</strong> Cloud database could not be downloaded (HTTP 403), so this instance booted on temporary defaults (<span class="font-mono font-bold">admin / 1234</span>). Your saved data stays in Vercel Blob until the store is unsuspended in Vercel Storage.';
+        lockWarnEl.classList.remove('hidden');
+      } else {
+        lockWarnEl.classList.add('hidden');
+      }
+    }
     $('#login-error').classList.add('hidden');
     const uidInput = $('#login-user-id');
     const pwdInput = $('#login-password');
@@ -177,6 +186,7 @@
       const status = await api('/api/auth/status');
       state.lockEnabled = status.lock_enabled;
       state.defaultPinChanged = status.default_pin_changed;
+      state.storage = status.storage || null;
       if (status.user_id) state.userId = status.user_id;
       applyTheme(status.theme || state.theme);
       applyPrivacyBlur(status.privacy_blur);

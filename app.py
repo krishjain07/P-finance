@@ -313,6 +313,7 @@ def auth_status(request: Request):
         "default_pin_changed": settings.get("default_pin_changed", "0") == "1",
         "theme": settings.get("theme", "system"),
         "privacy_blur": settings.get("privacy_blur", "0") == "1",
+        "storage": db.get_storage_info(),
     }
 
 
