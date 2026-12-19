@@ -408,9 +408,22 @@ def _blob_sdk():
 
 
 def _is_blob_suspended_error(exc: Exception) -> bool:
+    try:
+        from vercel.blob import BlobError, BlobNotFoundError
+        if isinstance(exc, BlobError) and not isinstance(exc, BlobNotFoundError):
+            return True
+    except Exception:
+        pass
     code = str(getattr(exc, "code", "") or "").lower()
     msg = str(exc).lower()
-    return code == "store_suspended" or "store is suspended" in msg or "has been suspended" in msg
+    return (
+        code in ("store_suspended", "store_not_found", "forbidden", "rate_limited", "service_unavailable", "bad_request")
+        or "suspended" in msg
+        or "quota" in msg
+        or "rate limit" in msg
+        or "too many requests" in msg
+        or "access denied" in msg
+    )
 
 
 def _blob_write_local(local_path: Path, body: bytes) -> None:
