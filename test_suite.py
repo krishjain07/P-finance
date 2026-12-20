@@ -699,6 +699,10 @@ class FinanceAppTestSuite(unittest.TestCase):
             "rim-adjust-holidays",
             "rgm-wallet",
             "rem-wallet",
+            "rem-mode-wallet-btn",
+            "rem-mode-iso-btn",
+            "reserve-link-wallet-modal",
+            "rlm-wallet",
         ):
             self.assertIn(f'id="{required_id}"', html, f"Missing DOM element #{required_id}")
 
@@ -1410,9 +1414,42 @@ class FinanceAppTestSuite(unittest.TestCase):
         mid_w3 = {w["name"]: w["balance"] for w in self.client.get("/api/dashboard").json()["wallets"]}
         self.assertAlmostEqual(mid_w3["SBI"], round(before_w["SBI"] + 400.0, 2))
 
+        # Link an initially isolated deposit to Cash via PATCH, then switch to ICICI, then back to isolated
+        r_isodep = self.client.post(
+            f"/api/reserves/{g3['id']}/entries",
+            json={"date": "2026-12-19", "entry_type": "deposit", "amount": 250.0, "note": "Link later"},
+        )
+        self.assertEqual(r_isodep.status_code, 201)
+        iso_eid = r_isodep.json()["id"]
+        self.assertIsNone(r_isodep.json()["wallet_id"])
+
+        # Reject credit card on PATCH
+        self.assertEqual(
+            self.client.patch(f"/api/reserves/entries/{iso_eid}", json={"wallet_id": cc_id}).status_code,
+            400,
+        )
+
+        # Link to Cash -> Cash drops another ₹250
+        r_link_cash = self.client.patch(f"/api/reserves/entries/{iso_eid}", json={"wallet_id": cash_id})
+        self.assertEqual(r_link_cash.status_code, 200)
+        self.assertEqual(r_link_cash.json()["wallet_name"], "Cash")
+        w_after_link = {w["name"]: w["balance"] for w in self.client.get("/api/dashboard").json()["wallets"]}
+        self.assertAlmostEqual(w_after_link["Cash"], round(before_w["Cash"] - 1250.0, 2))
+
+        # Switch to SBI -> Cash restored (+250), SBI debited (-250)
+        r_link_sbi = self.client.patch(f"/api/reserves/entries/{iso_eid}", json={"wallet_id": sbi_id})
+        self.assertEqual(r_link_sbi.status_code, 200)
+        w_after_switch = {w["name"]: w["balance"] for w in self.client.get("/api/dashboard").json()["wallets"]}
+        self.assertAlmostEqual(w_after_switch["Cash"], round(before_w["Cash"] - 1000.0, 2))
+        self.assertAlmostEqual(w_after_switch["SBI"], round(before_w["SBI"] + 150.0, 2))
+
         # Expenses & Income counts remain untouched by reserve transfers
         txs_after_res = self.client.get("/api/transactions").json()
         self.assertEqual(txs_after_res, baseline_txs)
+
+        # Notifications logged for reserve wallet transfers
+        notifs = self.client.get("/api/notifications").json()["notifications"]
+        self.assertTrue(any("Reserve Transfer" in n["title"] for n in notifs))
 
         # Delete goal cascades entries and cleanly restores Cash, ICICI, and SBI balances
         self.assertEqual(self.client.delete(f"/api/reserves/{g3['id']}").status_code, 200)

@@ -1835,18 +1835,17 @@
             .map((r) => `<option value="${r.id}">${esc(r.name)} (Saved: ${fmtINR(r.current_amount)})</option>`)
             .join('')
         : `<option value="">No goals created yet</option>`;
-      const walletOpts = `<option value="">Keep Isolated (Do Not Debit Wallet)</option>` +
-        (state.meta?.wallets || [])
-          .filter((w) => w.wallet_type !== 'credit_card')
-          .map((w) => `<option value="${w.id}">${esc(w.name)} (${fmtINR(w.balance)})</option>`)
-          .join('');
+      const transferWallets = (state.meta?.wallets || []).filter((w) => w.wallet_type !== 'credit_card');
+      const walletOpts =
+        transferWallets.map((w) => `<option value="${w.id}">${esc(w.name)} (${fmtINR(w.balance)})</option>`).join('') +
+        `<option value="">Keep Isolated (Do Not Debit Wallet)</option>`;
 
       container.innerHTML = `
         <form class="tx-reserve-form space-y-4">
           <div class="glass-subcard px-3.5 py-2.5 rounded-xl flex flex-wrap items-center justify-between gap-2 border-emerald-400/25 bg-emerald-500/[0.06]">
             <div class="text-xs text-slate-600 dark:text-[#CBD5E1]">
-              <span class="font-bold text-emerald-700 dark:text-[#10B981]">Reserve Allocation:</span>
-              Choose <strong>Keep Isolated</strong> to track outside accounts, or pick a <strong>Bank / Cash</strong> wallet to transfer funds directly into this Goal / Reserve.
+              <span class="font-bold text-emerald-700 dark:text-[#10B981]">Transfer to Goal / Reserve:</span>
+              Debits the selected <strong>Bank / Cash</strong> account so saved funds are immediately set aside, or choose <strong>Keep Isolated</strong>.
             </div>
             <button type="button" class="qa-new-reserve-btn px-2.5 py-1 rounded-lg glass-btn-ghost text-xs font-semibold shrink-0">+ New Goal</button>
           </div>
@@ -1863,7 +1862,7 @@
               </select>
             </div>
             <div>
-              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Fund From Account</label>
+              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Debit From Account</label>
               <select name="wallet_id" class="w-full px-3 py-2 rounded-xl border text-sm">
                 ${walletOpts}
               </select>
@@ -1879,7 +1878,8 @@
                 class="w-full px-3 py-2 rounded-xl border text-sm" />
             </div>
           </div>
-          <div class="flex justify-end gap-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="qa-res-preview text-xs text-slate-500 dark:text-[#94A3B8] tabular-nums"></div>
             <button type="submit" ${reserves.length === 0 ? 'disabled' : ''} class="px-5 py-2.5 rounded-xl glass-btn-emerald disabled:opacity-45 disabled:cursor-not-allowed text-sm font-semibold transition">
               Add to Reserve
             </button>
@@ -1887,6 +1887,31 @@
         </form>`;
 
       const form = $('.tx-reserve-form', container);
+      if (transferWallets.length > 0) {
+        form.wallet_id.value = String(transferWallets[0].id);
+      }
+      function updateQaResPreview() {
+        const prev = $('.qa-res-preview', form);
+        if (!prev) return;
+        const wid = form.wallet_id.value ? Number(form.wallet_id.value) : null;
+        const amt = round2(parseFloat(form.amount.value) || 0);
+        if (!wid) {
+          prev.textContent = 'Isolated mode: Bank & Cash balances will not change.';
+          return;
+        }
+        const w = transferWallets.find((x) => x.id === wid);
+        if (!w) {
+          prev.textContent = '';
+          return;
+        }
+        const after = round2(Number(w.balance || 0) - amt);
+        prev.innerHTML = amt > 0
+          ? `${esc(w.name)}: ${fmtINR(w.balance)} → <strong class="${after < 0 ? 'text-rose-500' : 'text-emerald-600 dark:text-[#10B981]'}">${fmtINR(after)}</strong>`
+          : `${esc(w.name)} available: ${fmtINR(w.balance)} (will be debited)`;
+      }
+      form.wallet_id.addEventListener('change', updateQaResPreview);
+      form.amount.addEventListener('input', updateQaResPreview);
+      updateQaResPreview();
       $('.qa-new-reserve-btn', form)?.addEventListener('click', () => {
         openReserveGoalModal(null);
       });
@@ -1908,7 +1933,7 @@
         };
         try {
           await api(`/api/reserves/${rid}/entries`, { method: 'POST', body: payload });
-          showToast(widVal ? 'Transferred to Reserve from wallet' : 'Added to Reserve (isolated from main accounts)');
+          showToast(widVal ? 'Debited account and added to Reserve' : 'Added to Reserve (isolated from main accounts)');
           await options.onSuccess?.();
         } catch (err) {
           showToast(err.message, 'error');
@@ -2558,8 +2583,13 @@
               <td class="px-3 py-2.5 whitespace-nowrap">${modeLabel}</td>
               <td class="px-3 py-2.5 text-right font-bold ${amtCls}">${moneySpan(isDep ? en.amount : -en.amount, '', true)}</td>
               <td class="px-3 py-2.5 text-xs text-slate-500 dark:text-[#94A3B8]">${esc(en.note || '—')}</td>
-              <td class="px-4 py-2.5 text-right">
-                <button type="button" data-del-res-entry="${en.id}" class="px-2 py-1 rounded-lg glass-btn-rose text-[11px] font-semibold">Delete</button>
+              <td class="px-4 py-2.5 text-right whitespace-nowrap">
+                <div class="inline-flex items-center gap-1.5">
+                  <button type="button" data-link-res-entry="${en.id}" class="px-2 py-1 rounded-lg glass-btn-ghost text-[11px] font-semibold">
+                    ${en.wallet_name ? 'Change Wallet' : 'Link Wallet'}
+                  </button>
+                  <button type="button" data-del-res-entry="${en.id}" class="px-2 py-1 rounded-lg glass-btn-rose text-[11px] font-semibold">Delete</button>
+                </div>
               </td>
             </tr>`;
         })
@@ -2567,33 +2597,100 @@
     }
   }
 
-  function _reserveWalletOptionsHtml() {
-    const base = `<option value="">Keep Isolated (Do Not Affect Bank / Cash)</option>`;
-    const list = (state.meta?.wallets || []).filter((w) => w.wallet_type !== 'credit_card');
-    return (
-      base +
-      list.map((w) => `<option value="${w.id}">${esc(w.name)} (${fmtINR(w.balance)})</option>`).join('')
-    );
+  function _reserveBankCashWallets() {
+    return (state.meta?.wallets || []).filter((w) => w.wallet_type !== 'credit_card');
+  }
+
+  function _reserveWalletOptionsHtml(walletsFirst = true) {
+    const list = _reserveBankCashWallets();
+    const wOpts = list.map((w) => `<option value="${w.id}">${esc(w.name)} (${fmtINR(w.balance)})</option>`).join('');
+    const isoOpt = `<option value="">Keep Isolated (Do Not Affect Bank / Cash)</option>`;
+    return walletsFirst && list.length > 0 ? wOpts + isoOpt : isoOpt + wOpts;
+  }
+
+  function _updateRgmWalletHint() {
+    const hint = $('#rgm-wallet-hint');
+    if (!hint) return;
+    const initAmt = round2(parseFloat($('#rgm-initial').value) || 0);
+    const wid = $('#rgm-wallet').value ? Number($('#rgm-wallet').value) : null;
+    if (initAmt <= 0) {
+      hint.textContent = 'Set Initial Amount > 0 to fund from the selected account when creating this goal.';
+      return;
+    }
+    if (!wid) {
+      hint.textContent = 'Isolated: Initial amount will be added without debiting any Bank/Cash wallet.';
+      return;
+    }
+    const w = _reserveBankCashWallets().find((x) => x.id === wid);
+    if (!w) {
+      hint.textContent = '';
+      return;
+    }
+    const after = round2(Number(w.balance || 0) - initAmt);
+    hint.innerHTML = `Debits ${esc(w.name)}: ${fmtINR(w.balance)} → <strong class="${after < 0 ? 'text-rose-500' : 'text-emerald-600 dark:text-[#10B981]'}">${fmtINR(after)}</strong>`;
+  }
+
+  let _remMode = 'wallet';
+  function _syncRemModeUi() {
+    const entryType = $('#rem-entry-type').value;
+    const isDep = entryType === 'deposit';
+    const wallets = _reserveBankCashWallets();
+    if (wallets.length === 0) _remMode = 'isolated';
+    const useWallet = _remMode === 'wallet' && wallets.length > 0;
+
+    const wBtn = $('#rem-mode-wallet-btn');
+    const iBtn = $('#rem-mode-iso-btn');
+    wBtn.textContent = isDep ? 'Debit Bank / Cash' : 'Return to Bank / Cash';
+    iBtn.textContent = isDep ? 'Keep Isolated' : 'Spend Only (Isolated)';
+    wBtn.disabled = wallets.length === 0;
+    wBtn.className = useWallet
+      ? 'px-3 py-2 rounded-xl text-xs font-semibold transition glass-pill-active'
+      : 'px-3 py-2 rounded-xl text-xs font-semibold transition glass-btn-ghost disabled:opacity-40';
+    iBtn.className = !useWallet
+      ? 'px-3 py-2 rounded-xl text-xs font-semibold transition glass-pill-active'
+      : 'px-3 py-2 rounded-xl text-xs font-semibold transition glass-btn-ghost';
+
+    $('#rem-wallet').classList.toggle('hidden', !useWallet);
+    if (useWallet && !$('#rem-wallet').value && wallets.length > 0) {
+      $('#rem-wallet').value = String(wallets[0].id);
+    }
+    _updateRemHint();
   }
 
   function _updateRemHint() {
     const entryType = $('#rem-entry-type').value;
     const isDep = entryType === 'deposit';
-    const wid = $('#rem-wallet').value;
+    const wallets = _reserveBankCashWallets();
+    const useWallet = _remMode === 'wallet' && wallets.length > 0;
+    const wid = useWallet && $('#rem-wallet').value ? Number($('#rem-wallet').value) : null;
+    const amt = round2(parseFloat($('#rem-amount').value) || 0);
     const curBal = Number($('#rem-wallet').dataset.reserveBal || 0);
+    const w = wid ? wallets.find((x) => x.id === wid) : null;
+
     if (isDep) {
-      $('#rem-max-hint').textContent = wid
-        ? 'Deducts this deposit from the selected Bank / Cash wallet and adds it to this Reserve goal.'
-        : 'Adds only to this reserve goal (isolated — does not affect Bank/Cash balances).';
+      if (w) {
+        const after = round2(Number(w.balance || 0) - amt);
+        $('#rem-max-hint').innerHTML = amt > 0
+          ? `Debits <strong>${esc(w.name)}</strong>: ${fmtINR(w.balance)} → <strong class="${after < 0 ? 'text-rose-500' : 'text-emerald-600 dark:text-[#10B981]'}">${fmtINR(after)}</strong> (immediately unavailable in wallet).`
+          : `Will debit <strong>${esc(w.name)}</strong> (available: ${fmtINR(w.balance)}) and add to this reserve.`;
+      } else {
+        $('#rem-max-hint').textContent = 'Isolated mode: adds to reserve goal only without changing Bank / Cash balances.';
+      }
     } else {
-      $('#rem-max-hint').textContent = wid
-        ? `Max withdrawable: ${fmtINR(curBal)} • Credits withdrawn amount back to selected wallet.`
-        : `Max withdrawable: ${fmtINR(curBal)} • Tracks spending from reserve only (does not alter Bank/Cash).`;
+      if (w) {
+        const after = round2(Number(w.balance || 0) + amt);
+        $('#rem-max-hint').innerHTML = amt > 0
+          ? `Max: ${fmtINR(curBal)} • Credits <strong>${esc(w.name)}</strong>: ${fmtINR(w.balance)} → <strong class="text-emerald-600 dark:text-[#10B981]">${fmtINR(after)}</strong>.`
+          : `Max withdrawable: ${fmtINR(curBal)} • Credits withdrawn funds back to ${esc(w.name)}.`;
+      } else {
+        $('#rem-max-hint').textContent = `Max withdrawable: ${fmtINR(curBal)} • Tracks spending from reserve without changing Bank / Cash.`;
+      }
     }
   }
 
   function openReserveGoalModal(reserve = null) {
     const isEdit = Boolean(reserve);
+    const wallets = _reserveBankCashWallets();
     $('#rgm-id').value = isEdit ? String(reserve.id) : '';
     $('#rgm-title').textContent = isEdit ? `Edit Goal: ${reserve.name}` : 'New Goal / Reserve';
     $('#rgm-submit-btn').textContent = isEdit ? 'Save Changes' : 'Create Goal';
@@ -2601,17 +2698,19 @@
     $('#rgm-target').value = isEdit ? String(reserve.target_amount || 0) : '0';
     $('#rgm-initial').value = '0';
     $('#rgm-initial-wrap').classList.toggle('hidden', isEdit);
-    $('#rgm-wallet').innerHTML = _reserveWalletOptionsHtml();
-    $('#rgm-wallet').value = '';
+    $('#rgm-wallet').innerHTML = _reserveWalletOptionsHtml(true);
+    $('#rgm-wallet').value = wallets.length > 0 ? String(wallets[0].id) : '';
     $('#rgm-wallet-wrap').classList.toggle('hidden', isEdit);
     $('#rgm-date').value = isEdit ? reserve.target_date || '' : '';
     $('#rgm-notes').value = isEdit ? reserve.notes || '' : '';
+    _updateRgmWalletHint();
     $('#reserve-goal-modal').classList.remove('hidden');
     $('#rgm-name').focus();
   }
 
   function openReserveEntryModal(reserve, entryType = 'withdrawal') {
     const isDep = entryType === 'deposit';
+    const wallets = _reserveBankCashWallets();
     $('#rem-reserve-id').value = String(reserve.id);
     $('#rem-entry-type').value = entryType;
     $('#rem-title').textContent = isDep ? `Add Funds / Deposit to ${reserve.name}` : `Withdraw / Spend from ${reserve.name}`;
@@ -2619,17 +2718,20 @@
     $('#rem-date').value = todayISO();
     $('#rem-amount').value = '';
     $('#rem-wallet-label').textContent = isDep
-      ? 'Transfer From Bank / Cash Account (Optional)'
-      : 'Credit Back To Bank / Cash Account (Optional)';
-    $('#rem-wallet').innerHTML = _reserveWalletOptionsHtml();
-    $('#rem-wallet').value = '';
+      ? 'Fund From Account'
+      : 'Withdrawal Mode';
+    $('#rem-wallet').innerHTML = wallets
+      .map((w) => `<option value="${w.id}">${esc(w.name)} (${fmtINR(w.balance)})</option>`)
+      .join('');
+    if (wallets.length > 0) $('#rem-wallet').value = String(wallets[0].id);
     $('#rem-wallet').dataset.reserveBal = String(reserve.current_amount || 0);
+    _remMode = isDep && wallets.length > 0 ? 'wallet' : 'isolated';
     if (!isDep) {
       $('#rem-amount').max = String(reserve.current_amount);
     } else {
       $('#rem-amount').removeAttribute('max');
     }
-    _updateRemHint();
+    _syncRemModeUi();
     $('#rem-note').value = '';
     const subBtn = $('#rem-submit-btn');
     subBtn.textContent = isDep ? 'Add Deposit' : 'Confirm Withdrawal';
@@ -2640,13 +2742,52 @@
     $('#rem-amount').focus();
   }
 
+  function openReserveLinkWalletModal(entry) {
+    $('#rlm-entry-id').value = String(entry.id);
+    const isDep = entry.entry_type === 'deposit';
+    $('#rlm-subtitle').textContent = `${entry.reserve_name} • ${isDep ? 'Deposit' : 'Withdrawal'} ${fmtINR(entry.amount)} (${entry.date})`;
+    $('#rlm-wallet').innerHTML = _reserveWalletOptionsHtml(false);
+    $('#rlm-wallet').value = entry.wallet_id ? String(entry.wallet_id) : '';
+    $('#rlm-hint').textContent = isDep
+      ? 'Selecting a Bank / Cash wallet immediately deducts this deposit from that wallet balance.'
+      : 'Selecting a Bank / Cash wallet credits this withdrawal back to that wallet balance.';
+    $('#reserve-link-wallet-modal').classList.remove('hidden');
+  }
+
+  $('#rem-mode-wallet-btn')?.addEventListener('click', () => {
+    _remMode = 'wallet';
+    _syncRemModeUi();
+  });
+  $('#rem-mode-iso-btn')?.addEventListener('click', () => {
+    _remMode = 'isolated';
+    _syncRemModeUi();
+  });
   $('#rem-wallet')?.addEventListener('change', _updateRemHint);
+  $('#rem-amount')?.addEventListener('input', _updateRemHint);
+  $('#rgm-wallet')?.addEventListener('change', _updateRgmWalletHint);
+  $('#rgm-initial')?.addEventListener('input', _updateRgmWalletHint);
 
   $('#reserves-new-btn').addEventListener('click', () => openReserveGoalModal(null));
   $('#rgm-close-btn').addEventListener('click', () => $('#reserve-goal-modal').classList.add('hidden'));
   $('#rgm-cancel-btn').addEventListener('click', () => $('#reserve-goal-modal').classList.add('hidden'));
   $('#rem-close-btn').addEventListener('click', () => $('#reserve-entry-modal').classList.add('hidden'));
   $('#rem-cancel-btn').addEventListener('click', () => $('#reserve-entry-modal').classList.add('hidden'));
+  $('#rlm-close-btn')?.addEventListener('click', () => $('#reserve-link-wallet-modal').classList.add('hidden'));
+  $('#rlm-cancel-btn')?.addEventListener('click', () => $('#reserve-link-wallet-modal').classList.add('hidden'));
+
+  $('#rlm-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const eid = $('#rlm-entry-id').value;
+    const wid = $('#rlm-wallet').value ? Number($('#rlm-wallet').value) : null;
+    try {
+      await api(`/api/reserves/entries/${eid}`, { method: 'PATCH', body: { wallet_id: wid } });
+      $('#reserve-link-wallet-modal').classList.add('hidden');
+      showToast(wid ? 'Account linked — wallet balance updated' : 'Changed to Isolated (wallet restored)');
+      await refreshAll();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
 
   $('#rgm-form').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -2663,9 +2804,9 @@
         showToast('Goal / Reserve updated');
       } else {
         body.initial_amount = round2(parseFloat($('#rgm-initial').value) || 0);
-        body.wallet_id = $('#rgm-wallet').value ? Number($('#rgm-wallet').value) : null;
+        body.wallet_id = body.initial_amount > 0 && $('#rgm-wallet').value ? Number($('#rgm-wallet').value) : null;
         await api('/api/reserves', { method: 'POST', body });
-        showToast(body.initial_amount > 0 && body.wallet_id ? 'Goal created & funded from wallet' : 'Goal / Reserve created');
+        showToast(body.initial_amount > 0 && body.wallet_id ? 'Goal created & debited from wallet' : 'Goal / Reserve created');
       }
       $('#reserve-goal-modal').classList.add('hidden');
       await refreshAll();
@@ -2678,7 +2819,7 @@
     e.preventDefault();
     const rid = $('#rem-reserve-id').value;
     const entryType = $('#rem-entry-type').value;
-    const walletId = $('#rem-wallet').value ? Number($('#rem-wallet').value) : null;
+    const walletId = _remMode === 'wallet' && $('#rem-wallet').value ? Number($('#rem-wallet').value) : null;
     const payload = {
       date: $('#rem-date').value,
       entry_type: entryType,
@@ -2690,9 +2831,9 @@
       await api(`/api/reserves/${rid}/entries`, { method: 'POST', body: payload });
       $('#reserve-entry-modal').classList.add('hidden');
       if (entryType === 'deposit') {
-        showToast(walletId ? 'Transferred from wallet to Reserve' : 'Deposit recorded in Reserve');
+        showToast(walletId ? 'Debited account and deposited to Reserve' : 'Deposit recorded in Reserve (isolated)');
       } else {
-        showToast(walletId ? 'Withdrawn from Reserve to wallet' : 'Withdrawal recorded from Reserve');
+        showToast(walletId ? 'Withdrawn from Reserve and credited to account' : 'Withdrawal recorded from Reserve');
       }
       await refreshAll();
     } catch (err) {
@@ -2719,11 +2860,17 @@
       if (r) openReserveGoalModal(r);
       return;
     }
+    const linkBtn = e.target.closest('[data-link-res-entry]');
+    if (linkBtn) {
+      const en = state.reserves?.entries.find((x) => x.id === Number(linkBtn.dataset.linkResEntry));
+      if (en) openReserveLinkWalletModal(en);
+      return;
+    }
     const delBtn = e.target.closest('[data-res-delete]');
     if (delBtn) {
       const r = state.reserves?.reserves.find((x) => x.id === Number(delBtn.dataset.resDelete));
       if (!r) return;
-      if (!confirm(`Delete goal "${r.name}" and all its reserve activity entries? (Main bank/wallet balances remain unchanged.)`)) return;
+      if (!confirm(`Delete goal "${r.name}" and all its reserve activity entries? Any wallet-linked transfers will be restored to their Bank/Cash accounts.`)) return;
       try {
         await api(`/api/reserves/${r.id}`, { method: 'DELETE' });
         showToast('Goal / Reserve deleted');

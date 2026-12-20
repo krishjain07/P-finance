@@ -3772,6 +3772,47 @@ def _validate_reserve_wallet(conn: sqlite3.Connection, wallet_id: int | None) ->
     return int(w["id"])
 
 
+def _emit_reserve_wallet_notification(
+    conn: sqlite3.Connection,
+    *,
+    entry_id: int,
+    reserve_name: str,
+    entry_type: str,
+    amount: float,
+    wallet_id: int | None,
+    entry_date: str,
+) -> None:
+    if wallet_id is None:
+        return
+    w = conn.execute("SELECT name FROM wallets WHERE id = ?", (wallet_id,)).fetchone()
+    wname = w["name"] if w else "Account"
+    now_ist_str = _ist_now().strftime("%Y-%m-%d %H:%M")
+    if entry_type == "deposit":
+        _insert_notification(
+            conn,
+            event_key=f"reserve_debit:{entry_id}:{wallet_id}",
+            notif_type="debit",
+            severity="info",
+            title=f"Reserve Transfer: {wname} → {reserve_name}",
+            message=f"Debited ₹{amount:,.2f} from {wname} into '{reserve_name}' on {entry_date}.",
+            notify_at_ist=now_ist_str,
+            amount=amount,
+            wallet_id=wallet_id,
+        )
+    else:
+        _insert_notification(
+            conn,
+            event_key=f"reserve_credit:{entry_id}:{wallet_id}",
+            notif_type="credit",
+            severity="info",
+            title=f"Reserve Return: {reserve_name} → {wname}",
+            message=f"Credited ₹{amount:,.2f} from '{reserve_name}' back to {wname} on {entry_date}.",
+            notify_at_ist=now_ist_str,
+            amount=amount,
+            wallet_id=wallet_id,
+        )
+
+
 def create_reserve(
     name: str,
     target_amount: float = 0.0,
@@ -3811,12 +3852,21 @@ def create_reserve(
         res_id = cur.lastrowid
         if initial > 0:
             validated_wid = _validate_reserve_wallet(conn, wallet_id)
-            conn.execute(
+            ent_cur = conn.execute(
                 """
                 INSERT INTO reserve_entries (reserve_id, date, entry_type, amount, note, wallet_id, created_at)
                 VALUES (?, ?, 'deposit', ?, ?, ?, ?)
                 """,
                 (res_id, _today_str(), initial, "Initial balance", validated_wid, now),
+            )
+            _emit_reserve_wallet_notification(
+                conn,
+                entry_id=int(ent_cur.lastrowid),
+                reserve_name=clean_name,
+                entry_type="deposit",
+                amount=initial,
+                wallet_id=validated_wid,
+                entry_date=_today_str(),
             )
         items = [r for r in _list_reserves_summary(conn) if r["id"] == res_id]
         return items[0]
@@ -3869,6 +3919,15 @@ def delete_reserve(reserve_id: int, db_path: str | Path | None = None) -> None:
         existing = conn.execute("SELECT id FROM reserves WHERE id = ?", (reserve_id,)).fetchone()
         if not existing:
             raise ValueError("Reserve not found")
+        entry_ids = [
+            r["id"]
+            for r in conn.execute("SELECT id FROM reserve_entries WHERE reserve_id = ?", (reserve_id,)).fetchall()
+        ]
+        for eid in entry_ids:
+            conn.execute(
+                "DELETE FROM notifications WHERE event_key LIKE ? OR event_key LIKE ?",
+                (f"reserve_debit:{eid}:%", f"reserve_credit:{eid}:%"),
+            )
         conn.execute("DELETE FROM reserve_entries WHERE reserve_id = ?", (reserve_id,))
         conn.execute("DELETE FROM reserves WHERE id = ?", (reserve_id,))
 
@@ -3911,6 +3970,78 @@ def add_reserve_entry(
         )
         conn.execute("UPDATE reserves SET updated_at = ? WHERE id = ?", (now, reserve_id))
         entry_id = cur.lastrowid
+        _emit_reserve_wallet_notification(
+            conn,
+            entry_id=int(entry_id),
+            reserve_name=res_row["name"],
+            entry_type=entry_type,
+            amount=amt,
+            wallet_id=validated_wid,
+            entry_date=dt,
+        )
+        row = conn.execute(
+            """
+            SELECT re.*, res.name AS reserve_name, COALESCE(w.name, '') AS wallet_name
+            FROM reserve_entries re
+            JOIN reserves res ON res.id = re.reserve_id
+            LEFT JOIN wallets w ON w.id = re.wallet_id
+            WHERE re.id = ?
+            """,
+            (entry_id,),
+        ).fetchone()
+        return {
+            "id": row["id"],
+            "reserve_id": row["reserve_id"],
+            "reserve_name": row["reserve_name"],
+            "date": row["date"],
+            "entry_type": row["entry_type"],
+            "amount": round2(float(row["amount"])),
+            "wallet_id": row["wallet_id"],
+            "wallet_name": row["wallet_name"] or "",
+            "note": row["note"] or "",
+            "created_at": row["created_at"],
+        }
+
+
+def update_reserve_entry_wallet(
+    entry_id: int,
+    wallet_id: int | None = None,
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    with atomic_tx(db_path) as conn:
+        existing = conn.execute(
+            """
+            SELECT re.*, res.name AS reserve_name
+            FROM reserve_entries re
+            JOIN reserves res ON res.id = re.reserve_id
+            WHERE re.id = ?
+            """,
+            (entry_id,),
+        ).fetchone()
+        if not existing:
+            raise ValueError("Reserve entry not found")
+        validated_wid = _validate_reserve_wallet(conn, wallet_id)
+        now = _utc_iso()
+        conn.execute(
+            "UPDATE reserve_entries SET wallet_id = ? WHERE id = ?",
+            (validated_wid, entry_id),
+        )
+        conn.execute("UPDATE reserves SET updated_at = ? WHERE id = ?", (now, existing["reserve_id"]))
+        if validated_wid != existing["wallet_id"]:
+            conn.execute(
+                "DELETE FROM notifications WHERE event_key LIKE ? OR event_key LIKE ?",
+                (f"reserve_debit:{entry_id}:%", f"reserve_credit:{entry_id}:%"),
+            )
+            if validated_wid is not None:
+                _emit_reserve_wallet_notification(
+                    conn,
+                    entry_id=entry_id,
+                    reserve_name=existing["reserve_name"],
+                    entry_type=existing["entry_type"],
+                    amount=float(existing["amount"]),
+                    wallet_id=validated_wid,
+                    entry_date=existing["date"],
+                )
         row = conn.execute(
             """
             SELECT re.*, res.name AS reserve_name, COALESCE(w.name, '') AS wallet_name
@@ -3944,6 +4075,10 @@ def delete_reserve_entry(entry_id: int, db_path: str | Path | None = None) -> No
             cur_bal = _compute_reserve_balances(conn).get(row["reserve_id"], 0.0)
             if cur_bal - float(row["amount"]) < -1e-6:
                 raise ValueError("Cannot delete deposit because later withdrawals exceed the remaining balance")
+        conn.execute(
+            "DELETE FROM notifications WHERE event_key LIKE ? OR event_key LIKE ?",
+            (f"reserve_debit:{entry_id}:%", f"reserve_credit:{entry_id}:%"),
+        )
         conn.execute("DELETE FROM reserve_entries WHERE id = ?", (entry_id,))
         conn.execute("UPDATE reserves SET updated_at = ? WHERE id = ?", (_utc_iso(), row["reserve_id"]))
 

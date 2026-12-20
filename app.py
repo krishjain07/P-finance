@@ -220,6 +220,10 @@ class ReserveEntryCreatePayload(BaseModel):
     wallet_id: int | None = None
 
 
+class ReserveEntryWalletPayload(BaseModel):
+    wallet_id: int | None = None
+
+
 class RecurringBillPayload(BaseModel):
     name: str
     amount: float
@@ -939,6 +943,16 @@ def api_add_reserve_entry(reserve_id: int, payload: ReserveEntryCreatePayload):
             note=payload.note,
             wallet_id=payload.wallet_id,
         )
+    except ValueError as exc:
+        msg = str(exc)
+        code = 404 if "not found" in msg.lower() else 400
+        raise HTTPException(status_code=code, detail=msg) from exc
+
+
+@app.patch("/api/reserves/entries/{entry_id}", dependencies=[Depends(require_auth)])
+def api_update_reserve_entry_wallet(entry_id: int, payload: ReserveEntryWalletPayload):
+    try:
+        return db.update_reserve_entry_wallet(entry_id=entry_id, wallet_id=payload.wallet_id)
     except ValueError as exc:
         msg = str(exc)
         code = 404 if "not found" in msg.lower() else 400
