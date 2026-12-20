@@ -696,6 +696,7 @@ class FinanceAppTestSuite(unittest.TestCase):
             "rim-type",
             "rim-credit-time",
             "rim-duration",
+            "rim-adjust-holidays",
         ):
             self.assertIn(f'id="{required_id}"', html, f"Missing DOM element #{required_id}")
 
@@ -2457,6 +2458,52 @@ class FinanceAppTestSuite(unittest.TestCase):
         self.assertEqual(r_pause.json()["status"], "paused")
         dash_feb = self.client.get("/api/dashboard?as_of_dt=2027-02-05T10:00").json()
         self.assertAlmostEqual(next(w for w in dash_feb["wallets"] if w["id"] == icici_id)["balance"], 150000.0)
+
+        # Verify Salary weekend & public holiday business-day rules:
+        from datetime import date
+        # 1) Dec 26, 2026 is Saturday & Dec 25 is Christmas -> adjusts to Dec 24 (Thu)
+        _, dec_eff, _ = db._resolve_recurring_income_date(2026, 12, 26, True)
+        self.assertEqual(dec_eff, date(2026, 12, 24))
+        # 2) Apr 26, 2026 is Sunday -> advances to Apr 27 (Mon)
+        _, apr_eff, _ = db._resolve_recurring_income_date(2026, 4, 26, True)
+        self.assertEqual(apr_eff, date(2026, 4, 27))
+        # 3) Sep 26, 2026 is Saturday (Sep 25 normal Friday) -> adjusts to Sep 25 (Fri)
+        _, sep_eff, _ = db._resolve_recurring_income_date(2026, 9, 26, True)
+        self.assertEqual(sep_eff, date(2026, 9, 25))
+        # 4) Jan 26, 2027 is Republic Day (Tue) -> adjusts to Jan 25 (Mon)
+        _, jan_eff, _ = db._resolve_recurring_income_date(2027, 1, 26, True)
+        self.assertEqual(jan_eff, date(2027, 1, 25))
+
+        # Verify end-to-end Salary on 26th (with start_date=2026-12-26, 04:30 IST) credits on Dec 24, 2026!
+        r_sal26 = self.client.post(
+            "/api/recurring-incomes?as_of_dt=2026-12-20T07:00",
+            json={
+                "name": "Salary 26th Rule",
+                "income_type": "salary",
+                "amount": 28333.0,
+                "start_date": "2026-12-26",
+                "credit_day": 26,
+                "credit_time": "04:30",
+                "duration_months": 0,
+                "wallet_id": icici_id,
+                "category_name": "Salary",
+            },
+        )
+        self.assertEqual(r_sal26.status_code, 201)
+        sal26 = r_sal26.json()
+        self.assertTrue(sal26["adjust_business_days"])
+        self.assertEqual(sal26["next_credit_at_ist"], "2026-12-24 04:30")
+        self.assertEqual(sal26["executed_count"], 0)
+
+        # Before Dec 24: reflected as upcoming scheduled income for 2026-12-24
+        an_dec20 = self.client.get("/api/analytics?timeframe=this_month&as_of=2026-12-20").json()
+        self.assertTrue(any(u["id"] == sal26["id"] and u["date"] == "2026-12-24" for u in an_dec20["spend_capacity"]["upcoming_incomes"]))
+
+        # At 2026-12-24 04:35 IST: Salary auto-credits onto ICICI dated 2026-12-24!
+        dash_dec24 = self.client.get("/api/dashboard?as_of_dt=2026-12-24T04:35").json()
+        self.assertAlmostEqual(next(w for w in dash_dec24["wallets"] if w["id"] == icici_id)["balance"], 178333.0)
+        an_dec24 = self.client.get("/api/analytics?timeframe=this_month&as_of=2026-12-24").json()
+        self.assertAlmostEqual(an_dec24["kpis"]["period_income"], 75000.0 + 12500.0 + 28333.0)
         self._assert_accounting_conservation("after recurring salary & investment redemption executions")
 
 

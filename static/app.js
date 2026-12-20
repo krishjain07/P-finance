@@ -3934,6 +3934,7 @@
               </div>
               <div class="glass-subcard p-2.5 rounded-xl text-[11px] space-y-0.5">
                 <div class="text-slate-600 dark:text-slate-300 font-medium">${ri.next_credit_label ? `Next credit: ${esc(ri.next_credit_label)}` : `Started ${esc(fmtShortDate(ri.start_date))}`}</div>
+                ${ri.next_adjustment_reason ? `<div class="text-[10px] font-semibold text-amber-600 dark:text-amber-300">${esc(ri.next_adjustment_reason)}</div>` : ''}
                 <div class="text-slate-400 dark:text-[#94A3B8] tabular-nums">${esc(durText)}${ri.end_date_preview ? ` • Ends ${esc(fmtShortDate(ri.end_date_preview))}` : ''}</div>
               </div>
               ${ri.note ? `<div class="text-[11px] text-slate-400 dark:text-[#94A3B8] truncate">${esc(ri.note)}</div>` : ''}
@@ -3968,13 +3969,73 @@
     }
   }
 
+  const INDIAN_HOLIDAYS_JS = {
+    '2026-03-04': 'Holi', '2026-03-21': 'Id-ul-Fitr', '2026-03-26': 'Ram Navami', '2026-03-31': 'Mahavir Jayanti',
+    '2026-04-03': 'Good Friday', '2026-05-01': 'Buddha Purnima', '2026-05-27': 'Id-ul-Zuha', '2026-06-26': 'Muharram',
+    '2026-08-26': 'Milad-un-Nabi', '2026-09-04': 'Janmashtami', '2026-10-20': 'Dussehra', '2026-11-08': 'Diwali',
+    '2026-11-24': 'Guru Nanak Jayanti', '2027-03-10': 'Id-ul-Fitr', '2027-03-23': 'Holi', '2027-03-26': 'Good Friday',
+    '2027-04-15': 'Ram Navami', '2027-04-19': 'Mahavir Jayanti', '2027-05-17': 'Id-ul-Zuha', '2027-05-20': 'Buddha Purnima',
+    '2027-06-16': 'Muharram', '2027-08-25': 'Janmashtami', '2027-10-09': 'Dussehra', '2027-10-29': 'Diwali',
+    '2027-11-14': 'Guru Nanak Jayanti',
+  };
+  function _jsHolidayName(dt) {
+    const iso = dt.toISOString().slice(0, 10);
+    if (INDIAN_HOLIDAYS_JS[iso]) return INDIAN_HOLIDAYS_JS[iso];
+    const mmdd = iso.slice(5);
+    if (mmdd === '01-26') return 'Republic Day';
+    if (mmdd === '08-15') return 'Independence Day';
+    if (mmdd === '10-02') return 'Gandhi Jayanti';
+    if (mmdd === '12-25') return 'Christmas Day';
+    return null;
+  }
+  function _jsResolveSalaryCreditDate(startIso, day, adjustHolidays) {
+    if (!startIso) return null;
+    const [sy, sm, sd] = startIso.split('-').map(Number);
+    const clampedDay = (y, m, d) => Math.min(d, new Date(Date.UTC(y, m, 0)).getUTCDate());
+    let cy = sy, cm = sm;
+    if (clampedDay(sy, sm, day) < sd) {
+      cm += 1;
+      if (cm > 12) { cm = 1; cy += 1; }
+    }
+    const nomDay = clampedDay(cy, cm, day);
+    const nom = new Date(Date.UTC(cy, cm - 1, nomDay));
+    if (!adjustHolidays) return { nomIso: nom.toISOString().slice(0, 10), effIso: nom.toISOString().slice(0, 10), reason: '' };
+    const reasons = [];
+    const eff = new Date(nom.getTime());
+    const fmt = (dt) => fmtShortDate(dt.toISOString().slice(0, 10));
+    if (nom.getUTCDay() === 0) {
+      reasons.push(`${fmt(nom)} is Sunday`);
+      eff.setUTCDate(eff.getUTCDate() + 1);
+      for (let i = 0; i < 15; i++) {
+        const w = eff.getUTCDay(), h = _jsHolidayName(eff);
+        if (w === 0 || w === 6) { reasons.push(`${fmt(eff)} is weekend`); eff.setUTCDate(eff.getUTCDate() + 1); }
+        else if (h) { reasons.push(`${fmt(eff)} is ${h}`); eff.setUTCDate(eff.getUTCDate() + 1); }
+        else break;
+      }
+    } else {
+      for (let i = 0; i < 15; i++) {
+        const w = eff.getUTCDay(), h = _jsHolidayName(eff);
+        if (w === 0 || w === 6) { reasons.push(`${fmt(eff)} is ${w === 6 ? 'Saturday' : 'Sunday'}`); eff.setUTCDate(eff.getUTCDate() - 1); }
+        else if (h) { reasons.push(`${fmt(eff)} is ${h}`); eff.setUTCDate(eff.getUTCDate() - 1); }
+        else break;
+      }
+    }
+    const effIso = eff.toISOString().slice(0, 10);
+    const nomIso = nom.toISOString().slice(0, 10);
+    return { nomIso, effIso, reason: effIso !== nomIso ? `${reasons.join(' & ')} → credits ${fmtShortDate(effIso)}` : '' };
+  }
+
   function updateRecurringIncomePreview() {
-    const day = Number($('#rim-credit-day').value || 1);
+    const day = Number($('#rim-credit-day').value || 26);
     const time = $('#rim-credit-time').value || '09:00';
     const dur = Number($('#rim-duration').value || 0);
+    const adj = Boolean($('#rim-adjust-holidays')?.checked);
+    const startVal = $('#rim-start-date').value || todayISO();
     const wName = $('#rim-wallet').selectedOptions[0]?.textContent || 'selected account';
     const durLabel = dur > 0 ? `for ${dur} month(s)` : 'ongoing until cancelled';
-    $('#rim-preview').textContent = `Auto-credits ${wName} on the ${ordinalDay(day)} of each month at ${time} IST (${durLabel}), updating Analytics by date.`;
+    const res = _jsResolveSalaryCreditDate(startVal, day, adj);
+    const adjNote = res && res.reason ? ` Next scheduled credit: ${fmtShortDate(res.effIso)} at ${time} IST (${res.reason}).` : (res ? ` Next credit: ${fmtShortDate(res.effIso)} at ${time} IST.` : '');
+    $('#rim-preview').textContent = `Auto-credits ${wName} on the ${ordinalDay(day)} of each month at ${time} IST (${durLabel}).${adjNote}`;
   }
 
   function openRecurringIncomeModal(ri = null) {
@@ -4002,7 +4063,6 @@
 
     const isEdit = Boolean(ri);
     const today = todayISO();
-    const todayDay = Number(today.split('-')[2]) || 1;
     $('#rim-id').value = isEdit ? String(ri.id) : '';
     $('#rim-title').textContent = isEdit ? `Edit Recurring Income: ${ri.name}` : 'Add Recurring Income';
     $('#rim-submit-btn').textContent = isEdit ? 'Save Changes' : 'Save Recurring Income';
@@ -4011,7 +4071,11 @@
     $('#rim-amount').value = isEdit ? String(ri.amount) : '';
     $('#rim-start-date').value = isEdit ? ri.start_date : today;
     $('#rim-credit-time').value = isEdit ? ri.credit_time : '09:00';
-    $('#rim-credit-day').value = isEdit ? String(ri.credit_day) : String(todayDay);
+    // Salary defaults to 26th of every month with weekend & holiday adjustment enabled
+    $('#rim-credit-day').value = isEdit ? String(ri.credit_day) : '26';
+    if ($('#rim-adjust-holidays')) {
+      $('#rim-adjust-holidays').checked = isEdit ? Boolean(ri.adjust_business_days) : true;
+    }
     $('#rim-duration').value = isEdit ? String(ri.duration_months || 0) : '0';
     $('#rim-note').value = isEdit ? ri.note || '' : '';
     if (isEdit && ri.wallet_id) wSel.value = String(ri.wallet_id);
@@ -4029,20 +4093,31 @@
   $('#rim-type').addEventListener('change', () => {
     if ($('#rim-id').value) return;
     const t = $('#rim-type').value;
-    if (t === 'salary') $('#rim-category').value = 'Salary';
-    else if (t === 'investment_redemption') $('#rim-category').value = 'Investment Redemption';
-    else if (t === 'dividend') $('#rim-category').value = 'Dividend / Gain';
+    if (t === 'salary') {
+      $('#rim-category').value = 'Salary';
+      $('#rim-credit-day').value = '26';
+      if ($('#rim-adjust-holidays')) $('#rim-adjust-holidays').checked = true;
+    } else if (t === 'investment_redemption') {
+      $('#rim-category').value = 'Investment Redemption';
+      if ($('#rim-adjust-holidays')) $('#rim-adjust-holidays').checked = false;
+    } else if (t === 'dividend') {
+      $('#rim-category').value = 'Dividend / Gain';
+      if ($('#rim-adjust-holidays')) $('#rim-adjust-holidays').checked = false;
+    } else {
+      if ($('#rim-adjust-holidays')) $('#rim-adjust-holidays').checked = false;
+    }
+    updateRecurringIncomePreview();
   });
   $('#rim-start-date').addEventListener('change', () => {
     const val = $('#rim-start-date').value;
-    if (val && !$('#rim-id').value) {
+    if (val && !$('#rim-id').value && $('#rim-type').value !== 'salary') {
       const d = Number(val.split('-')[2]);
       if (d >= 1 && d <= 31) $('#rim-credit-day').value = String(d);
     }
     updateRecurringIncomePreview();
   });
-  ['#rim-credit-day', '#rim-credit-time', '#rim-duration', '#rim-wallet'].forEach((sel) => {
-    $(sel).addEventListener('change', updateRecurringIncomePreview);
+  ['#rim-credit-day', '#rim-credit-time', '#rim-duration', '#rim-wallet', '#rim-adjust-holidays'].forEach((sel) => {
+    $(sel)?.addEventListener('change', updateRecurringIncomePreview);
   });
 
   $('#rim-form').addEventListener('submit', async (e) => {
@@ -4059,6 +4134,7 @@
       wallet_id: Number($('#rim-wallet').value),
       category_name: $('#rim-category').value || 'Salary',
       note: $('#rim-note').value.trim(),
+      adjust_business_days: Boolean($('#rim-adjust-holidays')?.checked),
     };
     try {
       if (rid) {
@@ -4066,12 +4142,17 @@
         showToast('Recurring income updated');
       } else {
         const res = await api('/api/recurring-incomes', { method: 'POST', body: payload });
-        showToast(res.executed_count > 0 ? `Recurring income saved & ${res.executed_count} credit posted!` : 'Recurring income scheduled (IST)');
+        showToast(res.executed_count > 0 ? `Recurring income saved & ${res.executed_count} credit posted!` : `Recurring income scheduled (${res.next_credit_label || 'IST'})`);
       }
       $('#rec-income-modal').classList.add('hidden');
       await refreshAll();
     } catch (err) {
-      showToast(err.message, 'error');
+      const msg = err?.message || 'Save failed';
+      if (msg === 'Not Found') {
+        showToast('Server missing /api/recurring-incomes (404). Hard-refresh (Ctrl+Shift+R) or restart start_app.bat if running locally.', 'error');
+      } else {
+        showToast(msg, 'error');
+      }
     }
   });
 

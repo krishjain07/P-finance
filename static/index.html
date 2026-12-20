@@ -1721,6 +1721,13 @@
             <input id="rim-note" type="text" placeholder="Employer, folio, SWP ref..." class="w-full px-3 py-2 rounded-xl text-sm" />
           </div>
         </div>
+        <label class="flex items-start gap-2.5 glass-subcard px-3 py-2.5 rounded-xl cursor-pointer select-none">
+          <input id="rim-adjust-holidays" type="checkbox" class="mt-0.5 w-4 h-4 rounded text-emerald-400 shrink-0" checked />
+          <div class="text-xs leading-snug">
+            <div class="font-semibold">Adjust for Weekends &amp; Indian Public Holidays</div>
+            <div class="text-[10px] text-slate-500 dark:text-[#94A3B8] mt-0.5">Sat / Public Holiday → previous working day (e.g. 26 Dec Sat &amp; 25 Dec Christmas → 24 Dec); Sun → Monday (27th).</div>
+          </div>
+        </label>
         <div id="rim-preview" class="glass-subcard px-3 py-2 rounded-xl text-xs text-sky-700 dark:text-[#38BDF8] font-medium"></div>
         <div class="flex justify-end gap-2 pt-1">
           <button id="rim-cancel-btn" type="button" class="px-4 py-2 rounded-xl glass-btn-ghost text-xs sm:text-sm font-semibold">Cancel</button>
@@ -1730,6 +1737,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=26"></script>
+  <script src="/static/app.js?v=27"></script>
 </body>
 </html>

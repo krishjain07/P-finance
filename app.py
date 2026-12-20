@@ -291,6 +291,7 @@ class RecurringIncomeCreatePayload(BaseModel):
     wallet_id: int
     category_name: str = "Salary"
     note: str = ""
+    adjust_business_days: bool | None = None
 
 
 class RecurringIncomePatchPayload(BaseModel):
@@ -305,6 +306,7 @@ class RecurringIncomePatchPayload(BaseModel):
     category_name: str | None = None
     note: str | None = None
     status: str | None = None
+    adjust_business_days: bool | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -1744,6 +1746,7 @@ def api_create_recurring_income(payload: RecurringIncomeCreatePayload, as_of_dt:
             wallet_id=payload.wallet_id,
             category_name=payload.category_name,
             note=payload.note,
+            adjust_business_days=payload.adjust_business_days,
             as_of_dt=_parse_as_of_dt_query(as_of_dt),
         )
     except ValueError as exc:
@@ -1765,6 +1768,7 @@ def api_update_recurring_income(recurring_income_id: int, payload: RecurringInco
             wallet_id=payload.wallet_id,
             category_name=payload.category_name,
             note=payload.note,
+            adjust_business_days=payload.adjust_business_days,
             as_of_dt=_parse_as_of_dt_query(as_of_dt),
         )
     except ValueError as exc:
@@ -1789,6 +1793,7 @@ def api_patch_recurring_income(recurring_income_id: int, payload: RecurringIncom
             category_name=payload.category_name,
             note=payload.note,
             status=payload.status,
+            adjust_business_days=payload.adjust_business_days,
             as_of_dt=_parse_as_of_dt_query(as_of_dt),
         )
     except ValueError as exc:

@@ -894,6 +894,7 @@ def _init_db_internal(db_path: str | Path | None = None) -> None:
             credit_day INTEGER NOT NULL CHECK(credit_day BETWEEN 1 AND 31),
             credit_time TEXT NOT NULL DEFAULT '09:00',
             duration_months INTEGER NOT NULL DEFAULT 0 CHECK(duration_months >= 0),
+            adjust_business_days INTEGER NOT NULL DEFAULT 0,
             wallet_id INTEGER NOT NULL REFERENCES wallets(id),
             category_name TEXT NOT NULL DEFAULT 'Salary',
             note TEXT NOT NULL DEFAULT '',
@@ -988,6 +989,17 @@ def _init_db_internal(db_path: str | Path | None = None) -> None:
             notif_cols = {r["name"] for r in conn.execute("PRAGMA table_info(notifications)").fetchall()}
         if "recurring_income_id" not in notif_cols:
             conn.execute("ALTER TABLE notifications ADD COLUMN recurring_income_id INTEGER")
+        if is_pg:
+            ri_cols = {
+                r["name"]
+                for r in conn.execute(
+                    "SELECT column_name AS name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'recurring_incomes'"
+                ).fetchall()
+            }
+        else:
+            ri_cols = {r["name"] for r in conn.execute("PRAGMA table_info(recurring_incomes)").fetchall()}
+        if "adjust_business_days" not in ri_cols:
+            conn.execute("ALTER TABLE recurring_incomes ADD COLUMN adjust_business_days INTEGER NOT NULL DEFAULT 0")
         _seed_defaults(conn)
 
 
@@ -2393,6 +2405,7 @@ def get_analytics(
             sd = date.fromisoformat(ri["start_date"])
             cday = int(ri["credit_day"])
             dur = int(ri["duration_months"] or 0)
+            adj = bool(ri["adjust_business_days"] if "adjust_business_days" in ri.keys() else (ri["income_type"] == "salary"))
             done_keys = ri_done_map.get(rid, set())
             fy, fm = _autopay_first_ym(sd, cday)
             # Enumerate up to max(horizon, end of timeframe) cleanly
@@ -2400,10 +2413,10 @@ def get_analytics(
             max_cycles = min(total_span_months, dur) if dur > 0 else min(total_span_months, 240)
             for idx in range(max_cycles):
                 oy, om = _add_months_ym(fy, fm, idx)
-                occ_d = _bill_date_for_month(oy, om, cday)
+                nom_d, occ_d, adj_reason = _resolve_recurring_income_date(oy, om, cday, adj)
                 occ_iso = occ_d.strftime("%Y-%m-%d")
                 ckey = f"{oy:04d}-{om:02d}"
-                if occ_d < sd or occ_iso <= ref_iso or ckey in done_keys:
+                if nom_d < sd or occ_iso <= ref_iso or ckey in done_keys:
                     continue
                 if occ_d <= cur_month_end:
                     expected_income_this_month += ramt
@@ -2417,6 +2430,8 @@ def get_analytics(
                             "income_type": ri["income_type"],
                             "category_name": ri["category_name"] or "Salary",
                             "date": occ_iso,
+                            "nominal_date": nom_d.strftime("%Y-%m-%d"),
+                            "adjustment_reason": adj_reason,
                             "credit_time": ri["credit_time"] or "09:00",
                             "amount": ramt,
                             "wallet_name": wallet_name_map.get(ri["wallet_id"], ""),
@@ -4400,6 +4415,151 @@ def _autopay_schedule_window(
     return due_list, next_occ
 
 
+_INDIAN_FIXED_HOLIDAYS: dict[tuple[int, int], str] = {
+    (1, 26): "Republic Day",
+    (8, 15): "Independence Day",
+    (10, 2): "Gandhi Jayanti",
+    (12, 25): "Christmas Day",
+}
+
+_INDIAN_MOVABLE_HOLIDAYS: dict[str, str] = {
+    # 2025 major gazetted/public holidays
+    "2025-02-26": "Maha Shivaratri",
+    "2025-03-14": "Holi",
+    "2025-03-31": "Id-ul-Fitr",
+    "2025-04-10": "Mahavir Jayanti",
+    "2025-04-18": "Good Friday",
+    "2025-05-12": "Buddha Purnima",
+    "2025-06-07": "Id-ul-Zuha",
+    "2025-07-06": "Muharram",
+    "2025-10-02": "Gandhi Jayanti / Dussehra",
+    "2025-10-20": "Diwali",
+    "2025-11-05": "Guru Nanak Jayanti",
+    # 2026 official Indian gazetted/public holidays
+    "2026-03-04": "Holi",
+    "2026-03-21": "Id-ul-Fitr",
+    "2026-03-26": "Ram Navami",
+    "2026-03-31": "Mahavir Jayanti",
+    "2026-04-03": "Good Friday",
+    "2026-05-01": "Buddha Purnima",
+    "2026-05-27": "Id-ul-Zuha",
+    "2026-06-26": "Muharram",
+    "2026-08-26": "Milad-un-Nabi",
+    "2026-09-04": "Janmashtami",
+    "2026-10-20": "Dussehra",
+    "2026-11-08": "Diwali",
+    "2026-11-24": "Guru Nanak Jayanti",
+    # 2027 official Indian gazetted/public holidays
+    "2027-03-10": "Id-ul-Fitr",
+    "2027-03-23": "Holi",
+    "2027-03-26": "Good Friday",
+    "2027-04-15": "Ram Navami",
+    "2027-04-19": "Mahavir Jayanti",
+    "2027-05-17": "Id-ul-Zuha",
+    "2027-05-20": "Buddha Purnima",
+    "2027-06-16": "Muharram",
+    "2027-08-25": "Janmashtami",
+    "2027-10-09": "Dussehra",
+    "2027-10-29": "Diwali",
+    "2027-11-14": "Guru Nanak Jayanti",
+}
+
+
+def _indian_holiday_name(d: date) -> str | None:
+    iso = d.strftime("%Y-%m-%d")
+    if iso in _INDIAN_MOVABLE_HOLIDAYS:
+        return _INDIAN_MOVABLE_HOLIDAYS[iso]
+    return _INDIAN_FIXED_HOLIDAYS.get((d.month, d.day))
+
+
+def _resolve_recurring_income_date(
+    year: int,
+    month: int,
+    credit_day: int,
+    adjust_business_days: bool = False,
+) -> tuple[date, date, str]:
+    """
+    Resolve (nominal_date, effective_credit_date, adjustment_reason).
+    Salary banking rule when adjust_business_days=True:
+    - Nominal Sunday -> advances to next working day (Monday 27th, or next non-holiday weekday)
+    - Nominal Saturday or Public Holiday -> steps backward to previous working day
+      (e.g. Dec 26, 2026 Sat -> Dec 25 Christmas Holiday -> Dec 24 Thu).
+    """
+    nominal = _bill_date_for_month(year, month, credit_day)
+    if not adjust_business_days:
+        return nominal, nominal, ""
+
+    reasons: list[str] = []
+    eff = nominal
+    if nominal.weekday() == 6:
+        reasons.append(f"{nominal.strftime('%d %b')} is Sunday")
+        eff = nominal + timedelta(days=1)
+        for _ in range(15):
+            hname = _indian_holiday_name(eff)
+            if eff.weekday() >= 5:
+                reasons.append(f"{eff.strftime('%d %b')} is {'Saturday' if eff.weekday() == 5 else 'Sunday'}")
+                eff += timedelta(days=1)
+            elif hname:
+                reasons.append(f"{eff.strftime('%d %b')} is {hname}")
+                eff += timedelta(days=1)
+            else:
+                break
+    else:
+        for _ in range(15):
+            hname = _indian_holiday_name(eff)
+            if eff.weekday() >= 5:
+                reasons.append(f"{eff.strftime('%d %b')} is {'Saturday' if eff.weekday() == 5 else 'Sunday'}")
+                eff -= timedelta(days=1)
+            elif hname:
+                reasons.append(f"{eff.strftime('%d %b')} is {hname}")
+                eff -= timedelta(days=1)
+            else:
+                break
+
+    if eff == nominal:
+        return nominal, nominal, ""
+    reason_str = f"Adjusted ({', '.join(reasons)} -> {eff.strftime('%d %b')})"
+    return nominal, eff, reason_str
+
+
+def _recurring_income_schedule_window(
+    start_d: date,
+    credit_day: int,
+    hh: int,
+    mm: int,
+    duration_months: int,
+    now_ist: datetime,
+    executed_keys: set[str],
+    adjust_business_days: bool = False,
+) -> tuple[list[tuple[int, str, datetime, str]], tuple[int, str, datetime, str] | None]:
+    """
+    Compute (due_unexecuted_occurrences, next_upcoming_occurrence) for recurring income,
+    applying weekend/holiday rules when adjust_business_days=True.
+    Note: checks nominal cycle date against start_d via _autopay_first_ym so an earlier
+    adjusted date (e.g. Dec 26 -> Dec 24 when start_date=2026-12-26) is still included.
+    """
+    fy, fm = _autopay_first_ym(start_d, credit_day)
+    max_scan = duration_months if duration_months > 0 else (
+        max(1, ((now_ist.year - fy) * 12 + (now_ist.month - fm)) + 4)
+    )
+    due_list: list[tuple[int, str, datetime, str]] = []
+    next_occ: tuple[int, str, datetime, str] | None = None
+
+    for idx in range(max_scan):
+        cy, cm = _add_months_ym(fy, fm, idx)
+        ckey = f"{cy:04d}-{cm:02d}"
+        _, eff_d, adj_reason = _resolve_recurring_income_date(cy, cm, credit_day, adjust_business_days)
+        occ_dt = datetime(eff_d.year, eff_d.month, eff_d.day, hh, mm, tzinfo=IST)
+        if occ_dt <= now_ist:
+            if ckey not in executed_keys:
+                due_list.append((idx + 1, ckey, occ_dt, adj_reason))
+        else:
+            if ckey not in executed_keys and next_occ is None:
+                next_occ = (idx + 1, ckey, occ_dt, adj_reason)
+                break
+    return due_list, next_occ
+
+
 def _insert_notification(
     conn: sqlite3.Connection,
     *,
@@ -4623,14 +4783,15 @@ def _compute_pending_ist_work(conn: sqlite3.Connection, now_ist: datetime) -> bo
             sd = date.fromisoformat(r["start_date"])
             hh, mm, _ = _parse_hhmm(r["credit_time"])
             dur = int(r["duration_months"] or 0)
+            adj = bool(r["adjust_business_days"] if "adjust_business_days" in r.keys() else (r["income_type"] == "salary"))
             done_keys = ri_exec_map.get(r["id"], set())
             if dur > 0 and len(done_keys) >= dur:
                 return True
-            due_list, next_occ = _autopay_schedule_window(sd, int(r["credit_day"]), hh, mm, dur, now_ist, done_keys)
+            due_list, next_occ = _recurring_income_schedule_window(sd, int(r["credit_day"]), hh, mm, dur, now_ist, done_keys, adjust_business_days=adj)
             if due_list:
                 return True
             if next_occ is not None:
-                _, n_ckey, n_dt = next_occ
+                _, n_ckey, n_dt, _ = next_occ
                 if now_ist >= n_dt - timedelta(hours=24):
                     ev = f"rec_inc_pre:{r['id']}:{n_ckey}"
                     if not conn.execute("SELECT 1 FROM notifications WHERE event_key = ?", (ev,)).fetchone():
@@ -4881,17 +5042,19 @@ def _run_ist_automations_in_conn(conn: sqlite3.Connection, now_ist: datetime) ->
         sd = date.fromisoformat(r["start_date"])
         hh, mm, ctime_str = _parse_hhmm(r["credit_time"])
         dur = int(r["duration_months"] or 0)
+        adj = bool(r["adjust_business_days"] if "adjust_business_days" in r.keys() else (r["income_type"] == "salary"))
         done_keys = ri_exec_map.setdefault(rid, set())
         tlabel = income_type_labels.get(r["income_type"], "Recurring Income")
 
-        due_list, next_occ = _autopay_schedule_window(sd, int(r["credit_day"]), hh, mm, dur, now_ist, done_keys)
-        for cnum, ckey, occ_dt in due_list:
+        due_list, next_occ = _recurring_income_schedule_window(sd, int(r["credit_day"]), hh, mm, dur, now_ist, done_keys, adjust_business_days=adj)
+        for cnum, ckey, occ_dt, adj_reason in due_list:
             if dur > 0 and len(done_keys) >= dur:
                 break
             occ_date_str = occ_dt.strftime("%Y-%m-%d")
             occ_ts_str = occ_dt.strftime("%Y-%m-%d %H:%M")
             cat = (r["category_name"] or "").strip() or tlabel
-            tx_note = f"Recurring Income ({tlabel}): {r['name']} ({ckey} at {ctime_str} IST)" + (f" • {r['note']}" if r["note"] else "")
+            adj_tag = f" • {adj_reason}" if adj_reason else ""
+            tx_note = f"Recurring Income ({tlabel}): {r['name']} ({ckey} at {ctime_str} IST{adj_tag})" + (f" • {r['note']}" if r["note"] else "")
             tx = _validate_and_normalize_tx(
                 conn,
                 {
@@ -4962,16 +5125,17 @@ def _run_ist_automations_in_conn(conn: sqlite3.Connection, now_ist: datetime) ->
             ):
                 changes += 1
         elif next_occ is not None:
-            _, n_ckey, n_dt = next_occ
+            _, n_ckey, n_dt, n_reason = next_occ
             if now_ist >= n_dt - timedelta(hours=24):
                 pre_dt = n_dt - timedelta(hours=24)
+                extra_msg = f" ({n_reason})" if n_reason else ""
                 if _insert_notification(
                     conn,
                     event_key=f"rec_inc_pre:{rid}:{n_ckey}",
                     notif_type="credit",
                     severity="info",
                     title=f"Recurring Income Upcoming: {r['name']} (+₹{amt:,.2f})",
-                    message=f"+₹{amt:,.2f} ({tlabel}) scheduled to credit {wname} on {n_dt.strftime('%d %b %Y')} at {ctime_str} IST.",
+                    message=f"+₹{amt:,.2f} ({tlabel}) scheduled to credit {wname} on {n_dt.strftime('%d %b %Y')} at {ctime_str} IST{extra_msg}.",
                     amount=amt,
                     wallet_id=wid,
                     recurring_income_id=rid,
@@ -5297,17 +5461,20 @@ def _build_recurring_incomes_overview(
         sd = date.fromisoformat(r["start_date"])
         hh, mm, ctime_str = _parse_hhmm(r["credit_time"])
         dur = int(r["duration_months"] or 0)
+        adj = bool(r["adjust_business_days"] if "adjust_business_days" in r.keys() else (r["income_type"] == "salary"))
         done_list = exec_by_ri.get(rid, [])
         done_keys = {e["cycle_key"] for e in done_list}
-        _, next_occ = _autopay_schedule_window(sd, int(r["credit_day"]), hh, mm, dur, now_ist, done_keys)
+        _, next_occ = _recurring_income_schedule_window(sd, int(r["credit_day"]), hh, mm, dur, now_ist, done_keys, adjust_business_days=adj)
         next_credit_at = next_occ[2].strftime("%Y-%m-%d %H:%M") if (r["status"] == "active" and next_occ) else ""
         next_credit_label = next_occ[2].strftime("%d %b %Y, %H:%M IST") if (r["status"] == "active" and next_occ) else ""
+        next_adj_reason = next_occ[3] if (r["status"] == "active" and next_occ) else ""
 
         end_date_preview = ""
         if dur > 0:
             fy, fm = _autopay_first_ym(sd, int(r["credit_day"]))
             ly, lm = _add_months_ym(fy, fm, dur - 1)
-            end_date_preview = _bill_date_for_month(ly, lm, int(r["credit_day"])).strftime("%Y-%m-%d")
+            _, end_d, _ = _resolve_recurring_income_date(ly, lm, int(r["credit_day"]), adj)
+            end_date_preview = end_d.strftime("%Y-%m-%d")
 
         incomes.append(
             {
@@ -5319,6 +5486,7 @@ def _build_recurring_incomes_overview(
                 "credit_day": int(r["credit_day"]),
                 "credit_time": ctime_str,
                 "duration_months": dur,
+                "adjust_business_days": adj,
                 "wallet_id": r["wallet_id"],
                 "wallet_name": wallets_map.get(r["wallet_id"], ""),
                 "category_name": r["category_name"] or "Salary",
@@ -5328,6 +5496,7 @@ def _build_recurring_incomes_overview(
                 "remaining_count": max(0, dur - len(done_list)) if dur > 0 else None,
                 "next_credit_at_ist": next_credit_at,
                 "next_credit_label": next_credit_label,
+                "next_adjustment_reason": next_adj_reason,
                 "end_date_preview": end_date_preview,
                 "created_at": r["created_at"],
                 "updated_at": r["updated_at"],
@@ -5377,6 +5546,7 @@ def create_recurring_income(
     income_type: str = "salary",
     category_name: str = "Salary",
     note: str = "",
+    adjust_business_days: bool | None = None,
     as_of_dt: datetime | None = None,
     db_path: str | Path | None = None,
 ) -> dict[str, Any]:
@@ -5403,6 +5573,7 @@ def create_recurring_income(
         raise ValueError("Duration cannot be negative (use 0 for Ongoing)")
     wid = int(wallet_id or 0)
     cat = (category_name or "").strip() or ("Dividend / Gain" if itype in ("investment_redemption", "dividend") else "Salary")
+    adj_flag = (itype == "salary") if adjust_business_days is None else bool(adjust_business_days)
     now_ist = (as_of_dt.astimezone(IST) if as_of_dt else _ist_now())
 
     with atomic_tx(db_path) as conn:
@@ -5414,10 +5585,10 @@ def create_recurring_income(
             """
             INSERT INTO recurring_incomes (
                 name, income_type, amount, start_date, credit_day, credit_time, duration_months,
-                wallet_id, category_name, note, status, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)
+                adjust_business_days, wallet_id, category_name, note, status, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)
             """,
-            (clean_name, itype, amt, sdate_str, c_day, ctime_str, dur, wid, cat, (note or "").strip(), now_utc, now_utc),
+            (clean_name, itype, amt, sdate_str, c_day, ctime_str, dur, 1 if adj_flag else 0, wid, cat, (note or "").strip(), now_utc, now_utc),
         )
         rid = cur.lastrowid
         _run_ist_automations_in_conn(conn, now_ist)
@@ -5438,6 +5609,7 @@ def update_recurring_income(
     category_name: str | None = None,
     note: str | None = None,
     status: str | None = None,
+    adjust_business_days: bool | None = None,
     as_of_dt: datetime | None = None,
     db_path: str | Path | None = None,
 ) -> dict[str, Any]:
@@ -5477,15 +5649,17 @@ def update_recurring_income(
         new_status = status if status is not None else row["status"]
         if new_status not in ("active", "paused", "cancelled", "completed"):
             raise ValueError("Invalid status")
+        cur_adj = bool(row["adjust_business_days"]) if "adjust_business_days" in row.keys() else (new_itype == "salary")
+        new_adj = bool(adjust_business_days) if adjust_business_days is not None else cur_adj
 
         conn.execute(
             """
             UPDATE recurring_incomes
             SET name = ?, income_type = ?, amount = ?, start_date = ?, credit_day = ?, credit_time = ?,
-                duration_months = ?, wallet_id = ?, category_name = ?, note = ?, status = ?, updated_at = ?
+                duration_months = ?, adjust_business_days = ?, wallet_id = ?, category_name = ?, note = ?, status = ?, updated_at = ?
             WHERE id = ?
             """,
-            (new_name, new_itype, new_amt, new_start, new_day, new_time, new_dur, new_wid, new_cat, new_note, new_status, _utc_iso(), recurring_income_id),
+            (new_name, new_itype, new_amt, new_start, new_day, new_time, new_dur, 1 if new_adj else 0, new_wid, new_cat, new_note, new_status, _utc_iso(), recurring_income_id),
         )
         if status in ("paused", "cancelled") and status != row["status"]:
             _insert_notification(
