@@ -678,6 +678,18 @@ class FinanceAppTestSuite(unittest.TestCase):
             "notifications-list",
             "header-notif-btn",
             "nav-notif-badge",
+            "screen-analytics",
+            "an-timeframe-filters",
+            "analytics-spend-capacity",
+            "analytics-kpi-strip",
+            "analytics-insights-strip",
+            "chart-an-trend",
+            "chart-an-rhythm",
+            "chart-an-cat-donut",
+            "chart-an-wealth",
+            "an-portfolio-summary",
+            "an-friends-card",
+            "an-reserves-card",
         ):
             self.assertIn(f'id="{required_id}"', html, f"Missing DOM element #{required_id}")
 
@@ -2112,6 +2124,216 @@ class FinanceAppTestSuite(unittest.TestCase):
         r_clr = self.client.delete("/api/notifications/clear-read")
         self.assertEqual(r_clr.status_code, 200)
         self.assertGreater(r_clr.json()["deleted"], 0)
+
+    # ------------------------------------------------------------------
+    # 16. Analytics & Insights Reconciliation, Edge Cases & Isolation
+    # ------------------------------------------------------------------
+    def test_16_analytics_and_insights_reconciliation(self) -> None:
+        self._login()
+        _, wallets, people = self._meta_maps()
+        icici_id = wallets["ICICI"]
+        sbi_id = wallets["SBI"]
+        cash_id = wallets["Cash"]
+        cc_id = wallets["Axis Bank Credit Card"]
+
+        # 1. Empty / zero-income / zero-credit-limit guard
+        r_empty = self.client.get("/api/analytics?timeframe=this_month&as_of=2026-12-20")
+        self.assertEqual(r_empty.status_code, 200)
+        empty_an = r_empty.json()
+        self.assertIsNone(empty_an["kpis"]["savings_rate_pct"])
+        self.assertAlmostEqual(empty_an["kpis"]["credit_utilization_pct"], 0.0)
+        self.assertAlmostEqual(empty_an["spend_capacity"]["available_liquid_cash"], 0.0)
+        self.assertAlmostEqual(empty_an["spend_capacity"]["safe_to_spend"], 0.0)
+
+        # Invalid timeframe rejected with 400
+        self.assertEqual(self.client.get("/api/analytics?timeframe=bad_tf").status_code, 400)
+
+        # 2. Configure Axis Card limit ₹42,000 (billing day 16, due 19d)
+        self.client.patch(
+            f"/api/wallets/{cc_id}",
+            json={"credit_limit": 42000.0, "billing_day": 16, "due_days": 19},
+        )
+
+        # Seed prior-month income & expense (Nov 2026) for MoM comparison
+        self.client.post(
+            "/api/transactions",
+            json={"date": "2026-11-05", "action_type": "income", "wallet_id": icici_id, "amount": 50000.0, "category_name": "Salary"},
+        )
+        self.client.post(
+            "/api/transactions",
+            json={"date": "2026-11-10", "action_type": "expense", "paid_by_type": "wallet", "wallet_id": icici_id, "amount": 10000.0, "category_name": "Rent"},
+        )
+
+        # Current month (Dec 2026) operational Income & Expenses
+        self.client.post(
+            "/api/transactions",
+            json={"date": "2026-12-01", "action_type": "income", "wallet_id": icici_id, "amount": 60000.0, "category_name": "Salary"},
+        )
+        # CC swipe on 16th (Billed ₹5,000) + post-bill swipe on 18th (Unbilled ₹2,000)
+        self.client.post(
+            "/api/transactions",
+            json={"date": "2026-12-16", "action_type": "expense", "paid_by_type": "wallet", "wallet_id": cc_id, "amount": 5000.0, "category_name": "Shopping"},
+        )
+        self.client.post(
+            "/api/transactions",
+            json={"date": "2026-12-18", "action_type": "expense", "paid_by_type": "wallet", "wallet_id": cc_id, "amount": 2000.0, "category_name": "Food"},
+        )
+        # Split expense from Cash ₹3,000 (My share ₹1,000, Lovepreet owes ₹2,000)
+        r_sp = self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-19",
+                "action_type": "expense",
+                "paid_by_type": "wallet",
+                "wallet_id": cash_id,
+                "amount": 3000.0,
+                "my_share": 1000.0,
+                "category_name": "Pool / Outing",
+                "is_split": True,
+                "split_mode": "exact",
+                "include_me": True,
+                "splits": [{"person_id": people["Lovepreet"], "share_amount": 2000.0}],
+            },
+        )
+        self.assertEqual(r_sp.status_code, 201)
+        # Liability-only friend-paid bill ₹1,200 (counts in my Food expense, NO bank balance change, Garvit payable ₹1,200)
+        self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-19",
+                "action_type": "expense",
+                "paid_by_type": "person",
+                "paid_by_person_id": people["Garvit"],
+                "borrow_mode": "liability_only",
+                "amount": 1200.0,
+                "category_name": "Food",
+                "note": "Dinner paid by Garvit",
+            },
+        )
+        # Non-operational internal transfer ICICI -> SBI (must NOT inflate income/expenses)
+        self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-19",
+                "action_type": "transfer",
+                "from_type": "wallet",
+                "from_id": icici_id,
+                "to_type": "wallet",
+                "to_id": sbi_id,
+                "amount": 15000.0,
+                "note": "Internal transfer",
+            },
+        )
+        # Non-operational CC bill partial repayment ₹1,000 ICICI -> CC (reduces CC billed due to ₹4,000; NOT an expense)
+        self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-19",
+                "action_type": "transfer",
+                "from_type": "wallet",
+                "from_id": icici_id,
+                "to_type": "wallet",
+                "to_id": cc_id,
+                "amount": 1000.0,
+                "note": "Card payment",
+            },
+        )
+        # Investment buy Silver ₹10,000 from ICICI (NOT an expense)
+        self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-19",
+                "action_type": "invest_buy",
+                "asset_type": "Silver",
+                "asset_name": "Silver",
+                "wallet_id": icici_id,
+                "amount": 10000.0,
+                "quantity": 100.0,
+            },
+        )
+        # Isolated Savings & Reserves goal with ₹15,000 (MUST NOT affect Net Worth, Spend Capacity, Cash, or Expenses)
+        res_created = self.client.post(
+            "/api/reserves",
+            json={"name": "Emergency Buffer", "target_amount": 30000.0, "initial_amount": 15000.0},
+        ).json()
+        self.assertAlmostEqual(res_created["current_amount"], 15000.0)
+
+        # Recurring Monthly Bills: one due (₹3,500) + one upcoming (₹2,500)
+        self.client.post(
+            "/api/bills?as_of=2026-12-20",
+            json={"name": "Broadband", "amount": 3500.0, "gen_day": 10, "due_day": 25, "default_wallet_id": sbi_id},
+        )
+        self.client.post(
+            "/api/bills?as_of=2026-12-20",
+            json={"name": "Gym", "amount": 2500.0, "gen_day": 25, "due_day": 28, "default_wallet_id": sbi_id},
+        )
+
+        # 3. Verify rupee-exact reconciliation on 2026-12-20
+        dash = self.client.get("/api/dashboard?as_of=2026-12-20").json()
+        an = self.client.get("/api/analytics?timeframe=this_month&as_of=2026-12-20").json()
+
+        # Operational Dec income = 60,000 (transfers excluded)
+        # Operational Dec expenses (my_share) = 5,000 + 2,000 + 1,000 (split) + 1,200 (liability_only) = 9,200
+        self.assertAlmostEqual(an["kpis"]["period_income"], 60000.0)
+        self.assertAlmostEqual(an["kpis"]["period_expenses"], 9200.0)
+        self.assertAlmostEqual(an["kpis"]["net_savings"], 50800.0)
+        self.assertAlmostEqual(an["kpis"]["savings_rate_pct"], 84.7)
+        self.assertAlmostEqual(an["kpis"]["income_delta_pct"], 20.0)   # 60k vs 50k
+        self.assertAlmostEqual(an["kpis"]["expense_delta_pct"], -8.0)  # 9.2k vs 10k
+
+        # True Net Worth must equal Dashboard exactly (excluding Reserves ₹15,000)
+        self.assertAlmostEqual(an["kpis"]["true_net_worth"], dash["kpis"]["true_net_worth"])
+        self.assertAlmostEqual(an["reserves_snapshot"]["total_reserved"], 15000.0)
+        self.assertAlmostEqual(an["reserves_snapshot"]["overall_pct"], 50.0)
+
+        # Spend Capacity exact formula:
+        # Liquid Cash: 1,10,000 (50k + 60k) - 10k (exp Nov) - 3k (cash split) - 1k (CC pay) - 10k (Silver) = 86,000.0
+        # Wait: ICICI+SBI+Cash balances directly from dashboard!
+        expected_cash = dash["kpis"]["bank_cash_total"]  # 86,000.0
+        expected_cc_billed = dash["kpis"]["billed_card_due"]  # 4,000.0
+        expected_bills = dash["bills_summary"]["total_due_now"] + dash["bills_summary"]["upcoming_total"]  # 6,000.0
+        expected_payables = dash["kpis"]["i_owe"]  # 1,200.0
+        expected_commit = round(expected_cc_billed + expected_bills + expected_payables, 2)
+        expected_safe = round(expected_cash - expected_commit, 2)
+
+        sc = an["spend_capacity"]
+        self.assertAlmostEqual(sc["available_liquid_cash"], expected_cash)
+        self.assertAlmostEqual(sc["cc_billed_due"], expected_cc_billed)
+        self.assertAlmostEqual(sc["recurring_bills_total"], expected_bills)
+        self.assertAlmostEqual(sc["friend_payables"], expected_payables)
+        self.assertAlmostEqual(sc["upcoming_commitments"], expected_commit)
+        self.assertAlmostEqual(sc["safe_to_spend"], expected_safe)
+        # Dec 20..31 = 12 days remaining
+        self.assertEqual(sc["days_remaining_in_month"], 12)
+        self.assertAlmostEqual(sc["daily_spend_allowance"], round(expected_safe / 12.0, 2))
+        self.assertAlmostEqual(sc["daily_burn_rate"], round(9200.0 / 20.0, 2))
+
+        # Credit Utilization: total CC outstanding = (5000 + 2000 - 1000) = 6,000 / 42,000 = 14.3%
+        self.assertAlmostEqual(an["kpis"]["credit_card_outstanding"], 6000.0)
+        self.assertAlmostEqual(an["kpis"]["total_credit_limit"], 42000.0)
+        self.assertAlmostEqual(an["kpis"]["credit_utilization_pct"], 14.3)
+
+        # Verify category breakdown sums to period_expenses (9,200)
+        cat_sum = sum(c["amount"] for c in an["category_breakdown"])
+        self.assertAlmostEqual(cat_sum, 9200.0)
+        self.assertEqual(an["top_expenses"][0]["amount"], 5000.0)
+
+        # Verify all timeframe filters + read-only non-mutation across calls
+        for tf in ("last_month", "last_3m", "last_6m", "this_year", "all_time"):
+            r_tf = self.client.get(f"/api/analytics?timeframe={tf}&as_of=2026-12-20")
+            self.assertEqual(r_tf.status_code, 200)
+            tf_data = r_tf.json()
+            self.assertEqual(tf_data["timeframe"], tf)
+            self.assertAlmostEqual(tf_data["kpis"]["true_net_worth"], dash["kpis"]["true_net_worth"])
+
+        an_all = self.client.get("/api/analytics?timeframe=all_time&as_of=2026-12-20").json()
+        self.assertAlmostEqual(an_all["kpis"]["period_income"], 110000.0)   # 50k + 60k
+        self.assertAlmostEqual(an_all["kpis"]["period_expenses"], 19200.0)  # 10k + 9.2k
+
+        # Final dashboard balances unchanged after analytics reads
+        dash_after = self.client.get("/api/dashboard?as_of=2026-12-20").json()
+        self.assertAlmostEqual(dash_after["kpis"]["true_net_worth"], dash["kpis"]["true_net_worth"])
+        self._assert_accounting_conservation("after read-only Analytics & Insights queries")
 
 
 if __name__ == "__main__":

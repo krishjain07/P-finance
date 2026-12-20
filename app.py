@@ -384,6 +384,14 @@ def api_dashboard(as_of: str | None = None, as_of_dt: str | None = None):
     return db.get_dashboard(as_of_date=_parse_as_of_query(as_of), as_of_dt=_parse_as_of_dt_query(as_of_dt))
 
 
+@app.get("/api/analytics", dependencies=[Depends(require_auth)])
+def api_analytics(timeframe: str = "this_month", as_of: str | None = None):
+    try:
+        return db.get_analytics(timeframe=timeframe, as_of_date=_parse_as_of_query(as_of))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 # ---------------------------------------------------------------------------
 # Transactions
 # ---------------------------------------------------------------------------

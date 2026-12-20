@@ -428,6 +428,10 @@
           <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/></svg>
           <span>Home</span>
         </button>
+        <button data-nav="analytics" class="nav-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
+          <span>Analytics &amp; Insights</span>
+        </button>
         <button data-nav="people" class="nav-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition">
           <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
           <span>People</span>
@@ -836,6 +840,144 @@
           <div id="notifications-list" class="space-y-2.5"></div>
         </section>
 
+        <!-- SCREEN 3E: ANALYTICS & INSIGHTS -->
+        <section id="screen-analytics" class="screen-section hidden space-y-5">
+          <!-- Top Timeframe Bar -->
+          <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div>
+              <div class="flex flex-wrap items-center gap-2">
+                <h3 class="text-base font-bold">Analytics &amp; Financial Insights</h3>
+                <span id="an-timeframe-badge" class="px-2.5 py-0.5 rounded-full glass-pill-active text-[10px] font-bold">This Month</span>
+              </div>
+              <p class="text-xs text-slate-500 dark:text-[#94A3B8] mt-0.5">
+                Read-only cash flow intelligence, Safe-to-Spend gauge &amp; portfolio allocation reconciled to your live ledger.
+              </p>
+            </div>
+            <div id="an-timeframe-filters" class="flex flex-wrap items-center gap-1.5">
+              <button type="button" data-an-timeframe="this_month" class="an-tf-btn px-3 py-1.5 rounded-xl text-xs font-semibold glass-pill-active transition">This Month</button>
+              <button type="button" data-an-timeframe="last_month" class="an-tf-btn px-3 py-1.5 rounded-xl text-xs font-semibold glass-btn-ghost transition">Last Month</button>
+              <button type="button" data-an-timeframe="last_3m" class="an-tf-btn px-3 py-1.5 rounded-xl text-xs font-semibold glass-btn-ghost transition">Last 3 Months</button>
+              <button type="button" data-an-timeframe="last_6m" class="an-tf-btn px-3 py-1.5 rounded-xl text-xs font-semibold glass-btn-ghost transition">Last 6 Months</button>
+              <button type="button" data-an-timeframe="this_year" class="an-tf-btn px-3 py-1.5 rounded-xl text-xs font-semibold glass-btn-ghost transition">This Year</button>
+              <button type="button" data-an-timeframe="all_time" class="an-tf-btn px-3 py-1.5 rounded-xl text-xs font-semibold glass-btn-ghost transition">All Time</button>
+            </div>
+          </div>
+
+          <!-- A. Spend Capacity & Safe-to-Spend Gauge -->
+          <div id="analytics-spend-capacity" class="glass-card p-4 sm:p-5 bg-gradient-to-br from-emerald-500/12 via-sky-500/10 to-transparent border-emerald-400/25"></div>
+
+          <!-- B. Core Financial KPI Strip -->
+          <div id="analytics-kpi-strip" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"></div>
+
+          <!-- F. Smart Computed Insights Strip -->
+          <div>
+            <div class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-[#94A3B8] mb-2">Smart Computed Insights</div>
+            <div id="analytics-insights-strip" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
+          </div>
+
+          <!-- C1. Cash Flow Trend & Daily Spending Rhythm -->
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div class="glass-card p-4">
+              <div class="flex items-center justify-between gap-2 mb-3">
+                <div>
+                  <h4 class="text-sm font-bold">Income vs. Expense Trend</h4>
+                  <span id="an-trend-sub" class="text-[11px] text-slate-500 dark:text-[#94A3B8]">Monthly comparison with Net Cash Flow line</span>
+                </div>
+              </div>
+              <div class="h-60 relative">
+                <canvas id="chart-an-trend"></canvas>
+                <p id="chart-an-trend-empty" class="hidden text-xs text-slate-400 dark:text-[#94A3B8] text-center pt-20">No cash flow transactions recorded in this window.</p>
+              </div>
+            </div>
+
+            <div class="glass-card p-4">
+              <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <div>
+                  <h4 class="text-sm font-bold">Daily Spending Rhythm</h4>
+                  <span class="text-[11px] text-slate-500 dark:text-[#94A3B8]">Peak spending pattern across the selected timeframe</span>
+                </div>
+                <div class="flex items-center gap-1 glass-subcard p-0.5 rounded-xl">
+                  <button type="button" data-an-rhythm="weekday" class="an-rhythm-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold glass-pill-active transition">Weekday</button>
+                  <button type="button" data-an-rhythm="monthday" class="an-rhythm-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold text-slate-500 dark:text-[#94A3B8] transition">Day of Month</button>
+                </div>
+              </div>
+              <div class="h-60 relative">
+                <canvas id="chart-an-rhythm"></canvas>
+                <p id="chart-an-rhythm-empty" class="hidden text-xs text-slate-400 dark:text-[#94A3B8] text-center pt-20">No expenses logged in this timeframe.</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- C2. Expense Breakdown (Donut + Ranked Table) & Top 5 Largest Expenses -->
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            <div class="lg:col-span-7 glass-card p-4 space-y-3">
+              <div class="flex items-center justify-between">
+                <h4 class="text-sm font-bold">Expense Breakdown</h4>
+                <span id="an-cat-total-label" class="text-xs font-semibold text-slate-500 dark:text-[#94A3B8] tabular-nums"></span>
+              </div>
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-4 items-center">
+                <div class="h-56 relative">
+                  <canvas id="chart-an-cat-donut"></canvas>
+                  <p id="chart-an-cat-empty" class="hidden text-xs text-slate-400 dark:text-[#94A3B8] text-center pt-20">No expenses in this period.</p>
+                </div>
+                <div class="max-h-56 overflow-y-auto overflow-x-auto">
+                  <table class="w-full text-left text-xs">
+                    <thead class="text-[10px] uppercase text-slate-500 dark:text-[#94A3B8] border-b border-slate-900/10 dark:border-white/[0.08]">
+                      <tr>
+                        <th class="py-1.5 pr-2">Category</th>
+                        <th class="py-1.5 px-2 text-right">Share</th>
+                        <th class="py-1.5 pl-2 text-right">Spent</th>
+                      </tr>
+                    </thead>
+                    <tbody id="an-cat-tbody"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <div class="lg:col-span-5 glass-card p-4 space-y-3">
+              <div class="flex items-center justify-between">
+                <h4 class="text-sm font-bold">Top 5 Largest Expenses</h4>
+                <span class="text-[11px] text-slate-500 dark:text-[#94A3B8]">My personal share</span>
+              </div>
+              <div id="an-top-expenses" class="space-y-2"></div>
+            </div>
+          </div>
+
+          <!-- D. Investments & Wealth Allocation -->
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            <div class="lg:col-span-5 glass-card p-4">
+              <div class="flex items-center justify-between mb-3">
+                <div>
+                  <h4 class="text-sm font-bold">Wealth &amp; Asset Allocation</h4>
+                  <span class="text-[11px] text-slate-500 dark:text-[#94A3B8]">Liquid Cash, Silver, MF &amp; Stocks, Receivables</span>
+                </div>
+              </div>
+              <div class="h-56 relative">
+                <canvas id="chart-an-wealth"></canvas>
+                <p id="chart-an-wealth-empty" class="hidden text-xs text-slate-400 dark:text-[#94A3B8] text-center pt-20">No positive asset balances yet.</p>
+              </div>
+            </div>
+
+            <div class="lg:col-span-7 glass-card p-4 space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h4 class="text-sm font-bold">Investment Cost vs. Current Value &amp; Return</h4>
+                  <span class="text-[11px] text-slate-500 dark:text-[#94A3B8]">Silver, Mutual Funds &amp; Stocks unrealized P&amp;L</span>
+                </div>
+                <span id="an-inv-total-badge" class="text-xs font-bold tabular-nums"></span>
+              </div>
+              <div id="an-portfolio-summary" class="space-y-2.5"></div>
+            </div>
+          </div>
+
+          <!-- E. Friends Net Exposure & Isolated Reserves Snapshot -->
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            <div class="lg:col-span-7 glass-card p-4 space-y-3" id="an-friends-card"></div>
+            <div class="lg:col-span-5 glass-card p-4 space-y-3" id="an-reserves-card"></div>
+          </div>
+        </section>
+
         <!-- SCREEN 4: HISTORY -->
         <section id="screen-history" class="screen-section hidden space-y-4">
           <div class="glass-card p-3.5 space-y-3">
@@ -1137,10 +1279,14 @@
     </div>
 
     <!-- Mobile Bottom Nav (Base Glass Layer) -->
-    <nav class="md:hidden fixed bottom-0 inset-x-0 z-30 glass-base border-t grid grid-cols-7">
+    <nav class="md:hidden fixed bottom-0 inset-x-0 z-30 glass-base border-t grid grid-cols-8">
       <button data-nav="home" class="nav-btn-mobile flex flex-col items-center justify-center py-2 text-[10px] font-medium">
         <svg class="w-5 h-5 mb-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/></svg>
         <span>Home</span>
+      </button>
+      <button data-nav="analytics" class="nav-btn-mobile flex flex-col items-center justify-center py-2 text-[10px] font-medium">
+        <svg class="w-5 h-5 mb-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
+        <span>Insights</span>
       </button>
       <button data-nav="people" class="nav-btn-mobile flex flex-col items-center justify-center py-2 text-[10px] font-medium">
         <svg class="w-5 h-5 mb-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
@@ -1451,6 +1597,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=23"></script>
+  <script src="/static/app.js?v=24"></script>
 </body>
 </html>

@@ -2023,6 +2023,565 @@ def get_dashboard(
         conn.close()
 
 
+def _shift_ym(year: int, month: int, delta: int) -> tuple[int, int]:
+    idx = (year * 12 + (month - 1)) + delta
+    return idx // 12, (idx % 12) + 1
+
+
+def _ym_bounds(year: int, month: int) -> tuple[date, date]:
+    last_dom = calendar.monthrange(year, month)[1]
+    return date(year, month, 1), date(year, month, last_dom)
+
+
+def _analytics_timeframe_spec(timeframe: str, ref: date) -> dict[str, Any]:
+    tf = (timeframe or "this_month").strip().lower()
+    valid = ("this_month", "last_month", "last_3m", "last_6m", "this_year", "all_time")
+    if tf not in valid:
+        raise ValueError(f"Invalid timeframe '{timeframe}'. Must be one of: {', '.join(valid)}")
+
+    if tf == "this_month":
+        cs, ce = _ym_bounds(ref.year, ref.month)
+        py, pm = _shift_ym(ref.year, ref.month, -1)
+        ps, pe = _ym_bounds(py, pm)
+        label = f"This Month ({ref.strftime('%b %Y')})"
+        prev_label = date(py, pm, 1).strftime("%b %Y")
+        trend_end = (ref.year, ref.month)
+        trend_months = 6
+    elif tf == "last_month":
+        cy, cm = _shift_ym(ref.year, ref.month, -1)
+        cs, ce = _ym_bounds(cy, cm)
+        py, pm = _shift_ym(ref.year, ref.month, -2)
+        ps, pe = _ym_bounds(py, pm)
+        label = f"Last Month ({cs.strftime('%b %Y')})"
+        prev_label = date(py, pm, 1).strftime("%b %Y")
+        trend_end = (cy, cm)
+        trend_months = 6
+    elif tf == "last_3m":
+        sy, sm = _shift_ym(ref.year, ref.month, -2)
+        cs, _ = _ym_bounds(sy, sm)
+        _, ce = _ym_bounds(ref.year, ref.month)
+        psy, psm = _shift_ym(ref.year, ref.month, -5)
+        pey, pem = _shift_ym(ref.year, ref.month, -3)
+        ps, _ = _ym_bounds(psy, psm)
+        _, pe = _ym_bounds(pey, pem)
+        label = f"Last 3 Months ({cs.strftime('%b %Y')} – {ce.strftime('%b %Y')})"
+        prev_label = "Prior 3 Months"
+        trend_end = (ref.year, ref.month)
+        trend_months = 3
+    elif tf == "last_6m":
+        sy, sm = _shift_ym(ref.year, ref.month, -5)
+        cs, _ = _ym_bounds(sy, sm)
+        _, ce = _ym_bounds(ref.year, ref.month)
+        psy, psm = _shift_ym(ref.year, ref.month, -11)
+        pey, pem = _shift_ym(ref.year, ref.month, -6)
+        ps, _ = _ym_bounds(psy, psm)
+        _, pe = _ym_bounds(pey, pem)
+        label = f"Last 6 Months ({cs.strftime('%b %Y')} – {ce.strftime('%b %Y')})"
+        prev_label = "Prior 6 Months"
+        trend_end = (ref.year, ref.month)
+        trend_months = 6
+    elif tf == "this_year":
+        cs, ce = date(ref.year, 1, 1), date(ref.year, 12, 31)
+        ps, pe = date(ref.year - 1, 1, 1), date(ref.year - 1, 12, 31)
+        label = f"This Year ({ref.year})"
+        prev_label = str(ref.year - 1)
+        trend_end = (ref.year, ref.month)
+        trend_months = ref.month
+    else:
+        cs, ce = None, None
+        ps, pe = None, None
+        label = "All Time"
+        prev_label = None
+        trend_end = (ref.year, ref.month)
+        trend_months = 12
+
+    return {
+        "timeframe": tf,
+        "label": label,
+        "prev_label": prev_label,
+        "cur_start": cs.strftime("%Y-%m-%d") if cs else None,
+        "cur_end": ce.strftime("%Y-%m-%d") if ce else None,
+        "prev_start": ps.strftime("%Y-%m-%d") if ps else None,
+        "prev_end": pe.strftime("%Y-%m-%d") if pe else None,
+        "trend_end": trend_end,
+        "trend_months": trend_months,
+    }
+
+
+def _pct_delta(cur: float, prev: float) -> float | None:
+    if prev <= 1e-9:
+        return None
+    return round(((cur - prev) / prev) * 100.0, 1)
+
+
+def get_analytics(
+    timeframe: str = "this_month",
+    as_of_date: date | None = None,
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """
+    Strictly read-only Analytics & Insights engine reconciling to the exact rupee
+    with dashboard KPIs, Spend Capacity, Credit Utilization, Cash Flow, Investments,
+    Friend Net Exposure, and isolated Savings & Reserves snapshot.
+    """
+    ref = as_of_date or _ist_today()
+    spec = _analytics_timeframe_spec(timeframe, ref)
+
+    conn = get_connection(db_path)
+    try:
+        wallet_balances = _compute_wallet_balances(conn)
+        people_balances = _compute_people_balances(conn)
+        holdings = _compute_investments(conn)
+        all_wallet_rows = conn.execute("SELECT * FROM wallets ORDER BY sort_order ASC, id ASC").fetchall()
+        wallet_name_map = {r["id"]: r["name"] for r in all_wallet_rows}
+        people_rows = conn.execute("SELECT id, name, is_archived FROM people ORDER BY name ASC").fetchall()
+        people_name_map = {r["id"]: r["name"] for r in people_rows}
+
+        bank_cash_total = 0.0
+        credit_card_net = 0.0
+        billed_card_due = 0.0
+        unbilled_card_amount = 0.0
+        total_credit_limit = 0.0
+        card_reminders: list[dict[str, Any]] = []
+
+        for r in all_wallet_rows:
+            bal = wallet_balances.get(r["id"], 0.0)
+            if r["wallet_type"] in ("bank", "cash"):
+                bank_cash_total += bal
+            elif r["wallet_type"] == "credit_card":
+                credit_card_net += bal
+                cc = _compute_credit_card_details(conn, r, bal, as_of_date=ref)
+                billed_card_due += cc["billed_due"]
+                unbilled_card_amount += cc["unbilled_amount"]
+                total_credit_limit += float(cc["credit_limit"] or 0.0)
+                if not r["is_archived"] and cc["billed_due"] >= 0.01:
+                    card_reminders.append({"wallet_id": r["id"], "name": r["name"], **cc})
+
+        bank_cash_total = round2(bank_cash_total)
+        credit_card_net = round2(credit_card_net)
+        billed_card_due = round2(billed_card_due)
+        unbilled_card_amount = round2(unbilled_card_amount)
+        credit_card_outstanding = round2(max(0.0, -credit_card_net))
+        total_credit_limit = round2(total_credit_limit)
+        credit_utilization_pct = (
+            round((credit_card_outstanding / total_credit_limit) * 100.0, 1)
+            if total_credit_limit > 0
+            else 0.0
+        )
+
+        owed_to_me = round2(sum(v for v in people_balances.values() if v > 0))
+        i_owe = round2(sum(-v for v in people_balances.values() if v < 0))
+        net_friend_dues = round2(owed_to_me - i_owe)
+
+        total_investment_value = round2(sum(h["current_value"] for h in holdings))
+        total_investment_cost = round2(sum(h["invested_cost"] for h in holdings))
+        true_net_worth = round2(bank_cash_total + credit_card_net + net_friend_dues + total_investment_value)
+
+        bills_overview = _build_recurring_bills_overview(conn, as_of_date=ref)
+        bills_summary = bills_overview["summary"]
+        bills_due_now = round2(bills_summary["total_due_now"])
+        bills_upcoming = round2(bills_summary["upcoming_total"])
+        recurring_commitments = round2(bills_due_now + bills_upcoming)
+
+        # Spend Capacity & Safe-to-Spend Gauge
+        upcoming_commitments = round2(billed_card_due + recurring_commitments + i_owe)
+        spend_capacity = round2(bank_cash_total - upcoming_commitments)
+        days_in_month = calendar.monthrange(ref.year, ref.month)[1]
+        days_remaining_month = max(1, (days_in_month - ref.day) + 1)
+        daily_spend_allowance = round2(max(0.0, spend_capacity) / days_remaining_month)
+        committed_pct_of_cash = (
+            round(min(100.0, (upcoming_commitments / bank_cash_total) * 100.0), 1)
+            if bank_cash_total > 0
+            else (100.0 if upcoming_commitments > 0 else 0.0)
+        )
+
+        # Fetch strictly operational Income & Expense rows (transfers, CC repayments, invest, reserve entries excluded)
+        tx_rows = conn.execute(
+            """
+            SELECT id, date, action_type, amount, my_share, category_name,
+                   wallet_id, paid_by_person_id, borrow_mode, note, is_split
+            FROM transactions
+            WHERE action_type IN ('income', 'expense')
+            ORDER BY date DESC, id DESC
+            """
+        ).fetchall()
+
+        cs, ce = spec["cur_start"], spec["cur_end"]
+        ps, pe = spec["prev_start"], spec["prev_end"]
+        cur_ym = ref.strftime("%Y-%m")
+
+        def _in_range(d_str: str, s: str | None, e: str | None) -> bool:
+            if s and d_str < s:
+                return False
+            if e and d_str > e:
+                return False
+            return True
+
+        period_income = 0.0
+        period_expenses = 0.0
+        prev_income = 0.0
+        prev_expenses = 0.0
+        mtd_expenses = 0.0
+        last_month_ym = "%04d-%02d" % _shift_ym(ref.year, ref.month, -1)
+        last_month_expenses = 0.0
+
+        cat_totals: dict[str, dict[str, Any]] = {}
+        weekday_totals = [0.0] * 7  # 0=Mon .. 6=Sun
+        monthday_totals = [0.0] * 31  # index 0=day 1 .. 30=day 31
+        top_expenses: list[dict[str, Any]] = []
+        monthly_buckets: dict[str, dict[str, float]] = {}
+
+        for r in tx_rows:
+            d_str = str(r["date"])[:10]
+            ym = d_str[:7]
+            atype = r["action_type"]
+            val = float(r["amount"]) if atype == "income" else float(r["my_share"])
+            if val <= 0:
+                continue
+
+            b = monthly_buckets.setdefault(ym, {"income": 0.0, "expense": 0.0})
+            if atype == "income":
+                b["income"] += val
+            else:
+                b["expense"] += val
+
+            if atype == "expense":
+                if ym == cur_ym:
+                    mtd_expenses += val
+                elif ym == last_month_ym:
+                    last_month_expenses += val
+
+            if _in_range(d_str, ps, pe):
+                if atype == "income":
+                    prev_income += val
+                else:
+                    prev_expenses += val
+
+            if _in_range(d_str, cs, ce):
+                if atype == "income":
+                    period_income += val
+                else:
+                    period_expenses += val
+                    cat = (r["category_name"] or "Other").strip() or "Other"
+                    c_entry = cat_totals.setdefault(cat, {"category": cat, "amount": 0.0, "count": 0})
+                    c_entry["amount"] += val
+                    c_entry["count"] += 1
+
+                    try:
+                        d_obj = date.fromisoformat(d_str)
+                        weekday_totals[d_obj.weekday()] += val
+                        monthday_totals[d_obj.day - 1] += val
+                    except ValueError:
+                        pass
+
+                    payer = (
+                        wallet_name_map.get(r["wallet_id"], "")
+                        if r["wallet_id"]
+                        else (f"Paid by {people_name_map.get(r['paid_by_person_id'], 'Friend')}" if r["paid_by_person_id"] else "")
+                    )
+                    top_expenses.append(
+                        {
+                            "id": r["id"],
+                            "date": d_str,
+                            "category": cat,
+                            "amount": round2(val),
+                            "total_tx_amount": round2(float(r["amount"])),
+                            "is_split": bool(r["is_split"]),
+                            "borrow_mode": r["borrow_mode"] or "",
+                            "payer": payer or "—",
+                            "note": r["note"] or "",
+                        }
+                    )
+
+        period_income = round2(period_income)
+        period_expenses = round2(period_expenses)
+        prev_income = round2(prev_income)
+        prev_expenses = round2(prev_expenses)
+        mtd_expenses = round2(mtd_expenses)
+        last_month_expenses = round2(last_month_expenses)
+        net_savings = round2(period_income - period_expenses)
+        savings_rate_pct = (
+            round(((period_income - period_expenses) / period_income) * 100.0, 1)
+            if period_income > 0
+            else None
+        )
+
+        # Burn rate for current month IST
+        days_elapsed = max(1, ref.day)
+        daily_burn_rate = round2(mtd_expenses / days_elapsed)
+        projected_month_end_spend = round2(daily_burn_rate * days_in_month)
+        remaining_projected_spend = round2(max(0.0, projected_month_end_spend - mtd_expenses))
+        projected_month_end_liquid = round2(bank_cash_total - remaining_projected_spend)
+
+        # Monthly trend sequence
+        trend_end_y, trend_end_m = spec["trend_end"]
+        if spec["timeframe"] == "all_time" and monthly_buckets:
+            sorted_yms = sorted(k for k in monthly_buckets.keys() if len(k) == 7)
+            trend_yms = sorted_yms[-12:] if sorted_yms else [cur_ym]
+        else:
+            t_len = max(1, int(spec["trend_months"]))
+            trend_yms = [
+                "%04d-%02d" % _shift_ym(trend_end_y, trend_end_m, -off)
+                for off in range(t_len - 1, -1, -1)
+            ]
+
+        monthly_trend = []
+        for ym in trend_yms:
+            inc = round2(monthly_buckets.get(ym, {}).get("income", 0.0))
+            exp = round2(monthly_buckets.get(ym, {}).get("expense", 0.0))
+            try:
+                y_i, m_i = int(ym[:4]), int(ym[5:7])
+                lbl = date(y_i, m_i, 1).strftime("%b '%y")
+            except Exception:
+                lbl = ym
+            monthly_trend.append(
+                {
+                    "ym": ym,
+                    "label": lbl,
+                    "income": inc,
+                    "expense": exp,
+                    "net_cash_flow": round2(inc - exp),
+                }
+            )
+
+        # Ranked Expense Categories + Share %
+        category_breakdown = []
+        for c in sorted(cat_totals.values(), key=lambda x: (-x["amount"], x["category"])):
+            amt = round2(c["amount"])
+            share = round((amt / period_expenses) * 100.0, 1) if period_expenses > 0 else 0.0
+            category_breakdown.append(
+                {
+                    "category": c["category"],
+                    "amount": amt,
+                    "share_pct": share,
+                    "count": c["count"],
+                }
+            )
+
+        top_expenses.sort(key=lambda x: (-x["amount"], x["date"], -x["id"]))
+        top_expenses = top_expenses[:5]
+
+        weekday_labels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+        by_weekday = [
+            {"label": weekday_labels[i], "amount": round2(weekday_totals[i])}
+            for i in range(7)
+        ]
+        by_month_day = [
+            {"day": i + 1, "label": str(i + 1), "amount": round2(monthday_totals[i])}
+            for i in range(31)
+        ]
+
+        # Portfolio & Wealth Breakdown
+        silver_holdings = [h for h in holdings if h["asset_type"] == "Silver"]
+        mf_holdings = [h for h in holdings if h["asset_type"] == "Mutual Fund"]
+        stock_holdings = [h for h in holdings if h["asset_type"] == "Stock"]
+
+        asset_type_summary = []
+        for tname, group in (("Silver", silver_holdings), ("Mutual Fund", mf_holdings), ("Stock", stock_holdings)):
+            cost = round2(sum(h["invested_cost"] for h in group))
+            val = round2(sum(h["current_value"] for h in group))
+            pnl = round2(val - cost)
+            pnl_pct = round((pnl / cost) * 100.0, 1) if cost > 0 else 0.0
+            asset_type_summary.append(
+                {
+                    "asset_type": tname,
+                    "invested_cost": cost,
+                    "current_value": val,
+                    "unrealized_pnl": pnl,
+                    "unrealized_pnl_pct": pnl_pct,
+                    "holdings_count": len([h for h in group if h["quantity"] > 0]),
+                }
+            )
+
+        wealth_allocation = [
+            {"label": "Bank & Cash", "value": round2(max(0.0, bank_cash_total))},
+            {"label": "Silver", "value": round2(sum(h["current_value"] for h in silver_holdings))},
+            {"label": "MF & Stocks", "value": round2(sum(h["current_value"] for h in mf_holdings + stock_holdings))},
+            {"label": "Friend Receivables", "value": owed_to_me},
+        ]
+
+        # Friends Exposure
+        open_friends = []
+        for p in people_rows:
+            bal = round2(people_balances.get(p["id"], 0.0))
+            if abs(bal) >= 0.01:
+                open_friends.append({"id": p["id"], "name": p["name"], "balance": bal})
+        open_friends.sort(key=lambda x: (-abs(x["balance"]), x["name"]))
+
+        # Isolated Savings & Reserves Snapshot
+        reserves_list = _list_reserves_summary(conn)
+        reserves_total = round2(sum(r["current_amount"] for r in reserves_list))
+        reserves_target = round2(sum(r["target_amount"] for r in reserves_list if r["target_amount"] > 0))
+        reserves_pct = round((reserves_total / reserves_target) * 100.0, 1) if reserves_target > 0 else 0.0
+
+        # Smart Computed Insights
+        insights: list[dict[str, str]] = []
+        if category_breakdown:
+            top_cat = category_breakdown[0]
+            insights.append(
+                {
+                    "tone": "cyan",
+                    "title": "Top Spend Category",
+                    "text": f"{top_cat['category']} accounts for {top_cat['share_pct']:.1f}% (₹{top_cat['amount']:,.2f}) of spending in {spec['label']}.",
+                }
+            )
+        else:
+            insights.append(
+                {
+                    "tone": "neutral",
+                    "title": "Top Spend Category",
+                    "text": f"No expenses logged yet in {spec['label']}.",
+                }
+            )
+
+        mom_delta = _pct_delta(mtd_expenses, last_month_expenses)
+        if mom_delta is not None:
+            direction = "higher" if mom_delta > 0 else "lower" if mom_delta < 0 else "flat"
+            sign = "+" if mom_delta > 0 else ""
+            insights.append(
+                {
+                    "tone": "rose" if mom_delta > 10 else "emerald" if mom_delta <= 0 else "amber",
+                    "title": "Month-over-Month Spend",
+                    "text": f"This month's spend (₹{mtd_expenses:,.2f}) is {sign}{mom_delta:.1f}% ({direction}) vs last month (₹{last_month_expenses:,.2f}).",
+                }
+            )
+        else:
+            insights.append(
+                {
+                    "tone": "cyan",
+                    "title": "Monthly Baseline",
+                    "text": f"Month-to-date expenses total ₹{mtd_expenses:,.2f} (no expenses recorded in {last_month_ym}).",
+                }
+            )
+
+        insights.append(
+            {
+                "tone": "emerald" if projected_month_end_liquid >= 0 else "rose",
+                "title": "Projected Month-End",
+                "text": f"At ₹{daily_burn_rate:,.2f}/day burn rate, full-month spend projects to ₹{projected_month_end_spend:,.2f} (projected liquid balance ₹{projected_month_end_liquid:,.2f}).",
+            }
+        )
+
+        # Next upcoming CC due or Recurring Bill due
+        due_events: list[tuple[int, str]] = []
+        for cr in card_reminders:
+            dleft = int(cr["days_until_due"])
+            if dleft < 0:
+                due_events.append((dleft, f"{cr['name']} billed due ₹{cr['billed_due']:,.2f} is overdue by {-dleft} day(s)."))
+            elif dleft == 0:
+                due_events.append((0, f"{cr['name']} billed due ₹{cr['billed_due']:,.2f} is due TODAY ({cr['due_date']})."))
+            else:
+                due_events.append((dleft, f"{dleft} day(s) left until {cr['name']} billed due ₹{cr['billed_due']:,.2f} ({cr['due_date']})."))
+        for b in bills_overview["bills"]:
+            if b["status"] in ("overdue", "due", "upcoming"):
+                try:
+                    dleft = (date.fromisoformat(b["due_date"]) - ref).days
+                except Exception:
+                    continue
+                if dleft < 0:
+                    due_events.append((dleft, f"Recurring bill '{b['name']}' (₹{b['amount']:,.2f}) is overdue by {-dleft} day(s)."))
+                elif dleft == 0:
+                    due_events.append((0, f"Recurring bill '{b['name']}' (₹{b['amount']:,.2f}) is due TODAY ({b['due_date']})."))
+                else:
+                    due_events.append((dleft, f"{dleft} day(s) until recurring bill '{b['name']}' (₹{b['amount']:,.2f}) due {b['due_date']}."))
+
+        if due_events:
+            due_events.sort(key=lambda x: x[0])
+            nearest_days, nearest_msg = due_events[0]
+            insights.append(
+                {
+                    "tone": "rose" if nearest_days <= 2 else "amber" if nearest_days <= 7 else "cyan",
+                    "title": "Next Payment Countdown",
+                    "text": nearest_msg,
+                }
+            )
+        else:
+            insights.append(
+                {
+                    "tone": "emerald",
+                    "title": "Dues Clear",
+                    "text": "No pending credit card billed dues or active recurring bills for this cycle.",
+                }
+            )
+
+        total_inv_pnl = round2(total_investment_value - total_investment_cost)
+        total_inv_pnl_pct = round((total_inv_pnl / total_investment_cost) * 100.0, 1) if total_investment_cost > 0 else 0.0
+
+        return {
+            "as_of_date": ref.strftime("%Y-%m-%d"),
+            "timeframe": spec["timeframe"],
+            "timeframe_label": spec["label"],
+            "prev_label": spec["prev_label"],
+            "spend_capacity": {
+                "available_liquid_cash": bank_cash_total,
+                "cc_billed_due": billed_card_due,
+                "cc_unbilled_amount": unbilled_card_amount,
+                "bills_due_now": bills_due_now,
+                "bills_upcoming": bills_upcoming,
+                "recurring_bills_total": recurring_commitments,
+                "friend_payables": i_owe,
+                "upcoming_commitments": upcoming_commitments,
+                "safe_to_spend": spend_capacity,
+                "days_remaining_in_month": days_remaining_month,
+                "daily_spend_allowance": daily_spend_allowance,
+                "committed_pct_of_cash": committed_pct_of_cash,
+                "mtd_expenses": mtd_expenses,
+                "days_elapsed_in_month": days_elapsed,
+                "daily_burn_rate": daily_burn_rate,
+                "projected_month_end_spend": projected_month_end_spend,
+                "projected_month_end_liquid": projected_month_end_liquid,
+            },
+            "kpis": {
+                "true_net_worth": true_net_worth,
+                "bank_cash_total": bank_cash_total,
+                "total_investment_value": total_investment_value,
+                "total_investment_cost": total_investment_cost,
+                "total_investment_pnl": total_inv_pnl,
+                "total_investment_pnl_pct": total_inv_pnl_pct,
+                "credit_card_outstanding": credit_card_outstanding,
+                "total_credit_limit": total_credit_limit,
+                "credit_utilization_pct": credit_utilization_pct,
+                "period_income": period_income,
+                "period_expenses": period_expenses,
+                "net_savings": net_savings,
+                "savings_rate_pct": savings_rate_pct,
+                "prev_income": prev_income if spec["prev_label"] else None,
+                "prev_expenses": prev_expenses if spec["prev_label"] else None,
+                "income_delta_pct": _pct_delta(period_income, prev_income) if spec["prev_label"] else None,
+                "expense_delta_pct": _pct_delta(period_expenses, prev_expenses) if spec["prev_label"] else None,
+            },
+            "monthly_trend": monthly_trend,
+            "category_breakdown": category_breakdown,
+            "top_expenses": top_expenses,
+            "spending_rhythm": {
+                "by_weekday": by_weekday,
+                "by_month_day": by_month_day,
+            },
+            "portfolio": {
+                "wealth_allocation": wealth_allocation,
+                "by_asset_type": asset_type_summary,
+                "holdings": holdings,
+            },
+            "friends_exposure": {
+                "owed_to_me": owed_to_me,
+                "i_owe": i_owe,
+                "net_position": net_friend_dues,
+                "open_balances": open_friends[:8],
+                "open_count": len(open_friends),
+            },
+            "reserves_snapshot": {
+                "total_reserved": reserves_total,
+                "total_target": reserves_target,
+                "overall_pct": reserves_pct,
+                "goal_count": len(reserves_list),
+                "excluded_note": "Excluded from Net Worth, Income/Expense sums & Spend Capacity.",
+            },
+            "insights": insights,
+        }
+    finally:
+        conn.close()
+
+
 def get_meta(db_path: str | Path | None = None) -> dict[str, Any]:
     """Return active dropdowns, groups, categories, assets, and settings for frontend hydration."""
     conn = get_connection(db_path)

@@ -18,7 +18,11 @@
     notifications: null,
     notifFilter: 'all',
     transactions: [],
-    charts: { allocation: null, expenses: null },
+    charts: { allocation: null, expenses: null, anTrend: null, anRhythm: null, anCatDonut: null, anWealth: null },
+    analyticsTimeframe: 'this_month',
+    analyticsRhythm: 'weekday',
+    analyticsCache: {},
+    analyticsData: null,
     theme: localStorage.getItem('pf_theme') || 'dark',
     privacyBlur: localStorage.getItem('pf_privacy_blur') === '1',
     userId: 'admin',
@@ -132,6 +136,7 @@
         : 'theme-opt-btn py-2 px-3 rounded-xl text-xs font-semibold glass-btn-ghost transition';
     });
     if (state.dashboard) renderCharts();
+    if (state.analyticsData && state.currentScreen === 'analytics') renderAnalyticsScreen();
   }
 
   function applyPrivacyBlur(enabled) {
@@ -261,6 +266,7 @@
   // -------------------------------------------------------------------------
   const SCREEN_TITLES = {
     home: 'Home & Quick Add',
+    analytics: 'Analytics & Insights',
     people: 'People & Friend Dues',
     investments: 'Investments Portfolio',
     reserves: 'Savings & Reserves',
@@ -292,6 +298,7 @@
         : 'nav-btn-mobile flex flex-col items-center justify-center py-2 text-[11px] font-medium text-slate-500 dark:text-[#94A3B8]';
     });
 
+    if (screen === 'analytics') loadAnalyticsScreen(state.analyticsTimeframe);
     if (screen === 'history') loadHistory();
     if (screen === 'people') renderPeopleScreen();
     if (screen === 'investments') renderInvestmentsScreen();
@@ -361,6 +368,7 @@
     state.bills = bills;
     state.autopays = autopays;
     state.notifications = notifications;
+    state.analyticsCache = {};
 
     const unread = Number(notifications?.unread_count ?? dashboard?.unread_notifications ?? 0);
     [$('#nav-notif-badge'), $('#header-notif-badge')].forEach((badge) => {
@@ -388,6 +396,9 @@
     renderNotificationsScreen();
     renderSettingsScreen();
     populateHistoryFilters();
+    if (state.currentScreen === 'analytics') {
+      await loadAnalyticsScreen(state.analyticsTimeframe, { force: true });
+    }
     if (state.currentScreen === 'history') {
       await loadHistory();
     }
@@ -3849,6 +3860,606 @@
     cSel.value = prevC;
   }
 
+  // -------------------------------------------------------------------------
+  // SCREEN 3E: ANALYTICS & INSIGHTS
+  // -------------------------------------------------------------------------
+  function _anDestroyChart(key) {
+    if (state.charts[key]) {
+      state.charts[key].destroy();
+      state.charts[key] = null;
+    }
+  }
+
+  function _anChartTheme() {
+    const isDark = document.documentElement.classList.contains('dark');
+    const textColor = isDark ? '#94A3B8' : '#334155';
+    const gridColor = isDark ? 'rgba(255, 255, 255, 0.07)' : 'rgba(15, 23, 42, 0.08)';
+    return {
+      isDark,
+      textColor,
+      gridColor,
+      tooltip: {
+        backgroundColor: isDark ? 'rgba(15, 23, 42, 0.90)' : 'rgba(255, 255, 255, 0.95)',
+        titleColor: isDark ? '#F8FAFC' : '#0F172A',
+        bodyColor: isDark ? '#CBD5E1' : '#334155',
+        borderColor: isDark ? 'rgba(255, 255, 255, 0.22)' : 'rgba(15, 23, 42, 0.14)',
+        borderWidth: 1,
+        padding: 10,
+        cornerRadius: 12,
+        displayColors: true,
+      },
+    };
+  }
+
+  function _anDeltaBadge(delta, invertGood = false) {
+    if (delta === null || delta === undefined || Number.isNaN(Number(delta))) {
+      return '<span class="text-[10px] text-slate-400 dark:text-[#94A3B8]">No prior period baseline</span>';
+    }
+    const v = Number(delta);
+    const sign = v > 0 ? '+' : '';
+    const isGood = invertGood ? v <= 0 : v >= 0;
+    const cls = isGood
+      ? 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border-emerald-500/30'
+      : 'bg-rose-500/15 text-rose-700 dark:text-[#F43F5E] border-rose-500/30';
+    return `<span class="inline-flex items-center px-1.5 py-0.5 rounded-full border text-[10px] font-bold tabular-nums ${cls}">${sign}${v.toFixed(1)}% vs prior</span>`;
+  }
+
+  async function loadAnalyticsScreen(timeframe = state.analyticsTimeframe, opts = {}) {
+    const tf = timeframe || 'this_month';
+    state.analyticsTimeframe = tf;
+    $$('.an-tf-btn').forEach((btn) => {
+      const active = btn.dataset.anTimeframe === tf;
+      btn.className = active
+        ? 'an-tf-btn px-3 py-1.5 rounded-xl text-xs font-semibold glass-pill-active transition'
+        : 'an-tf-btn px-3 py-1.5 rounded-xl text-xs font-semibold glass-btn-ghost transition';
+    });
+    if (!opts.force && state.analyticsCache[tf]) {
+      state.analyticsData = state.analyticsCache[tf];
+      renderAnalyticsScreen();
+      return;
+    }
+    try {
+      const data = await api(`/api/analytics?timeframe=${encodeURIComponent(tf)}`);
+      state.analyticsCache[tf] = data;
+      state.analyticsData = data;
+      renderAnalyticsScreen();
+    } catch (err) {
+      if (err && err.message === 'Authentication required') return;
+      showToast(err?.message || 'Failed to load analytics', 'error');
+    }
+  }
+
+  function renderAnalyticsCharts() {
+    if (typeof Chart === 'undefined' || !state.analyticsData) return;
+    const d = state.analyticsData;
+    const th = _anChartTheme();
+    const tickFont = { size: 11, family: 'Inter, system-ui, sans-serif' };
+    const inrFmt = (v) => '₹' + Number(v || 0).toLocaleString('en-IN');
+
+    // 1. Income vs Expense Trend + Net Cash Flow Line
+    const trend = d.monthly_trend || [];
+    const trendCanvas = $('#chart-an-trend');
+    const trendEmpty = $('#chart-an-trend-empty');
+    _anDestroyChart('anTrend');
+    const hasTrendData = trend.some((m) => m.income > 0 || m.expense > 0);
+    if (!hasTrendData) {
+      trendCanvas.classList.add('hidden');
+      trendEmpty.classList.remove('hidden');
+    } else {
+      trendCanvas.classList.remove('hidden');
+      trendEmpty.classList.add('hidden');
+      state.charts.anTrend = new Chart(trendCanvas, {
+        type: 'bar',
+        data: {
+          labels: trend.map((m) => m.label),
+          datasets: [
+            {
+              label: 'Income (₹)',
+              data: trend.map((m) => m.income),
+              backgroundColor: 'rgba(16, 185, 129, 0.72)',
+              borderColor: '#10B981',
+              borderWidth: 1,
+              borderRadius: 6,
+              order: 2,
+            },
+            {
+              label: 'Expenses (₹)',
+              data: trend.map((m) => m.expense),
+              backgroundColor: 'rgba(244, 63, 94, 0.72)',
+              borderColor: '#F43F5E',
+              borderWidth: 1,
+              borderRadius: 6,
+              order: 2,
+            },
+            {
+              type: 'line',
+              label: 'Net Cash Flow (₹)',
+              data: trend.map((m) => m.net_cash_flow),
+              borderColor: '#38BDF8',
+              backgroundColor: 'rgba(56, 189, 248, 0.18)',
+              borderWidth: 2.2,
+              pointRadius: 3.5,
+              pointBackgroundColor: '#38BDF8',
+              tension: 0.3,
+              order: 1,
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: 'index', intersect: false },
+          plugins: {
+            tooltip: {
+              ...th.tooltip,
+              callbacks: {
+                label: (ctx) => `${ctx.dataset.label}: ${inrFmt(ctx.parsed.y)}`,
+              },
+            },
+            legend: { position: 'bottom', labels: { color: th.textColor, boxWidth: 11, padding: 12, font: tickFont } },
+          },
+          scales: {
+            x: { ticks: { color: th.textColor, font: tickFont }, grid: { display: false }, border: { display: false } },
+            y: {
+              ticks: { color: th.textColor, font: tickFont, callback: (v) => inrFmt(v) },
+              grid: { color: th.gridColor },
+              border: { display: false, dash: [4, 4] },
+            },
+          },
+        },
+      });
+    }
+
+    // 2. Daily Spending Rhythm (Weekday vs Day of Month)
+    const rhythmArr = state.analyticsRhythm === 'monthday'
+      ? (d.spending_rhythm?.by_month_day || [])
+      : (d.spending_rhythm?.by_weekday || []);
+    const rhythmCanvas = $('#chart-an-rhythm');
+    const rhythmEmpty = $('#chart-an-rhythm-empty');
+    _anDestroyChart('anRhythm');
+    if (!rhythmArr.some((x) => x.amount > 0)) {
+      rhythmCanvas.classList.add('hidden');
+      rhythmEmpty.classList.remove('hidden');
+    } else {
+      rhythmCanvas.classList.remove('hidden');
+      rhythmEmpty.classList.add('hidden');
+      const maxR = Math.max(...rhythmArr.map((x) => x.amount), 0);
+      state.charts.anRhythm = new Chart(rhythmCanvas, {
+        type: 'bar',
+        data: {
+          labels: rhythmArr.map((x) => x.label),
+          datasets: [
+            {
+              label: 'Spend (₹)',
+              data: rhythmArr.map((x) => x.amount),
+              backgroundColor: rhythmArr.map((x) =>
+                x.amount > 0 && x.amount === maxR ? 'rgba(244, 63, 94, 0.85)' : 'rgba(56, 189, 248, 0.68)'
+              ),
+              borderColor: rhythmArr.map((x) => (x.amount > 0 && x.amount === maxR ? '#F43F5E' : '#38BDF8')),
+              borderWidth: 1,
+              borderRadius: 6,
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              ...th.tooltip,
+              callbacks: {
+                title: (items) =>
+                  state.analyticsRhythm === 'monthday' ? `Day ${items[0].label} of Month` : items[0].label,
+                label: (ctx) => `Spent: ${inrFmt(ctx.parsed.y)}`,
+              },
+            },
+          },
+          scales: {
+            x: {
+              ticks: { color: th.textColor, font: { size: state.analyticsRhythm === 'monthday' ? 9 : 11 } },
+              grid: { display: false },
+              border: { display: false },
+            },
+            y: {
+              ticks: { color: th.textColor, font: tickFont, callback: (v) => inrFmt(v) },
+              grid: { color: th.gridColor },
+              border: { display: false, dash: [4, 4] },
+            },
+          },
+        },
+      });
+    }
+
+    // 3. Category Expense Donut
+    const cats = (d.category_breakdown || []).filter((c) => c.amount > 0);
+    const catCanvas = $('#chart-an-cat-donut');
+    const catEmpty = $('#chart-an-cat-empty');
+    _anDestroyChart('anCatDonut');
+    if (!cats.length) {
+      catCanvas.classList.add('hidden');
+      catEmpty.classList.remove('hidden');
+    } else {
+      catCanvas.classList.remove('hidden');
+      catEmpty.classList.add('hidden');
+      const palette = ['#38BDF8', '#10B981', '#F43F5E', '#CBD5E1', '#F59E0B', '#A78BFA', '#2DD4BF', '#FB7185'];
+      state.charts.anCatDonut = new Chart(catCanvas, {
+        type: 'doughnut',
+        data: {
+          labels: cats.map((c) => c.category),
+          datasets: [
+            {
+              data: cats.map((c) => c.amount),
+              backgroundColor: cats.map((_, idx) => palette[idx % palette.length]),
+              borderColor: th.isDark ? 'rgba(8, 11, 16, 0.7)' : 'rgba(255, 255, 255, 0.85)',
+              borderWidth: 2,
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          cutout: '64%',
+          plugins: {
+            tooltip: {
+              ...th.tooltip,
+              callbacks: {
+                label: (ctx) => {
+                  const row = cats[ctx.dataIndex];
+                  return `${row.category}: ${inrFmt(row.amount)} (${row.share_pct}%)`;
+                },
+              },
+            },
+            legend: { position: 'bottom', labels: { color: th.textColor, boxWidth: 10, padding: 10, font: { size: 10 } } },
+          },
+        },
+      });
+    }
+
+    // 4. Wealth & Asset Allocation Donut
+    const wealth = (d.portfolio?.wealth_allocation || []).filter((w) => w.value > 0);
+    const wCanvas = $('#chart-an-wealth');
+    const wEmpty = $('#chart-an-wealth-empty');
+    _anDestroyChart('anWealth');
+    if (!wealth.length) {
+      wCanvas.classList.add('hidden');
+      wEmpty.classList.remove('hidden');
+    } else {
+      wCanvas.classList.remove('hidden');
+      wEmpty.classList.add('hidden');
+      const wColors = { 'Bank & Cash': '#38BDF8', Silver: '#CBD5E1', 'MF & Stocks': '#10B981', 'Friend Receivables': '#F59E0B' };
+      state.charts.anWealth = new Chart(wCanvas, {
+        type: 'doughnut',
+        data: {
+          labels: wealth.map((w) => w.label),
+          datasets: [
+            {
+              data: wealth.map((w) => w.value),
+              backgroundColor: wealth.map((w, idx) => wColors[w.label] || ['#38BDF8', '#CBD5E1', '#10B981', '#F43F5E'][idx % 4]),
+              borderColor: th.isDark ? 'rgba(8, 11, 16, 0.7)' : 'rgba(255, 255, 255, 0.85)',
+              borderWidth: 2,
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          cutout: '64%',
+          plugins: {
+            tooltip: {
+              ...th.tooltip,
+              callbacks: { label: (ctx) => `${ctx.label}: ${inrFmt(ctx.parsed)}` },
+            },
+            legend: { position: 'bottom', labels: { color: th.textColor, boxWidth: 11, padding: 12, font: tickFont } },
+          },
+        },
+      });
+    }
+  }
+
+  function renderAnalyticsScreen() {
+    const d = state.analyticsData;
+    if (!d) return;
+
+    $('#an-timeframe-badge').textContent = d.timeframe_label || 'This Month';
+
+    // Module A: Spend Capacity & Safe-to-Spend Gauge
+    const sc = d.spend_capacity || {};
+    const safePos = Number(sc.safe_to_spend || 0) >= 0;
+    const commitPct = Math.max(0, Math.min(100, Number(sc.committed_pct_of_cash || 0)));
+    const safePct = Math.max(0, Math.round((100 - commitPct) * 10) / 10);
+    const barCommitCls = commitPct >= 90 ? 'bg-[#F43F5E]' : commitPct >= 65 ? 'bg-amber-400' : 'bg-[#38BDF8]';
+
+    $('#analytics-spend-capacity').innerHTML = `
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
+        <div class="lg:col-span-5 space-y-1.5">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-[#10B981]">Safe-to-Spend / Spend Capacity</span>
+            <span class="text-[10px] px-2 py-0.5 rounded-full glass-subcard text-slate-600 dark:text-[#94A3B8]">As of ${esc(d.as_of_date)} (IST)</span>
+          </div>
+          <div class="text-2xl sm:text-3xl font-extrabold tabular-nums">
+            ${moneySpan(sc.safe_to_spend, safePos ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]', true)}
+          </div>
+          <div class="text-xs text-slate-600 dark:text-[#94A3B8] tabular-nums" title="Available Liquid Cash − (Credit Card Billed Due + Due/Upcoming Recurring Bills + Friend Payables)">
+            Formula: Liquid Cash (${moneySpan(sc.available_liquid_cash)}) − Commitments (${moneySpan(sc.upcoming_commitments)})
+          </div>
+          <div class="flex flex-wrap items-center gap-3 pt-1 text-xs">
+            <div class="glass-subcard px-3 py-1.5 rounded-xl">
+              <span class="text-slate-500 dark:text-[#94A3B8]">Daily Allowance:</span>
+              <span class="font-bold ml-1 tabular-nums">${moneySpan(sc.daily_spend_allowance, 'text-sky-600 dark:text-[#38BDF8]')}/day</span>
+              <span class="text-[10px] text-slate-400 dark:text-[#94A3B8] ml-1">(${sc.days_remaining_in_month}d left)</span>
+            </div>
+            <div class="glass-subcard px-3 py-1.5 rounded-xl">
+              <span class="text-slate-500 dark:text-[#94A3B8]">MTD Burn Rate:</span>
+              <span class="font-bold ml-1 tabular-nums">${moneySpan(sc.daily_burn_rate)}/day</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="lg:col-span-7 space-y-3">
+          <div>
+            <div class="flex items-center justify-between text-xs mb-1.5 tabular-nums">
+              <span class="font-semibold text-slate-700 dark:text-slate-200">Committed Funds: ${commitPct.toFixed(1)}% (${moneySpan(sc.upcoming_commitments)})</span>
+              <span class="font-semibold ${safePos ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]'}">Free Buffer: ${safePct.toFixed(1)}%</span>
+            </div>
+            <div class="w-full h-3 rounded-full bg-slate-900/10 dark:bg-white/10 overflow-hidden flex">
+              <div class="h-full ${barCommitCls} transition-all" style="width:${commitPct}%"></div>
+              <div class="h-full bg-[#10B981]/80 transition-all" style="width:${safePct}%"></div>
+            </div>
+          </div>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+            <div class="glass-subcard p-2.5 rounded-xl">
+              <div class="text-[10px] text-slate-500 dark:text-[#94A3B8]">Available Liquid Cash</div>
+              <div class="font-bold mt-0.5 tabular-nums">${moneySpan(sc.available_liquid_cash, 'text-sky-600 dark:text-[#38BDF8]')}</div>
+              <div class="text-[10px] text-slate-400 dark:text-[#94A3B8]">Banks + Cash</div>
+            </div>
+            <div class="glass-subcard p-2.5 rounded-xl">
+              <div class="text-[10px] text-slate-500 dark:text-[#94A3B8]">CC Billed Due</div>
+              <div class="font-bold mt-0.5 tabular-nums">${moneySpan(sc.cc_billed_due, sc.cc_billed_due > 0 ? 'text-rose-600 dark:text-[#F43F5E]' : '')}</div>
+              <div class="text-[10px] text-slate-400 dark:text-[#94A3B8]">Unbilled: ${moneySpan(sc.cc_unbilled_amount)}</div>
+            </div>
+            <div class="glass-subcard p-2.5 rounded-xl">
+              <div class="text-[10px] text-slate-500 dark:text-[#94A3B8]">Recurring Bills</div>
+              <div class="font-bold mt-0.5 tabular-nums">${moneySpan(sc.recurring_bills_total, sc.recurring_bills_total > 0 ? 'text-amber-600 dark:text-amber-300' : '')}</div>
+              <div class="text-[10px] text-slate-400 dark:text-[#94A3B8]">Due + Upcoming</div>
+            </div>
+            <div class="glass-subcard p-2.5 rounded-xl">
+              <div class="text-[10px] text-slate-500 dark:text-[#94A3B8]">Friend Payables</div>
+              <div class="font-bold mt-0.5 tabular-nums">${moneySpan(sc.friend_payables, sc.friend_payables > 0 ? 'text-rose-600 dark:text-[#F43F5E]' : '')}</div>
+              <div class="text-[10px] text-slate-400 dark:text-[#94A3B8]">Proj. Mo Spend: ${moneySpan(sc.projected_month_end_spend)}</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    // Module B: Core Financial KPI Strip
+    const k = d.kpis || {};
+    const savRate = k.savings_rate_pct;
+    const savCls = savRate === null ? 'text-slate-400 dark:text-[#94A3B8]' : savRate >= 20 ? 'text-emerald-600 dark:text-[#10B981]' : savRate >= 0 ? 'text-sky-600 dark:text-[#38BDF8]' : 'text-rose-600 dark:text-[#F43F5E]';
+    const util = Number(k.credit_utilization_pct || 0);
+    const utilCls = util < 30 ? 'text-emerald-600 dark:text-[#10B981]' : util <= 70 ? 'text-amber-600 dark:text-amber-400' : 'text-rose-600 dark:text-[#F43F5E]';
+    const utilBand = k.total_credit_limit > 0 ? (util < 30 ? 'Healthy (<30%)' : util <= 70 ? 'Moderate (30–70%)' : 'High (>70%)') : 'No credit limit set';
+
+    $('#analytics-kpi-strip').innerHTML = `
+      <div class="glass-card p-3.5 space-y-1">
+        <div class="text-[11px] font-medium text-slate-500 dark:text-[#94A3B8]">Total Net Worth</div>
+        <div class="text-lg font-bold tabular-nums">${moneySpan(k.true_net_worth, k.true_net_worth >= 0 ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]')}</div>
+        <div class="text-[10px] text-slate-400 dark:text-[#94A3B8]">Cash + Invest + Net Friends − Card</div>
+      </div>
+      <div class="glass-card p-3.5 space-y-1">
+        <div class="text-[11px] font-medium text-slate-500 dark:text-[#94A3B8]">Net Savings Rate (${esc(d.timeframe_label)})</div>
+        <div class="text-lg font-bold tabular-nums ${savCls}">${savRate === null ? '—' : `${savRate.toFixed(1)}%`}</div>
+        <div class="text-[10px] text-slate-400 dark:text-[#94A3B8] tabular-nums">
+          ${k.period_income > 0 ? `Net Saved: ${moneySpan(k.net_savings, k.net_savings >= 0 ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]', true)}` : 'No income recorded in period'}
+        </div>
+      </div>
+      <div class="glass-card p-3.5 space-y-1.5">
+        <div class="text-[11px] font-medium text-slate-500 dark:text-[#94A3B8]">Income vs. Expenses</div>
+        <div class="flex items-center justify-between text-xs tabular-nums">
+          <span>In: ${moneySpan(k.period_income, 'font-bold text-emerald-600 dark:text-[#10B981]')}</span>
+          ${_anDeltaBadge(k.income_delta_pct, false)}
+        </div>
+        <div class="flex items-center justify-between text-xs tabular-nums">
+          <span>Out: ${moneySpan(k.period_expenses, 'font-bold text-rose-600 dark:text-[#F43F5E]')}</span>
+          ${_anDeltaBadge(k.expense_delta_pct, true)}
+        </div>
+      </div>
+      <div class="glass-card p-3.5 space-y-1">
+        <div class="text-[11px] font-medium text-slate-500 dark:text-[#94A3B8]">Credit Utilization Ratio</div>
+        <div class="text-lg font-bold tabular-nums ${utilCls}">${k.total_credit_limit > 0 ? `${util.toFixed(1)}%` : '0.0%'}</div>
+        <div class="text-[10px] text-slate-400 dark:text-[#94A3B8] tabular-nums">
+          ${esc(utilBand)} • ${moneySpan(k.credit_card_outstanding)} / ${moneySpan(k.total_credit_limit)}
+        </div>
+      </div>
+    `;
+
+    // Module F: Smart Computed Insights Strip
+    const toneBorder = {
+      emerald: 'border-emerald-400/35 bg-emerald-500/8',
+      cyan: 'border-sky-400/35 bg-sky-500/8',
+      rose: 'border-rose-400/35 bg-rose-500/8',
+      amber: 'border-amber-400/35 bg-amber-500/8',
+      neutral: 'border-white/10',
+    };
+    $('#analytics-insights-strip').innerHTML = (d.insights || [])
+      .map(
+        (ins) => `
+        <div class="glass-card p-3.5 ${toneBorder[ins.tone] || ''}">
+          <div class="text-xs font-bold">${esc(ins.title)}</div>
+          <div class="text-xs text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">${esc(ins.text)}</div>
+        </div>`
+      )
+      .join('');
+
+    // Module C2: Ranked Category Table & Top 5 Expenses
+    $('#an-cat-total-label').textContent = `Total: ${fmtINR(k.period_expenses || 0)}`;
+    const cats = d.category_breakdown || [];
+    $('#an-cat-tbody').innerHTML = cats.length
+      ? cats
+          .map(
+            (c) => `
+          <tr class="border-b border-slate-900/5 dark:border-white/[0.06] hover:bg-white/[0.04]">
+            <td class="py-1.5 pr-2 font-medium truncate max-w-[120px]">${esc(c.category)} <span class="text-[10px] text-slate-400">(${c.count})</span></td>
+            <td class="py-1.5 px-2 text-right tabular-nums text-slate-500 dark:text-[#94A3B8]">${c.share_pct.toFixed(1)}%</td>
+            <td class="py-1.5 pl-2 text-right font-semibold tabular-nums">${moneySpan(c.amount)}</td>
+          </tr>`
+          )
+          .join('')
+      : `<tr><td colspan="3" class="py-6 text-center text-slate-400 dark:text-[#94A3B8]">No categories in timeframe.</td></tr>`;
+
+    const topEx = d.top_expenses || [];
+    $('#an-top-expenses').innerHTML = topEx.length
+      ? topEx
+          .map(
+            (tx, i) => `
+          <div class="glass-subcard p-2.5 rounded-xl flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5">
+                <span class="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-sky-500/15 text-sky-600 dark:text-[#38BDF8] tabular-nums">#${i + 1}</span>
+                <span class="text-xs font-semibold truncate">${esc(tx.category)}</span>
+                ${tx.is_split ? '<span class="text-[9px] px-1.5 py-0.5 rounded-full bg-purple-500/15 text-purple-300">Split</span>' : ''}
+                ${tx.borrow_mode === 'liability_only' ? '<span class="text-[9px] px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300">Friend Paid</span>' : ''}
+              </div>
+              <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] truncate mt-0.5">
+                ${esc(fmtShortDate(tx.date))} • ${esc(tx.payer)}${tx.note ? ` • ${esc(tx.note)}` : ''}
+              </div>
+            </div>
+            <div class="text-xs font-bold shrink-0 tabular-nums">${moneySpan(tx.amount, 'text-rose-600 dark:text-[#F43F5E]')}</div>
+          </div>`
+          )
+          .join('')
+      : '<div class="py-8 text-center text-xs text-slate-400 dark:text-[#94A3B8]">No expenses recorded in this timeframe.</div>';
+
+    // Module D: Portfolio Cost vs Current Value
+    const pnlTotal = Number(k.total_investment_pnl || 0);
+    const pnlSign = pnlTotal >= 0 ? '+' : '';
+    const invBadgeCls = pnlTotal >= 0 ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]';
+    $('#an-inv-total-badge').innerHTML = `<span class="${invBadgeCls}">Total P&amp;L: ${moneySpan(pnlTotal, invBadgeCls, true)} (${pnlSign}${Number(k.total_investment_pnl_pct || 0).toFixed(1)}%)</span>`;
+
+    const portRows = d.portfolio?.by_asset_type || [];
+    $('#an-portfolio-summary').innerHTML = portRows
+      .map((a) => {
+        const upnl = Number(a.unrealized_pnl || 0);
+        const cls = upnl >= 0 ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]';
+        const pSign = upnl >= 0 ? '+' : '';
+        return `
+          <div class="glass-subcard p-3 rounded-xl flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div class="text-xs font-bold">${esc(a.asset_type)}</div>
+              <div class="text-[11px] text-slate-500 dark:text-[#94A3B8]">${a.holdings_count} active holding(s)</div>
+            </div>
+            <div class="flex flex-wrap items-center gap-4 text-xs tabular-nums">
+              <div><span class="text-slate-500 dark:text-[#94A3B8] text-[10px] block">Invested</span><span class="font-semibold">${moneySpan(a.invested_cost)}</span></div>
+              <div><span class="text-slate-500 dark:text-[#94A3B8] text-[10px] block">Current</span><span class="font-bold">${moneySpan(a.current_value)}</span></div>
+              <div class="text-right"><span class="text-slate-500 dark:text-[#94A3B8] text-[10px] block">Return</span><span class="font-bold ${cls}">${moneySpan(upnl, cls, true)} (${pSign}${Number(a.unrealized_pnl_pct || 0).toFixed(1)}%)</span></div>
+            </div>
+          </div>`;
+      })
+      .join('');
+
+    // Module E: Friends Net Exposure & Isolated Reserves Snapshot
+    const fr = d.friends_exposure || {};
+    const openFr = fr.open_balances || [];
+    $('#an-friends-card').innerHTML = `
+      <div class="flex items-center justify-between gap-2">
+        <div>
+          <h4 class="text-sm font-bold">Friends &amp; Lending Net Exposure</h4>
+          <span class="text-[11px] text-slate-500 dark:text-[#94A3B8]">Includes splits, loans &amp; friend-paid bills</span>
+        </div>
+        <button type="button" data-an-go="people" class="text-xs font-semibold text-sky-600 dark:text-[#38BDF8] hover:underline">Open People →</button>
+      </div>
+      <div class="grid grid-cols-3 gap-2 text-xs">
+        <div class="glass-subcard p-2.5 rounded-xl">
+          <div class="text-[10px] text-slate-500 dark:text-[#94A3B8]">Receivable (Owes Me)</div>
+          <div class="font-bold mt-0.5 tabular-nums">${moneySpan(fr.owed_to_me, 'text-emerald-600 dark:text-[#10B981]', true)}</div>
+        </div>
+        <div class="glass-subcard p-2.5 rounded-xl">
+          <div class="text-[10px] text-slate-500 dark:text-[#94A3B8]">Payable (I Owe)</div>
+          <div class="font-bold mt-0.5 tabular-nums">${moneySpan(-Math.abs(fr.i_owe || 0), fr.i_owe > 0 ? 'text-rose-600 dark:text-[#F43F5E]' : '')}</div>
+        </div>
+        <div class="glass-subcard p-2.5 rounded-xl">
+          <div class="text-[10px] text-slate-500 dark:text-[#94A3B8]">Net Position</div>
+          <div class="font-bold mt-0.5 tabular-nums">${moneySpan(fr.net_position, (fr.net_position || 0) >= 0 ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]', true)}</div>
+        </div>
+      </div>
+      <div class="space-y-1.5 max-h-44 overflow-y-auto">
+        ${openFr.length
+          ? openFr
+              .map(
+                (p) => `
+              <div class="flex items-center justify-between text-xs px-2.5 py-1.5 rounded-lg bg-slate-900/5 dark:bg-white/[0.03]">
+                <span class="font-medium truncate">${esc(p.name)}</span>
+                <span class="font-bold tabular-nums">${moneySpan(p.balance, p.balance >= 0 ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]', true)}</span>
+              </div>`
+              )
+              .join('')
+          : '<div class="text-xs text-slate-400 dark:text-[#94A3B8] py-3 text-center">All friend balances settled (₹0.00).</div>'}
+      </div>
+    `;
+
+    const resv = d.reserves_snapshot || {};
+    const resPct = Math.max(0, Math.min(100, Number(resv.overall_pct || 0)));
+    $('#an-reserves-card').innerHTML = `
+      <div class="flex items-center justify-between gap-2">
+        <div>
+          <h4 class="text-sm font-bold">Savings &amp; Reserves Snapshot</h4>
+          <span class="inline-block mt-0.5 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-400/30">Excluded from Net Worth &amp; Spend Capacity</span>
+        </div>
+        <button type="button" data-an-go="reserves" class="text-xs font-semibold text-sky-600 dark:text-[#38BDF8] hover:underline shrink-0">Open Reserves →</button>
+      </div>
+      <div class="grid grid-cols-2 gap-2.5 text-xs pt-1">
+        <div class="glass-subcard p-3 rounded-xl">
+          <div class="text-[10px] text-slate-500 dark:text-[#94A3B8]">Total Reserved Funds</div>
+          <div class="text-base font-bold mt-0.5 tabular-nums">${moneySpan(resv.total_reserved, 'text-sky-600 dark:text-[#38BDF8]')}</div>
+          <div class="text-[10px] text-slate-400 dark:text-[#94A3B8] mt-0.5">${resv.goal_count || 0} goal(s)</div>
+        </div>
+        <div class="glass-subcard p-3 rounded-xl">
+          <div class="text-[10px] text-slate-500 dark:text-[#94A3B8]">Target Completion</div>
+          <div class="text-base font-bold mt-0.5 tabular-nums text-emerald-600 dark:text-[#10B981]">${resv.total_target > 0 ? `${resPct.toFixed(1)}%` : '—'}</div>
+          <div class="text-[10px] text-slate-400 dark:text-[#94A3B8] mt-0.5">Target: ${resv.total_target > 0 ? moneySpan(resv.total_target) : 'Not set'}</div>
+        </div>
+      </div>
+      <div class="pt-1">
+        <div class="w-full h-2 rounded-full bg-slate-900/10 dark:bg-white/10 overflow-hidden">
+          <div class="h-full rounded-full bg-[#10B981]" style="width:${resPct}%"></div>
+        </div>
+        <p class="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-2">${esc(resv.excluded_note || 'Excluded from Net Worth & Spend Capacity.')}</p>
+      </div>
+    `;
+
+    // Sync rhythm toggle styles
+    $$('.an-rhythm-btn').forEach((btn) => {
+      const active = btn.dataset.anRhythm === state.analyticsRhythm;
+      btn.className = active
+        ? 'an-rhythm-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold glass-pill-active transition'
+        : 'an-rhythm-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold text-slate-500 dark:text-[#94A3B8] transition';
+    });
+
+    renderAnalyticsCharts();
+  }
+
+  document.addEventListener('click', (e) => {
+    const tfBtn = e.target.closest('[data-an-timeframe]');
+    if (tfBtn) {
+      loadAnalyticsScreen(tfBtn.dataset.anTimeframe);
+      return;
+    }
+    const rBtn = e.target.closest('[data-an-rhythm]');
+    if (rBtn) {
+      state.analyticsRhythm = rBtn.dataset.anRhythm;
+      renderAnalyticsScreen();
+      return;
+    }
+    const goBtn = e.target.closest('[data-an-go]');
+    if (goBtn) {
+      navigateTo(goBtn.dataset.anGo);
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // SCREEN 4: HISTORY & EDIT / DELETE
+  // -------------------------------------------------------------------------
   async function loadHistory() {
     const params = new URLSearchParams();
     const search = $('#hist-search').value.trim();
