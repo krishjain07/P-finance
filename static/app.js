@@ -3904,6 +3904,181 @@
     return `<span class="inline-flex items-center px-1.5 py-0.5 rounded-full border text-[10px] font-bold tabular-nums ${cls}">${sign}${v.toFixed(1)}% vs prior</span>`;
   }
 
+  function _anDateBounds(tf, refIso) {
+    const [ry, rm, rd] = refIso.split('-').map(Number);
+    const shiftYm = (y, m, delta) => {
+      const idx = y * 12 + (m - 1) + delta;
+      return [Math.floor(idx / 12), (idx % 12) + 1];
+    };
+    const pad2 = (n) => String(n).padStart(2, '0');
+    const lastDay = (y, m) => new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const ymStart = (y, m) => `${y}-${pad2(m)}-01`;
+    const ymEnd = (y, m) => `${y}-${pad2(m)}-${pad2(lastDay(y, m))}`;
+    const mNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const fmtYm = (y, m) => `${mNames[m - 1]} ${y}`;
+
+    if (tf === 'last_month') {
+      const [cy, cm] = shiftYm(ry, rm, -1);
+      const [py, pm] = shiftYm(ry, rm, -2);
+      return { curStart: ymStart(cy, cm), curEnd: ymEnd(cy, cm), prevStart: ymStart(py, pm), prevEnd: ymEnd(py, pm), label: `Last Month (${fmtYm(cy, cm)})`, prevLabel: fmtYm(py, pm), trendEnd: [cy, cm], trendMonths: 6 };
+    }
+    if (tf === 'last_3m') {
+      const [sy, sm] = shiftYm(ry, rm, -2);
+      const [psy, psm] = shiftYm(ry, rm, -5);
+      const [pey, pem] = shiftYm(ry, rm, -3);
+      return { curStart: ymStart(sy, sm), curEnd: ymEnd(ry, rm), prevStart: ymStart(psy, psm), prevEnd: ymEnd(pey, pem), label: `Last 3 Months (${fmtYm(sy, sm)} – ${fmtYm(ry, rm)})`, prevLabel: 'Prior 3 Months', trendEnd: [ry, rm], trendMonths: 3 };
+    }
+    if (tf === 'last_6m') {
+      const [sy, sm] = shiftYm(ry, rm, -5);
+      const [psy, psm] = shiftYm(ry, rm, -11);
+      const [pey, pem] = shiftYm(ry, rm, -6);
+      return { curStart: ymStart(sy, sm), curEnd: ymEnd(ry, rm), prevStart: ymStart(psy, psm), prevEnd: ymEnd(pey, pem), label: `Last 6 Months (${fmtYm(sy, sm)} – ${fmtYm(ry, rm)})`, prevLabel: 'Prior 6 Months', trendEnd: [ry, rm], trendMonths: 6 };
+    }
+    if (tf === 'this_year') {
+      return { curStart: `${ry}-01-01`, curEnd: `${ry}-12-31`, prevStart: `${ry - 1}-01-01`, prevEnd: `${ry - 1}-12-31`, label: `This Year (${ry})`, prevLabel: String(ry - 1), trendEnd: [ry, rm], trendMonths: rm };
+    }
+    if (tf === 'all_time') {
+      return { curStart: null, curEnd: null, prevStart: null, prevEnd: null, label: 'All Time', prevLabel: null, trendEnd: [ry, rm], trendMonths: 12 };
+    }
+    const [py, pm] = shiftYm(ry, rm, -1);
+    return { curStart: ymStart(ry, rm), curEnd: ymEnd(ry, rm), prevStart: ymStart(py, pm), prevEnd: ymEnd(py, pm), label: `This Month (${fmtYm(ry, rm)})`, prevLabel: fmtYm(py, pm), trendEnd: [ry, rm], trendMonths: 6 };
+  }
+
+  async function _buildClientAnalyticsFallback(tf) {
+    if (!state.dashboard) await refreshAll();
+    const txs = await api('/api/transactions?limit=2000').catch(() => []);
+    const refIso = todayISO();
+    const [ry, rm, rd] = refIso.split('-').map(Number);
+    const spec = _anDateBounds(tf, refIso);
+    const dash = state.dashboard || {};
+    const kpis = dash.kpis || {};
+    const wallets = dash.wallets || [];
+    const billsSum = dash.bills_summary || {};
+    const inv = state.investments || { summary: {}, holdings: [] };
+    const people = state.people || [];
+    const resvSum = state.reserves?.summary || {};
+
+    const bankCash = round2(kpis.bank_cash_total || 0);
+    const ccBilled = round2(kpis.billed_card_due || 0);
+    const ccUnbilled = round2(kpis.unbilled_card_amount || 0);
+    const ccOutstanding = round2(Math.max(0, -(kpis.credit_card_net || 0)));
+    const totalLimit = round2(wallets.filter((w) => w.wallet_type === 'credit_card').reduce((s, w) => s + Number(w.credit_limit || 0), 0));
+    const billsDue = round2(billsSum.total_due_now || 0);
+    const billsUp = round2(billsSum.upcoming_total || 0);
+    const recBills = round2(billsDue + billsUp);
+    const iOwe = round2(kpis.i_owe || 0);
+    const owedToMe = round2(kpis.owed_to_me || 0);
+    const upcomingCommit = round2(ccBilled + recBills + iOwe);
+    const safeSpend = round2(bankCash - upcomingCommit);
+    const daysInMo = new Date(Date.UTC(ry, rm, 0)).getUTCDate();
+    const daysRem = Math.max(1, daysInMo - rd + 1);
+    const dailyAllowance = round2(Math.max(0, safeSpend) / daysRem);
+
+    const curYm = `${ry}-${String(rm).padStart(2, '0')}`;
+    const prevIdx = ry * 12 + (rm - 1) - 1;
+    const lastYm = `${Math.floor(prevIdx / 12)}-${String((prevIdx % 12) + 1).padStart(2, '0')}`;
+    const inRange = (d, s, e) => (!s || d >= s) && (!e || d <= e);
+
+    let periodInc = 0, periodExp = 0, prevInc = 0, prevExp = 0, mtdExp = 0, lastMoExp = 0;
+    const catMap = {};
+    const wd = [0, 0, 0, 0, 0, 0, 0];
+    const md = new Array(31).fill(0);
+    const topEx = [];
+    const buckets = {};
+
+    (Array.isArray(txs) ? txs : []).forEach((t) => {
+      if (t.action_type !== 'income' && t.action_type !== 'expense') return;
+      const d = String(t.date || '').slice(0, 10);
+      const ym = d.slice(0, 7);
+      const val = t.action_type === 'income' ? Number(t.amount || 0) : Number(t.my_share ?? t.amount ?? 0);
+      if (val <= 0) return;
+      buckets[ym] = buckets[ym] || { income: 0, expense: 0 };
+      if (t.action_type === 'income') buckets[ym].income += val;
+      else buckets[ym].expense += val;
+      if (t.action_type === 'expense') {
+        if (ym === curYm) mtdExp += val;
+        else if (ym === lastYm) lastMoExp += val;
+      }
+      if (inRange(d, spec.prevStart, spec.prevEnd)) {
+        if (t.action_type === 'income') prevInc += val;
+        else prevExp += val;
+      }
+      if (inRange(d, spec.curStart, spec.curEnd)) {
+        if (t.action_type === 'income') periodInc += val;
+        else {
+          periodExp += val;
+          const cat = (t.category_name || 'Other').trim() || 'Other';
+          catMap[cat] = catMap[cat] || { category: cat, amount: 0, count: 0 };
+          catMap[cat].amount += val;
+          catMap[cat].count += 1;
+          const dt = new Date(`${d}T00:00:00Z`);
+          if (!Number.isNaN(dt.getTime())) {
+            wd[(dt.getUTCDay() + 6) % 7] += val;
+            md[dt.getUTCDate() - 1] += val;
+          }
+          topEx.push({ id: t.id, date: d, category: cat, amount: round2(val), is_split: Boolean(t.is_split), borrow_mode: t.borrow_mode || '', payer: t.wallet_name || (t.paid_by_person_name ? `Paid by ${t.paid_by_person_name}` : '—'), note: t.note || '' });
+        }
+      }
+    });
+
+    periodInc = round2(periodInc); periodExp = round2(periodExp);
+    prevInc = round2(prevInc); prevExp = round2(prevExp);
+    mtdExp = round2(mtdExp); lastMoExp = round2(lastMoExp);
+    const pctDelta = (c, p) => (p > 1e-9 ? Math.round(((c - p) / p) * 1000) / 10 : null);
+    const burnRate = round2(mtdExp / Math.max(1, rd));
+    const projMoSpend = round2(burnRate * daysInMo);
+    const projMoLiq = round2(bankCash - Math.max(0, projMoSpend - mtdExp));
+    const mNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const trend = [];
+    for (let off = spec.trendMonths - 1; off >= 0; off--) {
+      const idx = spec.trendEnd[0] * 12 + (spec.trendEnd[1] - 1) - off;
+      const ty = Math.floor(idx / 12), tm = (idx % 12) + 1;
+      const ym = `${ty}-${String(tm).padStart(2, '0')}`;
+      const inc = round2(buckets[ym]?.income || 0);
+      const exp = round2(buckets[ym]?.expense || 0);
+      trend.push({ ym, label: `${mNames[tm - 1]} '${String(ty).slice(-2)}`, income: inc, expense: exp, net_cash_flow: round2(inc - exp) });
+    }
+    const cats = Object.values(catMap).sort((a, b) => b.amount - a.amount).map((c) => ({ ...c, amount: round2(c.amount), share_pct: periodExp > 0 ? Math.round((c.amount / periodExp) * 1000) / 10 : 0 }));
+    topEx.sort((a, b) => b.amount - a.amount);
+
+    const holdings = inv.holdings || [];
+    const byType = ['Silver', 'Mutual Fund', 'Stock'].map((tname) => {
+      const grp = holdings.filter((h) => h.asset_type === tname);
+      const cost = round2(grp.reduce((s, h) => s + Number(h.invested_cost || 0), 0));
+      const val = round2(grp.reduce((s, h) => s + Number(h.current_value || 0), 0));
+      const pnl = round2(val - cost);
+      return { asset_type: tname, invested_cost: cost, current_value: val, unrealized_pnl: pnl, unrealized_pnl_pct: cost > 0 ? Math.round((pnl / cost) * 1000) / 10 : 0, holdings_count: grp.filter((h) => Number(h.quantity || 0) > 0).length };
+    });
+    const invVal = round2(kpis.total_investment_value || 0);
+    const invCost = round2(kpis.total_investment_cost || 0);
+    const invPnl = round2(invVal - invCost);
+    const openFr = people.filter((p) => Math.abs(Number(p.balance || 0)) >= 0.01).sort((a, b) => Math.abs(b.balance) - Math.abs(a.balance)).slice(0, 8);
+    const wdLabels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    const insights = [
+      cats.length ? { tone: 'cyan', title: 'Top Spend Category', text: `${cats[0].category} accounts for ${cats[0].share_pct.toFixed(1)}% (${fmtINR(cats[0].amount)}) of spending in ${spec.label}.` } : { tone: 'neutral', title: 'Top Spend Category', text: `No expenses logged yet in ${spec.label}.` },
+      lastMoExp > 0 ? { tone: mtdExp > lastMoExp * 1.1 ? 'rose' : 'emerald', title: 'Month-over-Month Spend', text: `This month's spend (${fmtINR(mtdExp)}) vs last month (${fmtINR(lastMoExp)}): ${pctDelta(mtdExp, lastMoExp) >= 0 ? '+' : ''}${pctDelta(mtdExp, lastMoExp)}%.` } : { tone: 'cyan', title: 'Monthly Baseline', text: `Month-to-date expenses total ${fmtINR(mtdExp)}.` },
+      { tone: projMoLiq >= 0 ? 'emerald' : 'rose', title: 'Projected Month-End', text: `At ${fmtINR(burnRate)}/day burn rate, full-month spend projects to ${fmtINR(projMoSpend)}.` },
+      { tone: ccBilled > 0 || billsDue > 0 ? 'amber' : 'emerald', title: 'Upcoming Commitments', text: `CC Billed Due ${fmtINR(ccBilled)} + Recurring Bills ${fmtINR(recBills)}.` },
+    ];
+
+    return {
+      as_of_date: refIso,
+      timeframe: tf,
+      timeframe_label: spec.label,
+      prev_label: spec.prevLabel,
+      spend_capacity: { available_liquid_cash: bankCash, cc_billed_due: ccBilled, cc_unbilled_amount: ccUnbilled, bills_due_now: billsDue, bills_upcoming: billsUp, recurring_bills_total: recBills, friend_payables: iOwe, upcoming_commitments: upcomingCommit, safe_to_spend: safeSpend, days_remaining_in_month: daysRem, daily_spend_allowance: dailyAllowance, committed_pct_of_cash: bankCash > 0 ? Math.round(Math.min(100, (upcomingCommit / bankCash) * 100) * 10) / 10 : (upcomingCommit > 0 ? 100 : 0), mtd_expenses: mtdExp, days_elapsed_in_month: rd, daily_burn_rate: burnRate, projected_month_end_spend: projMoSpend, projected_month_end_liquid: projMoLiq },
+      kpis: { true_net_worth: round2(kpis.true_net_worth || 0), bank_cash_total: bankCash, total_investment_value: invVal, total_investment_cost: invCost, total_investment_pnl: invPnl, total_investment_pnl_pct: invCost > 0 ? Math.round((invPnl / invCost) * 1000) / 10 : 0, credit_card_outstanding: ccOutstanding, total_credit_limit: totalLimit, credit_utilization_pct: totalLimit > 0 ? Math.round((ccOutstanding / totalLimit) * 1000) / 10 : 0, period_income: periodInc, period_expenses: periodExp, net_savings: round2(periodInc - periodExp), savings_rate_pct: periodInc > 0 ? Math.round(((periodInc - periodExp) / periodInc) * 1000) / 10 : null, prev_income: spec.prevLabel ? prevInc : null, prev_expenses: spec.prevLabel ? prevExp : null, income_delta_pct: spec.prevLabel ? pctDelta(periodInc, prevInc) : null, expense_delta_pct: spec.prevLabel ? pctDelta(periodExp, prevExp) : null },
+      monthly_trend: trend,
+      category_breakdown: cats,
+      top_expenses: topEx.slice(0, 5),
+      spending_rhythm: { by_weekday: wdLabels.map((l, i) => ({ label: l, amount: round2(wd[i]) })), by_month_day: md.map((amt, i) => ({ day: i + 1, label: String(i + 1), amount: round2(amt) })) },
+      portfolio: { wealth_allocation: [{ label: 'Bank & Cash', value: round2(Math.max(0, bankCash)) }, { label: 'Silver', value: byType[0].current_value }, { label: 'MF & Stocks', value: round2(byType[1].current_value + byType[2].current_value) }, { label: 'Friend Receivables', value: owedToMe }], by_asset_type: byType, holdings },
+      friends_exposure: { owed_to_me: owedToMe, i_owe: iOwe, net_position: round2(owedToMe - iOwe), open_balances: openFr, open_count: openFr.length },
+      reserves_snapshot: { total_reserved: round2(resvSum.total_reserved || 0), total_target: round2(resvSum.total_target || 0), overall_pct: Number(resvSum.overall_pct || 0), goal_count: Number(resvSum.goal_count || 0), excluded_note: 'Excluded from Net Worth, Income/Expense sums & Spend Capacity.' },
+      insights,
+    };
+  }
+
   async function loadAnalyticsScreen(timeframe = state.analyticsTimeframe, opts = {}) {
     const tf = timeframe || 'this_month';
     state.analyticsTimeframe = tf;
@@ -3918,13 +4093,29 @@
       renderAnalyticsScreen();
       return;
     }
+    const scEl = $('#analytics-spend-capacity');
+    if (scEl && !state.analyticsData) {
+      scEl.innerHTML = '<div class="text-xs text-slate-400 dark:text-[#94A3B8] py-4 text-center">Loading Analytics &amp; Insights...</div>';
+    }
     try {
-      const data = await api(`/api/analytics?timeframe=${encodeURIComponent(tf)}`);
+      let data;
+      try {
+        data = await api(`/api/analytics?timeframe=${encodeURIComponent(tf)}`);
+      } catch (apiErr) {
+        if (apiErr && apiErr.message === 'Authentication required') throw apiErr;
+        data = await _buildClientAnalyticsFallback(tf);
+      }
       state.analyticsCache[tf] = data;
       state.analyticsData = data;
       renderAnalyticsScreen();
     } catch (err) {
       if (err && err.message === 'Authentication required') return;
+      if (scEl) {
+        scEl.innerHTML = `<div class="flex flex-wrap items-center justify-between gap-2 text-xs text-rose-400 py-2">
+          <span>Unable to load analytics: ${esc(err?.message || 'Unknown error')}</span>
+          <button type="button" data-an-timeframe="${esc(tf)}" class="px-3 py-1.5 rounded-xl glass-btn-ghost text-xs font-semibold">Retry</button>
+        </div>`;
+      }
       showToast(err?.message || 'Failed to load analytics', 'error');
     }
   }
