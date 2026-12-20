@@ -202,6 +202,7 @@ class ReserveCreatePayload(BaseModel):
     initial_amount: float = 0.0
     target_date: str = ""
     notes: str = ""
+    wallet_id: int | None = None
 
 
 class ReserveUpdatePayload(BaseModel):
@@ -216,6 +217,7 @@ class ReserveEntryCreatePayload(BaseModel):
     entry_type: str = "deposit"
     amount: float
     note: str = ""
+    wallet_id: int | None = None
 
 
 class RecurringBillPayload(BaseModel):
@@ -792,6 +794,7 @@ def api_create_reserve(payload: ReserveCreatePayload):
             initial_amount=payload.initial_amount,
             target_date=payload.target_date,
             notes=payload.notes,
+            wallet_id=payload.wallet_id,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -934,6 +937,7 @@ def api_add_reserve_entry(reserve_id: int, payload: ReserveEntryCreatePayload):
             amount=payload.amount,
             entry_date=payload.date,
             note=payload.note,
+            wallet_id=payload.wallet_id,
         )
     except ValueError as exc:
         msg = str(exc)

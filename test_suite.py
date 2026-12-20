@@ -697,6 +697,8 @@ class FinanceAppTestSuite(unittest.TestCase):
             "rim-credit-time",
             "rim-duration",
             "rim-adjust-holidays",
+            "rgm-wallet",
+            "rem-wallet",
         ):
             self.assertIn(f'id="{required_id}"', html, f"Missing DOM element #{required_id}")
 
@@ -1358,6 +1360,66 @@ class FinanceAppTestSuite(unittest.TestCase):
         ov2 = self.client.get("/api/reserves").json()
         self.assertEqual(ov2["summary"]["goal_count"], 1)
         self.assertAlmostEqual(ov2["summary"]["total_reserved"], 12500.0)
+
+        # 7. Optional Bank / Cash Wallet Funding & Withdrawal Return for Goals & Reserves
+        _, wallets, _ = self._meta_maps()
+        cash_id = wallets["Cash"]
+        icici_id = wallets["ICICI"]
+        sbi_id = wallets["SBI"]
+        cc_id = wallets["Axis Bank Credit Card"]
+
+        before_w = {w["name"]: w["balance"] for w in self.client.get("/api/dashboard").json()["wallets"]}
+
+        # Reject credit card as reserve wallet source
+        r_cc_bad = self.client.post(
+            "/api/reserves",
+            json={"name": "Bad CC Reserve", "initial_amount": 500.0, "wallet_id": cc_id},
+        )
+        self.assertEqual(r_cc_bad.status_code, 400)
+
+        # Create goal funded initially from Cash (₹1,000)
+        r_g3 = self.client.post(
+            "/api/reserves",
+            json={"name": "Gadget Fund", "target_amount": 5000.0, "initial_amount": 1000.0, "wallet_id": cash_id},
+        )
+        self.assertEqual(r_g3.status_code, 201)
+        g3 = r_g3.json()
+        self.assertAlmostEqual(g3["current_amount"], 1000.0)
+
+        mid_w1 = {w["name"]: w["balance"] for w in self.client.get("/api/dashboard").json()["wallets"]}
+        self.assertAlmostEqual(mid_w1["Cash"], round(before_w["Cash"] - 1000.0, 2))
+        self.assertAlmostEqual(mid_w1["ICICI"], before_w["ICICI"])
+
+        # Add deposit ₹500 from ICICI
+        r_wdep = self.client.post(
+            f"/api/reserves/{g3['id']}/entries",
+            json={"date": "2026-12-17", "entry_type": "deposit", "amount": 500.0, "wallet_id": icici_id, "note": "From ICICI"},
+        )
+        self.assertEqual(r_wdep.status_code, 201)
+        self.assertEqual(r_wdep.json()["wallet_name"], "ICICI")
+        mid_w2 = {w["name"]: w["balance"] for w in self.client.get("/api/dashboard").json()["wallets"]}
+        self.assertAlmostEqual(mid_w2["ICICI"], round(before_w["ICICI"] - 500.0, 2))
+
+        # Withdraw ₹400 back into SBI
+        r_wwd = self.client.post(
+            f"/api/reserves/{g3['id']}/entries",
+            json={"date": "2026-12-18", "entry_type": "withdrawal", "amount": 400.0, "wallet_id": sbi_id, "note": "Back to SBI"},
+        )
+        self.assertEqual(r_wwd.status_code, 201)
+        self.assertEqual(r_wwd.json()["wallet_name"], "SBI")
+        mid_w3 = {w["name"]: w["balance"] for w in self.client.get("/api/dashboard").json()["wallets"]}
+        self.assertAlmostEqual(mid_w3["SBI"], round(before_w["SBI"] + 400.0, 2))
+
+        # Expenses & Income counts remain untouched by reserve transfers
+        txs_after_res = self.client.get("/api/transactions").json()
+        self.assertEqual(txs_after_res, baseline_txs)
+
+        # Delete goal cascades entries and cleanly restores Cash, ICICI, and SBI balances
+        self.assertEqual(self.client.delete(f"/api/reserves/{g3['id']}").status_code, 200)
+        restored_w = {w["name"]: w["balance"] for w in self.client.get("/api/dashboard").json()["wallets"]}
+        self.assertAlmostEqual(restored_w["Cash"], before_w["Cash"])
+        self.assertAlmostEqual(restored_w["ICICI"], before_w["ICICI"])
+        self.assertAlmostEqual(restored_w["SBI"], before_w["SBI"])
         self.assertEqual(self.client.get("/api/dashboard").json(), baseline_dash)
 
     # ------------------------------------------------------------------
@@ -2336,6 +2398,33 @@ class FinanceAppTestSuite(unittest.TestCase):
         an_all = self.client.get("/api/analytics?timeframe=all_time&as_of=2026-12-20").json()
         self.assertAlmostEqual(an_all["kpis"]["period_income"], 110000.0)   # 50k + 60k
         self.assertAlmostEqual(an_all["kpis"]["period_expenses"], 19200.0)  # 10k + 9.2k
+
+        # Add a next-month payable bill (Rent generated 26 Dec, payable 2nd Jan next month -> ₹10,500)
+        # Note: CC billed ₹4,000 is also due 2027-01-04 (next month!) when billing_day=16, due_days=19
+        r_next_bill = self.client.post(
+            "/api/bills?as_of=2026-12-20",
+            json={
+                "name": "House Rent",
+                "amount": 10500.0,
+                "gen_day": 26,
+                "due_day": 2,
+                "due_next_month": True,
+                "default_wallet_id": sbi_id,
+            },
+        )
+        self.assertEqual(r_next_bill.status_code, 201)
+        an_iso = self.client.get("/api/analytics?timeframe=this_month&as_of=2026-12-20").json()
+        sc_iso = an_iso["spend_capacity"]
+        # CC due 2027-01-04 (₹4,000) and Rent due 2027-01-02 (₹10,500) are excluded from Dec 2026 commitments!
+        self.assertAlmostEqual(sc_iso["cc_billed_due_this_month"], 0.0)
+        self.assertAlmostEqual(sc_iso["cc_billed_due_next_month"], expected_cc_billed)
+        self.assertAlmostEqual(sc_iso["bills_due_this_month"], 6000.0)
+        self.assertAlmostEqual(sc_iso["bills_due_next_month"], 10500.0)
+        self.assertAlmostEqual(sc_iso["next_month_commitments"], round(expected_cc_billed + 10500.0, 2))
+        self.assertAlmostEqual(sc_iso["current_month_commitments"], round(6000.0 + expected_payables, 2))
+        self.assertAlmostEqual(sc_iso["current_month_safe_to_spend"], round(expected_cash - (6000.0 + expected_payables), 2))
+        self.assertAlmostEqual(sc_iso["safe_to_spend"], round(expected_cash - (expected_commit + 10500.0), 2))
+        self.assertAlmostEqual(sc_iso["net_overall_with_expected_income"], sc_iso["safe_to_spend"])
 
         # Final dashboard balances unchanged after analytics reads
         dash_after = self.client.get("/api/dashboard?as_of=2026-12-20").json()

@@ -21,6 +21,7 @@
     transactions: [],
     charts: { allocation: null, expenses: null, anTrend: null, anRhythm: null, anCatDonut: null, anWealth: null },
     analyticsTimeframe: 'this_month',
+    analyticsSpendView: 'month',
     analyticsRhythm: 'weekday',
     analyticsCache: {},
     analyticsData: null,
@@ -1834,17 +1835,22 @@
             .map((r) => `<option value="${r.id}">${esc(r.name)} (Saved: ${fmtINR(r.current_amount)})</option>`)
             .join('')
         : `<option value="">No goals created yet</option>`;
+      const walletOpts = `<option value="">Keep Isolated (Do Not Debit Wallet)</option>` +
+        (state.meta?.wallets || [])
+          .filter((w) => w.wallet_type !== 'credit_card')
+          .map((w) => `<option value="${w.id}">${esc(w.name)} (${fmtINR(w.balance)})</option>`)
+          .join('');
 
       container.innerHTML = `
         <form class="tx-reserve-form space-y-4">
           <div class="glass-subcard px-3.5 py-2.5 rounded-xl flex flex-wrap items-center justify-between gap-2 border-emerald-400/25 bg-emerald-500/[0.06]">
             <div class="text-xs text-slate-600 dark:text-[#CBD5E1]">
-              <span class="font-bold text-emerald-700 dark:text-[#10B981]">Isolated Reserve Allocation:</span>
-              Increases the selected Goal / Reserve only — does <strong>not</strong> alter Bank, Card, Cash, Income, Expense, or Net Worth.
+              <span class="font-bold text-emerald-700 dark:text-[#10B981]">Reserve Allocation:</span>
+              Choose <strong>Keep Isolated</strong> to track outside accounts, or pick a <strong>Bank / Cash</strong> wallet to transfer funds directly into this Goal / Reserve.
             </div>
             <button type="button" class="qa-new-reserve-btn px-2.5 py-1 rounded-lg glass-btn-ghost text-xs font-semibold shrink-0">+ New Goal</button>
           </div>
-          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
             <div>
               <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Date</label>
               <input name="date" type="date" value="${esc(todayISO())}" required
@@ -1854,6 +1860,12 @@
               <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Select Goal / Reserve</label>
               <select name="reserve_id" required class="w-full px-3 py-2 rounded-xl border text-sm">
                 ${reserveOpts}
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Fund From Account</label>
+              <select name="wallet_id" class="w-full px-3 py-2 rounded-xl border text-sm">
+                ${walletOpts}
               </select>
             </div>
             <div>
@@ -1886,15 +1898,17 @@
           showToast('Please create and select a Goal / Reserve first', 'error');
           return;
         }
+        const widVal = form.wallet_id.value ? Number(form.wallet_id.value) : null;
         const payload = {
           date: form.date.value,
           entry_type: 'deposit',
           amount: round2(parseFloat(form.amount.value)),
           note: form.note.value.trim(),
+          wallet_id: widVal,
         };
         try {
           await api(`/api/reserves/${rid}/entries`, { method: 'POST', body: payload });
-          showToast('Added to Reserve (isolated from main accounts)');
+          showToast(widVal ? 'Transferred to Reserve from wallet' : 'Added to Reserve (isolated from main accounts)');
           await options.onSuccess?.();
         } catch (err) {
           showToast(err.message, 'error');
@@ -2522,7 +2536,7 @@
     $('#reserves-log-count').textContent = `${entries.length} entr${entries.length === 1 ? 'y' : 'ies'}`;
     const tbody = $('#reserves-log-tbody');
     if (entries.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="6" class="px-4 py-6 text-center text-xs text-slate-400 dark:text-[#94A3B8]">No reserve deposits or withdrawals yet.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="7" class="px-4 py-6 text-center text-xs text-slate-400 dark:text-[#94A3B8]">No reserve deposits or withdrawals yet.</td></tr>`;
     } else {
       tbody.innerHTML = entries
         .map((en) => {
@@ -2531,6 +2545,9 @@
             ? 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/25'
             : 'bg-rose-500/15 text-rose-700 dark:text-[#F43F5E] border border-rose-500/25';
           const amtCls = isDep ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]';
+          const modeLabel = en.wallet_name
+            ? `<span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-700 dark:text-[#38BDF8] border border-sky-500/25">${isDep ? `From ${esc(en.wallet_name)}` : `To ${esc(en.wallet_name)}`}</span>`
+            : `<span class="text-[10px] px-2 py-0.5 rounded-full bg-white/10 border border-white/10 text-slate-500 dark:text-[#94A3B8]">Isolated</span>`;
           return `
             <tr class="glass-table-row">
               <td class="px-4 py-2.5 whitespace-nowrap">${esc(en.date)}</td>
@@ -2538,6 +2555,7 @@
               <td class="px-3 py-2.5">
                 <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${badgeCls}">${isDep ? 'Deposit' : 'Withdrawal'}</span>
               </td>
+              <td class="px-3 py-2.5 whitespace-nowrap">${modeLabel}</td>
               <td class="px-3 py-2.5 text-right font-bold ${amtCls}">${moneySpan(isDep ? en.amount : -en.amount, '', true)}</td>
               <td class="px-3 py-2.5 text-xs text-slate-500 dark:text-[#94A3B8]">${esc(en.note || '—')}</td>
               <td class="px-4 py-2.5 text-right">
@@ -2546,6 +2564,31 @@
             </tr>`;
         })
         .join('');
+    }
+  }
+
+  function _reserveWalletOptionsHtml() {
+    const base = `<option value="">Keep Isolated (Do Not Affect Bank / Cash)</option>`;
+    const list = (state.meta?.wallets || []).filter((w) => w.wallet_type !== 'credit_card');
+    return (
+      base +
+      list.map((w) => `<option value="${w.id}">${esc(w.name)} (${fmtINR(w.balance)})</option>`).join('')
+    );
+  }
+
+  function _updateRemHint() {
+    const entryType = $('#rem-entry-type').value;
+    const isDep = entryType === 'deposit';
+    const wid = $('#rem-wallet').value;
+    const curBal = Number($('#rem-wallet').dataset.reserveBal || 0);
+    if (isDep) {
+      $('#rem-max-hint').textContent = wid
+        ? 'Deducts this deposit from the selected Bank / Cash wallet and adds it to this Reserve goal.'
+        : 'Adds only to this reserve goal (isolated — does not affect Bank/Cash balances).';
+    } else {
+      $('#rem-max-hint').textContent = wid
+        ? `Max withdrawable: ${fmtINR(curBal)} • Credits withdrawn amount back to selected wallet.`
+        : `Max withdrawable: ${fmtINR(curBal)} • Tracks spending from reserve only (does not alter Bank/Cash).`;
     }
   }
 
@@ -2558,6 +2601,9 @@
     $('#rgm-target').value = isEdit ? String(reserve.target_amount || 0) : '0';
     $('#rgm-initial').value = '0';
     $('#rgm-initial-wrap').classList.toggle('hidden', isEdit);
+    $('#rgm-wallet').innerHTML = _reserveWalletOptionsHtml();
+    $('#rgm-wallet').value = '';
+    $('#rgm-wallet-wrap').classList.toggle('hidden', isEdit);
     $('#rgm-date').value = isEdit ? reserve.target_date || '' : '';
     $('#rgm-notes').value = isEdit ? reserve.notes || '' : '';
     $('#reserve-goal-modal').classList.remove('hidden');
@@ -2568,17 +2614,22 @@
     const isDep = entryType === 'deposit';
     $('#rem-reserve-id').value = String(reserve.id);
     $('#rem-entry-type').value = entryType;
-    $('#rem-title').textContent = isDep ? `Deposit to ${reserve.name}` : `Withdraw / Spend from ${reserve.name}`;
-    $('#rem-subtitle').textContent = `Available reserve balance: ${fmtINR(reserve.current_amount)} (isolated from main wallets)`;
+    $('#rem-title').textContent = isDep ? `Add Funds / Deposit to ${reserve.name}` : `Withdraw / Spend from ${reserve.name}`;
+    $('#rem-subtitle').textContent = `Available reserve balance: ${fmtINR(reserve.current_amount)}`;
     $('#rem-date').value = todayISO();
     $('#rem-amount').value = '';
+    $('#rem-wallet-label').textContent = isDep
+      ? 'Transfer From Bank / Cash Account (Optional)'
+      : 'Credit Back To Bank / Cash Account (Optional)';
+    $('#rem-wallet').innerHTML = _reserveWalletOptionsHtml();
+    $('#rem-wallet').value = '';
+    $('#rem-wallet').dataset.reserveBal = String(reserve.current_amount || 0);
     if (!isDep) {
       $('#rem-amount').max = String(reserve.current_amount);
-      $('#rem-max-hint').textContent = `Max withdrawable: ${fmtINR(reserve.current_amount)}`;
     } else {
       $('#rem-amount').removeAttribute('max');
-      $('#rem-max-hint').textContent = 'Adds only to this reserve goal (does not affect Bank/Cash balances).';
     }
+    _updateRemHint();
     $('#rem-note').value = '';
     const subBtn = $('#rem-submit-btn');
     subBtn.textContent = isDep ? 'Add Deposit' : 'Confirm Withdrawal';
@@ -2588,6 +2639,8 @@
     $('#reserve-entry-modal').classList.remove('hidden');
     $('#rem-amount').focus();
   }
+
+  $('#rem-wallet')?.addEventListener('change', _updateRemHint);
 
   $('#reserves-new-btn').addEventListener('click', () => openReserveGoalModal(null));
   $('#rgm-close-btn').addEventListener('click', () => $('#reserve-goal-modal').classList.add('hidden'));
@@ -2610,8 +2663,9 @@
         showToast('Goal / Reserve updated');
       } else {
         body.initial_amount = round2(parseFloat($('#rgm-initial').value) || 0);
+        body.wallet_id = $('#rgm-wallet').value ? Number($('#rgm-wallet').value) : null;
         await api('/api/reserves', { method: 'POST', body });
-        showToast('Goal / Reserve created');
+        showToast(body.initial_amount > 0 && body.wallet_id ? 'Goal created & funded from wallet' : 'Goal / Reserve created');
       }
       $('#reserve-goal-modal').classList.add('hidden');
       await refreshAll();
@@ -2624,16 +2678,22 @@
     e.preventDefault();
     const rid = $('#rem-reserve-id').value;
     const entryType = $('#rem-entry-type').value;
+    const walletId = $('#rem-wallet').value ? Number($('#rem-wallet').value) : null;
     const payload = {
       date: $('#rem-date').value,
       entry_type: entryType,
       amount: round2(parseFloat($('#rem-amount').value)),
       note: $('#rem-note').value.trim(),
+      wallet_id: walletId,
     };
     try {
       await api(`/api/reserves/${rid}/entries`, { method: 'POST', body: payload });
       $('#reserve-entry-modal').classList.add('hidden');
-      showToast(entryType === 'deposit' ? 'Deposit recorded in Reserve' : 'Withdrawal recorded from Reserve');
+      if (entryType === 'deposit') {
+        showToast(walletId ? 'Transferred from wallet to Reserve' : 'Deposit recorded in Reserve');
+      } else {
+        showToast(walletId ? 'Withdrawn from Reserve to wallet' : 'Withdrawal recorded from Reserve');
+      }
       await refreshAll();
     } catch (err) {
       showToast(err.message, 'error');
@@ -4321,6 +4381,18 @@
     const dailyAllowance = round2(Math.max(0, safeSpend) / daysRem);
 
     const curYm = `${ry}-${String(rm).padStart(2, '0')}`;
+    const curMonthLabel = new Date(Date.UTC(ry, rm - 1, 1)).toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+    const ccBilledThisMo = round2(wallets.filter((w) => w.wallet_type === 'credit_card' && Number(w.billed_due || 0) >= 0.01 && (!w.due_date || String(w.due_date).slice(0, 7) <= curYm)).reduce((s, w) => s + Number(w.billed_due || 0), 0));
+    const ccBilledNextMo = round2(Math.max(0, ccBilled - ccBilledThisMo));
+    const billRows = state.bills?.bills || [];
+    const billsThisMo = round2(billRows.filter((b) => ['overdue', 'due', 'upcoming'].includes(b.status) && (!b.due_date || String(b.due_date).slice(0, 7) <= curYm)).reduce((s, b) => s + Number(b.amount || 0), 0));
+    const billsNextMo = round2(Math.max(0, recBills - billsThisMo));
+    const curMoCommit = round2(ccBilledThisMo + billsThisMo + iOwe);
+    const curMoSafe = round2(bankCash - curMoCommit);
+    const nextMoCommit = round2(ccBilledNextMo + billsNextMo);
+    const curMoDailyAllow = round2(Math.max(0, curMoSafe) / daysRem);
+    const curMoCommitPct = bankCash > 0 ? Math.round(Math.min(100, (curMoCommit / bankCash) * 100) * 10) / 10 : (curMoCommit > 0 ? 100 : 0);
+
     const prevIdx = ry * 12 + (rm - 1) - 1;
     const lastYm = `${Math.floor(prevIdx / 12)}-${String((prevIdx % 12) + 1).padStart(2, '0')}`;
     const inRange = (d, s, e) => (!s || d >= s) && (!e || d <= e);
@@ -4412,7 +4484,7 @@
       timeframe: tf,
       timeframe_label: spec.label,
       prev_label: spec.prevLabel,
-      spend_capacity: { available_liquid_cash: bankCash, cc_billed_due: ccBilled, cc_unbilled_amount: ccUnbilled, bills_due_now: billsDue, bills_upcoming: billsUp, recurring_bills_total: recBills, friend_payables: iOwe, upcoming_commitments: upcomingCommit, safe_to_spend: safeSpend, days_remaining_in_month: daysRem, daily_spend_allowance: dailyAllowance, committed_pct_of_cash: bankCash > 0 ? Math.round(Math.min(100, (upcomingCommit / bankCash) * 100) * 10) / 10 : (upcomingCommit > 0 ? 100 : 0), mtd_expenses: mtdExp, days_elapsed_in_month: rd, daily_burn_rate: burnRate, projected_month_end_spend: projMoSpend, projected_month_end_liquid: projMoLiq },
+      spend_capacity: { available_liquid_cash: bankCash, current_month_label: curMonthLabel, cc_billed_due: ccBilled, cc_billed_due_this_month: ccBilledThisMo, cc_billed_due_next_month: ccBilledNextMo, cc_unbilled_amount: ccUnbilled, bills_due_now: billsDue, bills_upcoming: billsUp, bills_due_this_month: billsThisMo, bills_due_next_month: billsNextMo, recurring_bills_total: recBills, friend_payables: iOwe, upcoming_commitments: upcomingCommit, safe_to_spend: safeSpend, current_month_commitments: curMoCommit, current_month_safe_to_spend: curMoSafe, current_month_daily_allowance: curMoDailyAllow, current_month_committed_pct: curMoCommitPct, next_month_commitments: nextMoCommit, days_remaining_in_month: daysRem, daily_spend_allowance: dailyAllowance, committed_pct_of_cash: bankCash > 0 ? Math.round(Math.min(100, (upcomingCommit / bankCash) * 100) * 10) / 10 : (upcomingCommit > 0 ? 100 : 0), mtd_expenses: mtdExp, days_elapsed_in_month: rd, daily_burn_rate: burnRate, projected_month_end_spend: projMoSpend, projected_month_end_liquid: projMoLiq, expected_income_this_month: 0, projected_liquid_with_expected_income: projMoLiq, net_overall_with_expected_income: safeSpend, upcoming_incomes: [] },
       kpis: { true_net_worth: round2(kpis.true_net_worth || 0), bank_cash_total: bankCash, total_investment_value: invVal, total_investment_cost: invCost, total_investment_pnl: invPnl, total_investment_pnl_pct: invCost > 0 ? Math.round((invPnl / invCost) * 1000) / 10 : 0, credit_card_outstanding: ccOutstanding, total_credit_limit: totalLimit, credit_utilization_pct: totalLimit > 0 ? Math.round((ccOutstanding / totalLimit) * 1000) / 10 : 0, period_income: periodInc, period_expenses: periodExp, net_savings: round2(periodInc - periodExp), savings_rate_pct: periodInc > 0 ? Math.round(((periodInc - periodExp) / periodInc) * 1000) / 10 : null, prev_income: spec.prevLabel ? prevInc : null, prev_expenses: spec.prevLabel ? prevExp : null, income_delta_pct: spec.prevLabel ? pctDelta(periodInc, prevInc) : null, expense_delta_pct: spec.prevLabel ? pctDelta(periodExp, prevExp) : null },
       monthly_trend: trend,
       category_breakdown: cats,
@@ -4714,49 +4786,84 @@
 
     $('#an-timeframe-badge').textContent = d.timeframe_label || 'This Month';
 
-    // Module A: Spend Capacity & Safe-to-Spend Gauge
+    // Module A: Spend Capacity & Safe-to-Spend Gauge (This Month Isolated vs Overall Position)
     const sc = d.spend_capacity || {};
-    const safePos = Number(sc.safe_to_spend || 0) >= 0;
-    const commitPct = Math.max(0, Math.min(100, Number(sc.committed_pct_of_cash || 0)));
+    const viewMode = state.analyticsSpendView === 'overall' ? 'overall' : 'month';
+    const isMonthView = viewMode === 'month';
+    const moLabel = sc.current_month_label || 'This Month';
+    const activeSafe = Number(isMonthView ? (sc.current_month_safe_to_spend ?? sc.safe_to_spend ?? 0) : (sc.safe_to_spend ?? 0));
+    const activeCommit = Number(isMonthView ? (sc.current_month_commitments ?? sc.upcoming_commitments ?? 0) : (sc.upcoming_commitments ?? 0));
+    const activeDaily = Number(isMonthView ? (sc.current_month_daily_allowance ?? sc.daily_spend_allowance ?? 0) : (sc.daily_spend_allowance ?? 0));
+    const activeCcDue = Number(isMonthView ? (sc.cc_billed_due_this_month ?? 0) : (sc.cc_billed_due ?? 0));
+    const activeRecBills = Number(isMonthView ? (sc.bills_due_this_month ?? 0) : (sc.recurring_bills_total ?? 0));
+    const nextMoTotal = Number(sc.next_month_commitments || 0);
+    const expIncMo = Number(sc.expected_income_this_month || 0);
+    const netOverallWithInc = Number(sc.net_overall_with_expected_income ?? ((Number(sc.available_liquid_cash || 0) + expIncMo) - Number(sc.upcoming_commitments || 0)));
+    const safePos = activeSafe >= 0;
+    const commitPct = Math.max(0, Math.min(100, Number(isMonthView ? (sc.current_month_committed_pct ?? sc.committed_pct_of_cash ?? 0) : (sc.committed_pct_of_cash || 0))));
     const safePct = Math.max(0, Math.round((100 - commitPct) * 10) / 10);
     const barCommitCls = commitPct >= 90 ? 'bg-[#F43F5E]' : commitPct >= 65 ? 'bg-amber-400' : 'bg-[#38BDF8]';
 
     $('#analytics-spend-capacity').innerHTML = `
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
-        <div class="lg:col-span-5 space-y-1.5">
-          <div class="flex flex-wrap items-center gap-2">
-            <span class="text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-[#10B981]">Safe-to-Spend / Spend Capacity</span>
-            <span class="text-[10px] px-2 py-0.5 rounded-full glass-subcard text-slate-600 dark:text-[#94A3B8]">As of ${esc(d.as_of_date)} (IST)</span>
+        <div class="lg:col-span-5 space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-[#10B981]">
+                ${isMonthView ? `Safe-to-Spend (${esc(moLabel)})` : 'Overall Spend Position'}
+              </span>
+              <span class="text-[10px] px-2 py-0.5 rounded-full glass-subcard text-slate-600 dark:text-[#94A3B8]">As of ${esc(d.as_of_date)} (IST)</span>
+            </div>
+            <div class="inline-flex items-center gap-1 p-0.5 rounded-xl glass-subcard">
+              <button type="button" id="an-spend-view-month" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold transition ${isMonthView ? 'glass-pill-active' : 'text-slate-500 dark:text-[#94A3B8] hover:text-slate-800 dark:hover:text-white'}">
+                This Month
+              </button>
+              <button type="button" id="an-spend-view-overall" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold transition ${!isMonthView ? 'glass-pill-active' : 'text-slate-500 dark:text-[#94A3B8] hover:text-slate-800 dark:hover:text-white'}">
+                Overall
+              </button>
+            </div>
           </div>
           <div class="text-2xl sm:text-3xl font-extrabold tabular-nums">
-            ${moneySpan(sc.safe_to_spend, safePos ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]', true)}
+            ${moneySpan(activeSafe, safePos ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]', true)}
           </div>
-          <div class="text-xs text-slate-600 dark:text-[#94A3B8] tabular-nums" title="Available Liquid Cash − (Credit Card Billed Due + Due/Upcoming Recurring Bills + Friend Payables)">
-            Formula: Liquid Cash (${moneySpan(sc.available_liquid_cash)}) − Commitments (${moneySpan(sc.upcoming_commitments)})
+          <div class="text-xs text-slate-600 dark:text-[#94A3B8] tabular-nums" title="${isMonthView ? 'Available Liquid Cash − Commitments Payable This Month (Next-month bills/CC dues excluded)' : 'Available Liquid Cash − All Active Commitments (Credit Card Billed Due + Current & Next-Month Bills + Friend Payables)'}">
+            ${isMonthView
+              ? `Formula (${esc(moLabel)}): Liquid Cash (${moneySpan(sc.available_liquid_cash)}) − Due This Month (${moneySpan(activeCommit)})`
+              : `Formula (Overall): Liquid Cash (${moneySpan(sc.available_liquid_cash)}) − All Commitments (${moneySpan(activeCommit)})`}
           </div>
-          <div class="flex flex-wrap items-center gap-3 pt-1 text-xs">
+          <div class="flex flex-wrap items-center gap-2 pt-0.5 text-xs">
             <div class="glass-subcard px-3 py-1.5 rounded-xl">
               <span class="text-slate-500 dark:text-[#94A3B8]">Daily Allowance:</span>
-              <span class="font-bold ml-1 tabular-nums">${moneySpan(sc.daily_spend_allowance, 'text-sky-600 dark:text-[#38BDF8]')}/day</span>
+              <span class="font-bold ml-1 tabular-nums">${moneySpan(activeDaily, 'text-sky-600 dark:text-[#38BDF8]')}/day</span>
               <span class="text-[10px] text-slate-400 dark:text-[#94A3B8] ml-1">(${sc.days_remaining_in_month}d left)</span>
             </div>
             <div class="glass-subcard px-3 py-1.5 rounded-xl">
               <span class="text-slate-500 dark:text-[#94A3B8]">MTD Burn Rate:</span>
               <span class="font-bold ml-1 tabular-nums">${moneySpan(sc.daily_burn_rate)}/day</span>
             </div>
-            ${Number(sc.expected_income_this_month || 0) > 0 ? `
+            ${expIncMo > 0 ? `
             <div class="glass-subcard px-3 py-1.5 rounded-xl border border-emerald-400/30">
-              <span class="text-slate-500 dark:text-[#94A3B8]">Expected Income (Rest of Month):</span>
-              <span class="font-bold ml-1 tabular-nums">${moneySpan(sc.expected_income_this_month, 'text-emerald-600 dark:text-[#10B981]', true)}</span>
-              <span class="text-[10px] text-slate-400 dark:text-[#94A3B8] ml-1">(Proj. Cash ${moneySpan(sc.projected_liquid_with_expected_income)})</span>
+              <span class="text-slate-500 dark:text-[#94A3B8]">Upcoming Income (${esc(moLabel)}):</span>
+              <span class="font-bold ml-1 tabular-nums">${moneySpan(expIncMo, 'text-emerald-600 dark:text-[#10B981]', true)}</span>
+              <span class="text-[10px] text-slate-400 dark:text-[#94A3B8] ml-1">(Net After All Dues: ${moneySpan(netOverallWithInc, netOverallWithInc >= 0 ? 'text-emerald-600 dark:text-[#10B981] font-semibold' : 'text-rose-600 dark:text-[#F43F5E] font-semibold', true)})</span>
             </div>` : ''}
+            ${isMonthView && nextMoTotal > 0 ? `
+            <div class="glass-subcard px-3 py-1.5 rounded-xl border border-sky-400/25">
+              <span class="text-slate-500 dark:text-[#94A3B8]">Due Next Month (Excluded):</span>
+              <span class="font-bold ml-1 tabular-nums">${moneySpan(nextMoTotal, 'text-sky-600 dark:text-[#38BDF8]')}</span>
+              <span class="text-[10px] text-slate-400 dark:text-[#94A3B8] ml-1">(Overall: ${moneySpan(sc.safe_to_spend, '', true)})</span>
+            </div>` : (!isMonthView && nextMoTotal > 0 ? `
+            <div class="glass-subcard px-3 py-1.5 rounded-xl border border-sky-400/25">
+              <span class="text-slate-500 dark:text-[#94A3B8]">Isolated ${esc(moLabel)} Only:</span>
+              <span class="font-bold ml-1 tabular-nums">${moneySpan(sc.current_month_safe_to_spend, Number(sc.current_month_safe_to_spend || 0) >= 0 ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]', true)}</span>
+            </div>` : '')}
           </div>
         </div>
 
         <div class="lg:col-span-7 space-y-3">
           <div>
             <div class="flex items-center justify-between text-xs mb-1.5 tabular-nums">
-              <span class="font-semibold text-slate-700 dark:text-slate-200">Committed Funds: ${commitPct.toFixed(1)}% (${moneySpan(sc.upcoming_commitments)})</span>
+              <span class="font-semibold text-slate-700 dark:text-slate-200">${isMonthView ? `Committed (${esc(moLabel)}):` : 'Committed (Overall):'} ${commitPct.toFixed(1)}% (${moneySpan(activeCommit)})</span>
               <span class="font-semibold ${safePos ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]'}">Free Buffer: ${safePct.toFixed(1)}%</span>
             </div>
             <div class="w-full h-3 rounded-full bg-slate-900/10 dark:bg-white/10 overflow-hidden flex">
@@ -4771,14 +4878,14 @@
               <div class="text-[10px] text-slate-400 dark:text-[#94A3B8]">Banks + Cash</div>
             </div>
             <div class="glass-subcard p-2.5 rounded-xl">
-              <div class="text-[10px] text-slate-500 dark:text-[#94A3B8]">CC Billed Due</div>
-              <div class="font-bold mt-0.5 tabular-nums">${moneySpan(sc.cc_billed_due, sc.cc_billed_due > 0 ? 'text-rose-600 dark:text-[#F43F5E]' : '')}</div>
-              <div class="text-[10px] text-slate-400 dark:text-[#94A3B8]">Unbilled: ${moneySpan(sc.cc_unbilled_amount)}</div>
+              <div class="text-[10px] text-slate-500 dark:text-[#94A3B8]">${isMonthView ? `CC Due (${esc(moLabel)})` : 'CC Billed Due (Total)'}</div>
+              <div class="font-bold mt-0.5 tabular-nums">${moneySpan(activeCcDue, activeCcDue > 0 ? 'text-rose-600 dark:text-[#F43F5E]' : '')}</div>
+              <div class="text-[10px] text-slate-400 dark:text-[#94A3B8]">${Number(sc.cc_billed_due_next_month || 0) > 0 && isMonthView ? `Next mo: ${moneySpan(sc.cc_billed_due_next_month)}` : `Unbilled: ${moneySpan(sc.cc_unbilled_amount)}`}</div>
             </div>
             <div class="glass-subcard p-2.5 rounded-xl">
-              <div class="text-[10px] text-slate-500 dark:text-[#94A3B8]">Recurring Bills</div>
-              <div class="font-bold mt-0.5 tabular-nums">${moneySpan(sc.recurring_bills_total, sc.recurring_bills_total > 0 ? 'text-amber-600 dark:text-amber-300' : '')}</div>
-              <div class="text-[10px] text-slate-400 dark:text-[#94A3B8]">Due + Upcoming</div>
+              <div class="text-[10px] text-slate-500 dark:text-[#94A3B8]">${isMonthView ? `Bills (${esc(moLabel)})` : 'Recurring Bills (All)'}</div>
+              <div class="font-bold mt-0.5 tabular-nums">${moneySpan(activeRecBills, activeRecBills > 0 ? 'text-amber-600 dark:text-amber-300' : '')}</div>
+              <div class="text-[10px] text-slate-400 dark:text-[#94A3B8]">${Number(sc.bills_due_next_month || 0) > 0 ? (isMonthView ? `Next mo: ${moneySpan(sc.bills_due_next_month)}` : `This mo: ${moneySpan(sc.bills_due_this_month)}`) : 'Due + Upcoming'}</div>
             </div>
             <div class="glass-subcard p-2.5 rounded-xl">
               <div class="text-[10px] text-slate-500 dark:text-[#94A3B8]">Friend Payables</div>
@@ -4789,6 +4896,18 @@
         </div>
       </div>
     `;
+    $('#an-spend-view-month')?.addEventListener('click', () => {
+      if (state.analyticsSpendView !== 'month') {
+        state.analyticsSpendView = 'month';
+        renderAnalyticsScreen();
+      }
+    });
+    $('#an-spend-view-overall')?.addEventListener('click', () => {
+      if (state.analyticsSpendView !== 'overall') {
+        state.analyticsSpendView = 'overall';
+        renderAnalyticsScreen();
+      }
+    });
 
     // Module B: Core Financial KPI Strip
     const k = d.kpis || {};
@@ -5042,12 +5161,14 @@
       txs = await api(`/api/transactions?${params.toString()}`);
     }
 
-    const canShowReserves = !wallet && !person && !cat && !splitsOnly && (!action || action === 'reserve_allocation');
+    const canShowReserves = !person && !cat && !splitsOnly && (!action || action === 'reserve_allocation');
     if (canShowReserves) {
       const resData = state.reserves || (await api('/api/reserves'));
       const q = search.toLowerCase();
+      const walletIdFilter = wallet ? Number(wallet) : null;
       const resItems = (resData.entries || [])
-        .filter((en) => !q || en.reserve_name.toLowerCase().includes(q) || (en.note || '').toLowerCase().includes(q) || en.date.includes(q))
+        .filter((en) => !walletIdFilter || en.wallet_id === walletIdFilter)
+        .filter((en) => !q || en.reserve_name.toLowerCase().includes(q) || (en.wallet_name || '').toLowerCase().includes(q) || (en.note || '').toLowerCase().includes(q) || en.date.includes(q))
         .map((en) => ({
           _isReserveEntry: true,
           id: en.id,
@@ -5055,6 +5176,8 @@
           action_type: 'reserve_allocation',
           entry_type: en.entry_type,
           reserve_name: en.reserve_name,
+          wallet_id: en.wallet_id,
+          wallet_name: en.wallet_name || '',
           amount: en.amount,
           note: en.note,
         }));
@@ -5091,13 +5214,18 @@
           const badgeCls = isDep
             ? 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/25'
             : 'bg-rose-500/15 text-rose-700 dark:text-[#F43F5E] border border-rose-500/25';
-          const title = isDep ? `Allocated to ${tx.reserve_name}` : `Withdrawn from ${tx.reserve_name}`;
+          const title = isDep
+            ? `Allocated to ${tx.reserve_name}${tx.wallet_name ? ` (from ${tx.wallet_name})` : ''}`
+            : `Withdrawn from ${tx.reserve_name}${tx.wallet_name ? ` (to ${tx.wallet_name})` : ''}`;
+          const sourceBadge = tx.wallet_name
+            ? `<span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-sky-500/15 border border-sky-500/25 text-sky-700 dark:text-[#38BDF8]">${isDep ? `From ${esc(tx.wallet_name)}` : `To ${esc(tx.wallet_name)}`}</span>`
+            : `<span class="text-[10px] px-2 py-0.5 rounded-full bg-white/10 border border-white/15 text-slate-500 dark:text-[#94A3B8]">Excluded from Net Worth</span>`;
           return `
             <div class="glass-card glass-card-interactive p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div class="min-w-0">
                 <div class="flex flex-wrap items-center gap-2">
                   <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${badgeCls}">${badgeLbl}</span>
-                  <span class="text-[10px] px-2 py-0.5 rounded-full bg-white/10 border border-white/15 text-slate-500 dark:text-[#94A3B8]">Excluded from Net Worth</span>
+                  ${sourceBadge}
                   <span class="text-xs text-slate-400 dark:text-[#94A3B8]">${esc(tx.date)}</span>
                 </div>
                 <div class="text-sm font-semibold mt-1">${esc(title)}</div>

@@ -801,6 +801,7 @@ def _init_db_internal(db_path: str | Path | None = None) -> None:
             entry_type TEXT NOT NULL CHECK(entry_type IN ('deposit', 'withdrawal')),
             amount REAL NOT NULL CHECK(amount > 0),
             note TEXT NOT NULL DEFAULT '',
+            wallet_id INTEGER REFERENCES wallets(id) ON DELETE SET NULL,
             created_at TEXT NOT NULL
         )
         """,
@@ -1000,6 +1001,17 @@ def _init_db_internal(db_path: str | Path | None = None) -> None:
             ri_cols = {r["name"] for r in conn.execute("PRAGMA table_info(recurring_incomes)").fetchall()}
         if "adjust_business_days" not in ri_cols:
             conn.execute("ALTER TABLE recurring_incomes ADD COLUMN adjust_business_days INTEGER NOT NULL DEFAULT 0")
+        if is_pg:
+            re_cols = {
+                r["name"]
+                for r in conn.execute(
+                    "SELECT column_name AS name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'reserve_entries'"
+                ).fetchall()
+            }
+        else:
+            re_cols = {r["name"] for r in conn.execute("PRAGMA table_info(reserve_entries)").fetchall()}
+        if "wallet_id" not in re_cols:
+            conn.execute("ALTER TABLE reserve_entries ADD COLUMN wallet_id INTEGER")
         _seed_defaults(conn)
 
 
@@ -1446,6 +1458,17 @@ def _compute_wallet_balances(conn: sqlite3.Connection) -> dict[int, float]:
     # Investment sells
     for row in conn.execute(
         "SELECT wallet_id, SUM(amount) AS total FROM transactions WHERE action_type = 'invest_sell' AND wallet_id IS NOT NULL GROUP BY wallet_id"
+    ).fetchall():
+        balances[row["wallet_id"]] = balances.get(row["wallet_id"], 0.0) + float(row["total"])
+
+    # Wallet-funded Savings & Reserves transfers (isolated entries have wallet_id IS NULL)
+    for row in conn.execute(
+        "SELECT wallet_id, SUM(amount) AS total FROM reserve_entries WHERE entry_type = 'deposit' AND wallet_id IS NOT NULL GROUP BY wallet_id"
+    ).fetchall():
+        balances[row["wallet_id"]] = balances.get(row["wallet_id"], 0.0) - float(row["total"])
+
+    for row in conn.execute(
+        "SELECT wallet_id, SUM(amount) AS total FROM reserve_entries WHERE entry_type = 'withdrawal' AND wallet_id IS NOT NULL GROUP BY wallet_id"
     ).fetchall():
         balances[row["wallet_id"]] = balances.get(row["wallet_id"], 0.0) + float(row["total"])
 
@@ -2209,9 +2232,13 @@ def get_analytics(
         bank_cash_total = 0.0
         credit_card_net = 0.0
         billed_card_due = 0.0
+        cc_billed_due_this_month = 0.0
+        cc_billed_due_next_month = 0.0
         unbilled_card_amount = 0.0
         total_credit_limit = 0.0
         card_reminders: list[dict[str, Any]] = []
+        cur_ym = ref.strftime("%Y-%m")
+        cur_month_label = ref.strftime("%b %Y")
 
         for r in all_wallet_rows:
             bal = wallet_balances.get(r["id"], 0.0)
@@ -2223,12 +2250,20 @@ def get_analytics(
                 billed_card_due += cc["billed_due"]
                 unbilled_card_amount += cc["unbilled_amount"]
                 total_credit_limit += float(cc["credit_limit"] or 0.0)
+                if cc["billed_due"] >= 0.01:
+                    cc_due_ym = str(cc.get("due_date") or "")[:7]
+                    if not cc_due_ym or cc_due_ym <= cur_ym:
+                        cc_billed_due_this_month += cc["billed_due"]
+                    else:
+                        cc_billed_due_next_month += cc["billed_due"]
                 if not r["is_archived"] and cc["billed_due"] >= 0.01:
                     card_reminders.append({"wallet_id": r["id"], "name": r["name"], **cc})
 
         bank_cash_total = round2(bank_cash_total)
         credit_card_net = round2(credit_card_net)
         billed_card_due = round2(billed_card_due)
+        cc_billed_due_this_month = round2(cc_billed_due_this_month)
+        cc_billed_due_next_month = round2(cc_billed_due_next_month)
         unbilled_card_amount = round2(unbilled_card_amount)
         credit_card_outstanding = round2(max(0.0, -credit_card_net))
         total_credit_limit = round2(total_credit_limit)
@@ -2251,17 +2286,38 @@ def get_analytics(
         bills_due_now = round2(bills_summary["total_due_now"])
         bills_upcoming = round2(bills_summary["upcoming_total"])
         recurring_commitments = round2(bills_due_now + bills_upcoming)
+        bills_due_this_month = 0.0
+        bills_due_next_month = 0.0
+        for b in bills_overview["bills"]:
+            if b["status"] in ("overdue", "due", "upcoming"):
+                b_due_ym = str(b.get("due_date") or "")[:7]
+                b_amt = float(b.get("amount") or 0.0)
+                if not b_due_ym or b_due_ym <= cur_ym:
+                    bills_due_this_month += b_amt
+                else:
+                    bills_due_next_month += b_amt
+        bills_due_this_month = round2(bills_due_this_month)
+        bills_due_next_month = round2(bills_due_next_month)
 
-        # Spend Capacity & Safe-to-Spend Gauge
+        # Spend Capacity & Safe-to-Spend Gauge (Overall vs Current-Month isolated by payable due date)
         upcoming_commitments = round2(billed_card_due + recurring_commitments + i_owe)
         spend_capacity = round2(bank_cash_total - upcoming_commitments)
+        current_month_commitments = round2(cc_billed_due_this_month + bills_due_this_month + i_owe)
+        current_month_safe_to_spend = round2(bank_cash_total - current_month_commitments)
+        next_month_commitments = round2(cc_billed_due_next_month + bills_due_next_month)
         days_in_month = calendar.monthrange(ref.year, ref.month)[1]
         days_remaining_month = max(1, (days_in_month - ref.day) + 1)
         daily_spend_allowance = round2(max(0.0, spend_capacity) / days_remaining_month)
+        current_month_daily_allowance = round2(max(0.0, current_month_safe_to_spend) / days_remaining_month)
         committed_pct_of_cash = (
             round(min(100.0, (upcoming_commitments / bank_cash_total) * 100.0), 1)
             if bank_cash_total > 0
             else (100.0 if upcoming_commitments > 0 else 0.0)
+        )
+        current_month_committed_pct = (
+            round(min(100.0, (current_month_commitments / bank_cash_total) * 100.0), 1)
+            if bank_cash_total > 0
+            else (100.0 if current_month_commitments > 0 else 0.0)
         )
 
         # Fetch strictly operational Income & Expense rows (transfers, CC repayments, invest, reserve entries excluded)
@@ -2442,6 +2498,7 @@ def get_analytics(
         expected_income_in_period = round2(expected_income_in_period)
         upcoming_incomes.sort(key=lambda x: (x["date"], x["id"]))
         projected_liquid_with_expected_income = round2(projected_month_end_liquid + expected_income_this_month)
+        net_overall_with_expected_income = round2((bank_cash_total + expected_income_this_month) - upcoming_commitments)
         projected_period_income = round2(period_income + expected_income_in_period)
         projected_savings_rate_pct = (
             round(((projected_period_income - period_expenses) / projected_period_income) * 100.0, 1)
@@ -2662,14 +2719,24 @@ def get_analytics(
             "prev_label": spec["prev_label"],
             "spend_capacity": {
                 "available_liquid_cash": bank_cash_total,
+                "current_month_label": cur_month_label,
                 "cc_billed_due": billed_card_due,
+                "cc_billed_due_this_month": cc_billed_due_this_month,
+                "cc_billed_due_next_month": cc_billed_due_next_month,
                 "cc_unbilled_amount": unbilled_card_amount,
                 "bills_due_now": bills_due_now,
                 "bills_upcoming": bills_upcoming,
+                "bills_due_this_month": bills_due_this_month,
+                "bills_due_next_month": bills_due_next_month,
                 "recurring_bills_total": recurring_commitments,
                 "friend_payables": i_owe,
                 "upcoming_commitments": upcoming_commitments,
                 "safe_to_spend": spend_capacity,
+                "current_month_commitments": current_month_commitments,
+                "current_month_safe_to_spend": current_month_safe_to_spend,
+                "current_month_daily_allowance": current_month_daily_allowance,
+                "current_month_committed_pct": current_month_committed_pct,
+                "next_month_commitments": next_month_commitments,
                 "days_remaining_in_month": days_remaining_month,
                 "daily_spend_allowance": daily_spend_allowance,
                 "committed_pct_of_cash": committed_pct_of_cash,
@@ -2680,6 +2747,7 @@ def get_analytics(
                 "projected_month_end_liquid": projected_month_end_liquid,
                 "expected_income_this_month": expected_income_this_month,
                 "projected_liquid_with_expected_income": projected_liquid_with_expected_income,
+                "net_overall_with_expected_income": net_overall_with_expected_income,
                 "upcoming_incomes": upcoming_incomes[:6],
             },
             "kpis": {
@@ -3656,9 +3724,10 @@ def get_reserves_overview(db_path: str | Path | None = None) -> dict[str, Any]:
 
         entry_rows = conn.execute(
             """
-            SELECT re.*, res.name AS reserve_name
+            SELECT re.*, res.name AS reserve_name, COALESCE(w.name, '') AS wallet_name
             FROM reserve_entries re
             JOIN reserves res ON res.id = re.reserve_id
+            LEFT JOIN wallets w ON w.id = re.wallet_id
             ORDER BY re.date DESC, re.id DESC
             LIMIT 300
             """
@@ -3671,6 +3740,8 @@ def get_reserves_overview(db_path: str | Path | None = None) -> dict[str, Any]:
                 "date": e["date"],
                 "entry_type": e["entry_type"],
                 "amount": round2(float(e["amount"])),
+                "wallet_id": e["wallet_id"],
+                "wallet_name": e["wallet_name"] or "",
                 "note": e["note"] or "",
                 "created_at": e["created_at"],
             }
@@ -3690,12 +3761,24 @@ def get_reserves_overview(db_path: str | Path | None = None) -> dict[str, Any]:
         conn.close()
 
 
+def _validate_reserve_wallet(conn: sqlite3.Connection, wallet_id: int | None) -> int | None:
+    if wallet_id is None:
+        return None
+    w = conn.execute("SELECT id, name, wallet_type FROM wallets WHERE id = ?", (int(wallet_id),)).fetchone()
+    if not w:
+        raise ValueError("Selected funding wallet not found")
+    if w["wallet_type"] not in ("bank", "cash"):
+        raise ValueError("Reserve transfers only support Bank accounts or Cash wallet")
+    return int(w["id"])
+
+
 def create_reserve(
     name: str,
     target_amount: float = 0.0,
     initial_amount: float = 0.0,
     target_date: str = "",
     notes: str = "",
+    wallet_id: int | None = None,
     db_path: str | Path | None = None,
 ) -> dict[str, Any]:
     clean_name = name.strip()
@@ -3727,12 +3810,13 @@ def create_reserve(
         )
         res_id = cur.lastrowid
         if initial > 0:
+            validated_wid = _validate_reserve_wallet(conn, wallet_id)
             conn.execute(
                 """
-                INSERT INTO reserve_entries (reserve_id, date, entry_type, amount, note, created_at)
-                VALUES (?, ?, 'deposit', ?, ?, ?)
+                INSERT INTO reserve_entries (reserve_id, date, entry_type, amount, note, wallet_id, created_at)
+                VALUES (?, ?, 'deposit', ?, ?, ?, ?)
                 """,
-                (res_id, _today_str(), initial, "Initial balance", now),
+                (res_id, _today_str(), initial, "Initial balance", validated_wid, now),
             )
         items = [r for r in _list_reserves_summary(conn) if r["id"] == res_id]
         return items[0]
@@ -3785,6 +3869,7 @@ def delete_reserve(reserve_id: int, db_path: str | Path | None = None) -> None:
         existing = conn.execute("SELECT id FROM reserves WHERE id = ?", (reserve_id,)).fetchone()
         if not existing:
             raise ValueError("Reserve not found")
+        conn.execute("DELETE FROM reserve_entries WHERE reserve_id = ?", (reserve_id,))
         conn.execute("DELETE FROM reserves WHERE id = ?", (reserve_id,))
 
 
@@ -3794,6 +3879,7 @@ def add_reserve_entry(
     amount: float,
     entry_date: str | None = None,
     note: str = "",
+    wallet_id: int | None = None,
     db_path: str | Path | None = None,
 ) -> dict[str, Any]:
     if entry_type not in ("deposit", "withdrawal"):
@@ -3811,24 +3897,26 @@ def add_reserve_entry(
         res_row = conn.execute("SELECT id, name FROM reserves WHERE id = ?", (reserve_id,)).fetchone()
         if not res_row:
             raise ValueError("Selected Goal / Reserve not found")
+        validated_wid = _validate_reserve_wallet(conn, wallet_id)
         cur_bal = _compute_reserve_balances(conn).get(reserve_id, 0.0)
         if entry_type == "withdrawal" and amt > cur_bal + 1e-6:
             raise ValueError(f"Insufficient balance in '{res_row['name']}' (available ₹{cur_bal:.2f})")
         now = _utc_iso()
         cur = conn.execute(
             """
-            INSERT INTO reserve_entries (reserve_id, date, entry_type, amount, note, created_at)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO reserve_entries (reserve_id, date, entry_type, amount, note, wallet_id, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
-            (reserve_id, dt, entry_type, amt, (note or "").strip(), now),
+            (reserve_id, dt, entry_type, amt, (note or "").strip(), validated_wid, now),
         )
         conn.execute("UPDATE reserves SET updated_at = ? WHERE id = ?", (now, reserve_id))
         entry_id = cur.lastrowid
         row = conn.execute(
             """
-            SELECT re.*, res.name AS reserve_name
+            SELECT re.*, res.name AS reserve_name, COALESCE(w.name, '') AS wallet_name
             FROM reserve_entries re
             JOIN reserves res ON res.id = re.reserve_id
+            LEFT JOIN wallets w ON w.id = re.wallet_id
             WHERE re.id = ?
             """,
             (entry_id,),
@@ -3840,6 +3928,8 @@ def add_reserve_entry(
             "date": row["date"],
             "entry_type": row["entry_type"],
             "amount": round2(float(row["amount"])),
+            "wallet_id": row["wallet_id"],
+            "wallet_name": row["wallet_name"] or "",
             "note": row["note"] or "",
             "created_at": row["created_at"],
         }
