@@ -184,6 +184,8 @@ _TABLES_WITH_ID = {
     "recurring_bill_payments",
     "autopays",
     "autopay_executions",
+    "recurring_incomes",
+    "recurring_income_executions",
     "notifications",
 }
 
@@ -876,9 +878,43 @@ def _init_db_internal(db_path: str | Path | None = None) -> None:
             transaction_id INTEGER,
             bill_id INTEGER,
             autopay_id INTEGER,
+            recurring_income_id INTEGER,
             notify_at_ist TEXT NOT NULL,
             is_read INTEGER NOT NULL DEFAULT 0,
             created_at TEXT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS recurring_incomes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            income_type TEXT NOT NULL DEFAULT 'salary' CHECK(income_type IN ('salary', 'investment_redemption', 'dividend', 'rental', 'other')),
+            amount REAL NOT NULL CHECK(amount > 0),
+            start_date TEXT NOT NULL,
+            credit_day INTEGER NOT NULL CHECK(credit_day BETWEEN 1 AND 31),
+            credit_time TEXT NOT NULL DEFAULT '09:00',
+            duration_months INTEGER NOT NULL DEFAULT 0 CHECK(duration_months >= 0),
+            wallet_id INTEGER NOT NULL REFERENCES wallets(id),
+            category_name TEXT NOT NULL DEFAULT 'Salary',
+            note TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'paused', 'cancelled', 'completed')),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS recurring_income_executions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            recurring_income_id INTEGER NOT NULL REFERENCES recurring_incomes(id) ON DELETE CASCADE,
+            cycle_key TEXT NOT NULL,
+            cycle_index INTEGER NOT NULL DEFAULT 1,
+            scheduled_at_ist TEXT NOT NULL,
+            executed_at_ist TEXT NOT NULL,
+            amount REAL NOT NULL CHECK(amount > 0),
+            wallet_id INTEGER REFERENCES wallets(id) ON DELETE SET NULL,
+            transaction_id INTEGER REFERENCES transactions(id) ON DELETE SET NULL,
+            created_at TEXT NOT NULL,
+            UNIQUE(recurring_income_id, cycle_key)
         )
         """,
         "CREATE INDEX IF NOT EXISTS idx_tx_date ON transactions(date DESC, id DESC)",
@@ -888,6 +924,7 @@ def _init_db_internal(db_path: str | Path | None = None) -> None:
         "CREATE INDEX IF NOT EXISTS idx_reserve_entries_res ON reserve_entries(reserve_id, date DESC, id DESC)",
         "CREATE INDEX IF NOT EXISTS idx_bill_payments_cycle ON recurring_bill_payments(bill_id, cycle_key)",
         "CREATE INDEX IF NOT EXISTS idx_autopay_exec_cycle ON autopay_executions(autopay_id, cycle_key)",
+        "CREATE INDEX IF NOT EXISTS idx_rec_income_exec_cycle ON recurring_income_executions(recurring_income_id, cycle_key)",
         "CREATE INDEX IF NOT EXISTS idx_notifications_time ON notifications(is_read, notify_at_ist DESC, id DESC)",
     ]
     with atomic_tx(db_path) as conn:
@@ -940,6 +977,17 @@ def _init_db_internal(db_path: str | Path | None = None) -> None:
             bill_cols = {r["name"] for r in conn.execute("PRAGMA table_info(recurring_bills)").fetchall()}
         if "due_next_month" not in bill_cols:
             conn.execute("ALTER TABLE recurring_bills ADD COLUMN due_next_month INTEGER NOT NULL DEFAULT -1")
+        if is_pg:
+            notif_cols = {
+                r["name"]
+                for r in conn.execute(
+                    "SELECT column_name AS name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'notifications'"
+                ).fetchall()
+            }
+        else:
+            notif_cols = {r["name"] for r in conn.execute("PRAGMA table_info(notifications)").fetchall()}
+        if "recurring_income_id" not in notif_cols:
+            conn.execute("ALTER TABLE notifications ADD COLUMN recurring_income_id INTEGER")
         _seed_defaults(conn)
 
 
@@ -1311,6 +1359,13 @@ def reset_all_data(password: str, db_path: str | Path | None = None) -> None:
         pin_changed = pin_changed_row["value"] if pin_changed_row else "0"
 
         for tbl in (
+            "notifications",
+            "recurring_income_executions",
+            "recurring_incomes",
+            "autopay_executions",
+            "autopays",
+            "recurring_bill_payments",
+            "recurring_bills",
             "reserve_entries",
             "reserves",
             "transaction_splits",
@@ -1991,6 +2046,7 @@ def get_dashboard(
         bill_reminders = [b for b in bills_overview["bills"] if b["status"] in ("overdue", "due")]
         now_ist = (as_of_dt.astimezone(IST) if as_of_dt else _ist_now())
         autopays_ov = _build_autopays_overview(conn, now_ist)
+        rec_incomes_ov = _build_recurring_incomes_overview(conn, now_ist)
         unread_notifications = conn.execute("SELECT COUNT(*) FROM notifications WHERE is_read = 0").fetchone()[0]
 
         return {
@@ -2012,6 +2068,7 @@ def get_dashboard(
             "bill_reminders": bill_reminders,
             "bills_summary": bills_overview["summary"],
             "autopays_summary": autopays_ov["summary"],
+            "recurring_incomes_summary": rec_incomes_ov["summary"],
             "unread_notifications": int(unread_notifications),
             "charts": {
                 "allocation": allocation,
@@ -2313,6 +2370,70 @@ def get_analytics(
         remaining_projected_spend = round2(max(0.0, projected_month_end_spend - mtd_expenses))
         projected_month_end_liquid = round2(bank_cash_total - remaining_projected_spend)
 
+        # Scheduled Future Recurring Incomes (date-aware: after ref within current month / timeframe)
+        ri_rows = conn.execute("SELECT * FROM recurring_incomes WHERE status = 'active' ORDER BY credit_day ASC, id ASC").fetchall()
+        ri_done_rows = conn.execute("SELECT recurring_income_id, cycle_key FROM recurring_income_executions").fetchall()
+        ri_done_map: dict[int, set[str]] = {}
+        for er in ri_done_rows:
+            ri_done_map.setdefault(er["recurring_income_id"], set()).add(er["cycle_key"])
+
+        cur_month_end = _ym_bounds(ref.year, ref.month)[1]
+        expected_end_str = ce if ce else cur_month_end.strftime("%Y-%m-%d")
+        max_ym_end = max(cur_month_end.strftime("%Y-%m-%d"), expected_end_str)
+        max_y, max_m = int(max_ym_end[:4]), int(max_ym_end[5:7])
+        ref_iso = ref.strftime("%Y-%m-%d")
+        expected_income_this_month = 0.0
+        expected_income_in_period = 0.0
+        scheduled_by_ym: dict[str, float] = {}
+        upcoming_incomes: list[dict[str, Any]] = []
+
+        for ri in ri_rows:
+            rid = ri["id"]
+            ramt = round2(float(ri["amount"]))
+            sd = date.fromisoformat(ri["start_date"])
+            cday = int(ri["credit_day"])
+            dur = int(ri["duration_months"] or 0)
+            done_keys = ri_done_map.get(rid, set())
+            fy, fm = _autopay_first_ym(sd, cday)
+            # Enumerate up to max(horizon, end of timeframe) cleanly
+            total_span_months = max(1, (max_y - fy) * 12 + (max_m - fm) + 1)
+            max_cycles = min(total_span_months, dur) if dur > 0 else min(total_span_months, 240)
+            for idx in range(max_cycles):
+                oy, om = _add_months_ym(fy, fm, idx)
+                occ_d = _bill_date_for_month(oy, om, cday)
+                occ_iso = occ_d.strftime("%Y-%m-%d")
+                ckey = f"{oy:04d}-{om:02d}"
+                if occ_d < sd or occ_iso <= ref_iso or ckey in done_keys:
+                    continue
+                if occ_d <= cur_month_end:
+                    expected_income_this_month += ramt
+                if _in_range(occ_iso, cs, ce) and (ce is not None or occ_d <= cur_month_end):
+                    expected_income_in_period += ramt
+                    scheduled_by_ym[ckey] = scheduled_by_ym.get(ckey, 0.0) + ramt
+                    upcoming_incomes.append(
+                        {
+                            "id": rid,
+                            "name": ri["name"],
+                            "income_type": ri["income_type"],
+                            "category_name": ri["category_name"] or "Salary",
+                            "date": occ_iso,
+                            "credit_time": ri["credit_time"] or "09:00",
+                            "amount": ramt,
+                            "wallet_name": wallet_name_map.get(ri["wallet_id"], ""),
+                        }
+                    )
+
+        expected_income_this_month = round2(expected_income_this_month)
+        expected_income_in_period = round2(expected_income_in_period)
+        upcoming_incomes.sort(key=lambda x: (x["date"], x["id"]))
+        projected_liquid_with_expected_income = round2(projected_month_end_liquid + expected_income_this_month)
+        projected_period_income = round2(period_income + expected_income_in_period)
+        projected_savings_rate_pct = (
+            round(((projected_period_income - period_expenses) / projected_period_income) * 100.0, 1)
+            if projected_period_income > 0
+            else None
+        )
+
         # Monthly trend sequence
         trend_end_y, trend_end_m = spec["trend_end"]
         if spec["timeframe"] == "all_time" and monthly_buckets:
@@ -2328,6 +2449,7 @@ def get_analytics(
         monthly_trend = []
         for ym in trend_yms:
             inc = round2(monthly_buckets.get(ym, {}).get("income", 0.0))
+            sched_inc = round2(scheduled_by_ym.get(ym, 0.0))
             exp = round2(monthly_buckets.get(ym, {}).get("expense", 0.0))
             try:
                 y_i, m_i = int(ym[:4]), int(ym[5:7])
@@ -2339,6 +2461,7 @@ def get_analytics(
                     "ym": ym,
                     "label": lbl,
                     "income": inc,
+                    "scheduled_income": sched_inc,
                     "expense": exp,
                     "net_cash_flow": round2(inc - exp),
                 }
@@ -2504,6 +2627,16 @@ def get_analytics(
                 }
             )
 
+        if expected_income_this_month > 0 and upcoming_incomes:
+            nxt_inc = upcoming_incomes[0]
+            insights.append(
+                {
+                    "tone": "emerald",
+                    "title": "Upcoming Recurring Income",
+                    "text": f"₹{expected_income_this_month:,.2f} scheduled later this month (next: {nxt_inc['name']} +₹{nxt_inc['amount']:,.2f} on {nxt_inc['date']}), projecting month-end liquid cash to ₹{projected_liquid_with_expected_income:,.2f}.",
+                }
+            )
+
         total_inv_pnl = round2(total_investment_value - total_investment_cost)
         total_inv_pnl_pct = round((total_inv_pnl / total_investment_cost) * 100.0, 1) if total_investment_cost > 0 else 0.0
 
@@ -2530,6 +2663,9 @@ def get_analytics(
                 "daily_burn_rate": daily_burn_rate,
                 "projected_month_end_spend": projected_month_end_spend,
                 "projected_month_end_liquid": projected_month_end_liquid,
+                "expected_income_this_month": expected_income_this_month,
+                "projected_liquid_with_expected_income": projected_liquid_with_expected_income,
+                "upcoming_incomes": upcoming_incomes[:6],
             },
             "kpis": {
                 "true_net_worth": true_net_worth,
@@ -2542,6 +2678,9 @@ def get_analytics(
                 "total_credit_limit": total_credit_limit,
                 "credit_utilization_pct": credit_utilization_pct,
                 "period_income": period_income,
+                "expected_income_in_period": expected_income_in_period,
+                "projected_period_income": projected_period_income,
+                "projected_savings_rate_pct": projected_savings_rate_pct,
                 "period_expenses": period_expenses,
                 "net_savings": net_savings,
                 "savings_rate_pct": savings_rate_pct,
@@ -3130,6 +3269,10 @@ def update_transaction(tx_id: int, data: dict[str, Any], db_path: str | Path | N
         )
         conn.execute(
             "UPDATE autopay_executions SET amount = ?, wallet_id = ? WHERE transaction_id = ?",
+            (tx["amount"], tx["wallet_id"], tx_id),
+        )
+        conn.execute(
+            "UPDATE recurring_income_executions SET amount = ?, wallet_id = ? WHERE transaction_id = ?",
             (tx["amount"], tx["wallet_id"], tx_id),
         )
 
@@ -4271,6 +4414,7 @@ def _insert_notification(
     transaction_id: int | None = None,
     bill_id: int | None = None,
     autopay_id: int | None = None,
+    recurring_income_id: int | None = None,
 ) -> bool:
     if conn.execute("SELECT 1 FROM notifications WHERE event_key = ?", (event_key,)).fetchone():
         return False
@@ -4278,8 +4422,8 @@ def _insert_notification(
         """
         INSERT INTO notifications (
             event_key, notif_type, severity, title, message, amount,
-            wallet_id, transaction_id, bill_id, autopay_id, notify_at_ist, is_read, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+            wallet_id, transaction_id, bill_id, autopay_id, recurring_income_id, notify_at_ist, is_read, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
         """,
         (
             event_key,
@@ -4292,6 +4436,7 @@ def _insert_notification(
             transaction_id,
             bill_id,
             autopay_id,
+            recurring_income_id,
             notify_at_ist,
             _utc_iso(),
         ),
@@ -4466,6 +4611,30 @@ def _compute_pending_ist_work(conn: sqlite3.Connection, now_ist: datetime) -> bo
                 ev = f"cc_soon:{wr['id']}:{cc['last_bill_date']}"
                 if not conn.execute("SELECT 1 FROM notifications WHERE event_key = ?", (ev,)).fetchone():
                     return True
+
+    # Check active recurring incomes
+    ri_rows = conn.execute("SELECT * FROM recurring_incomes WHERE status = 'active'").fetchall()
+    if ri_rows:
+        ri_exec_rows = conn.execute("SELECT recurring_income_id, cycle_key FROM recurring_income_executions").fetchall()
+        ri_exec_map: dict[int, set[str]] = {}
+        for er in ri_exec_rows:
+            ri_exec_map.setdefault(er["recurring_income_id"], set()).add(er["cycle_key"])
+        for r in ri_rows:
+            sd = date.fromisoformat(r["start_date"])
+            hh, mm, _ = _parse_hhmm(r["credit_time"])
+            dur = int(r["duration_months"] or 0)
+            done_keys = ri_exec_map.get(r["id"], set())
+            if dur > 0 and len(done_keys) >= dur:
+                return True
+            due_list, next_occ = _autopay_schedule_window(sd, int(r["credit_day"]), hh, mm, dur, now_ist, done_keys)
+            if due_list:
+                return True
+            if next_occ is not None:
+                _, n_ckey, n_dt = next_occ
+                if now_ist >= n_dt - timedelta(hours=24):
+                    ev = f"rec_inc_pre:{r['id']}:{n_ckey}"
+                    if not conn.execute("SELECT 1 FROM notifications WHERE event_key = ?", (ev,)).fetchone():
+                        return True
     return False
 
 
@@ -4685,6 +4854,128 @@ def _run_ist_automations_in_conn(conn: sqlite3.Connection, now_ist: datetime) ->
                     amount=cc["billed_due"],
                     wallet_id=wr["id"],
                     notify_at_ist=now_ist.strftime("%Y-%m-%d 09:00"),
+                ):
+                    changes += 1
+
+    # Recurring Income IST Scheduled Credits (Salary, Investment Redemption / SWP, Dividend, etc.)
+    ri_rows = conn.execute("SELECT * FROM recurring_incomes WHERE status = 'active' ORDER BY id ASC").fetchall()
+    ri_exec_rows = conn.execute("SELECT recurring_income_id, cycle_key FROM recurring_income_executions").fetchall()
+    ri_exec_map: dict[int, set[str]] = {}
+    for er in ri_exec_rows:
+        ri_exec_map.setdefault(er["recurring_income_id"], set()).add(er["cycle_key"])
+
+    income_type_labels = {
+        "salary": "Salary",
+        "investment_redemption": "Investment Redemption",
+        "dividend": "Dividend / Gain",
+        "rental": "Rental / Retainer",
+        "other": "Recurring Income",
+    }
+    for r in ri_rows:
+        rid = r["id"]
+        wid = r["wallet_id"]
+        if wid not in wallets_map or wallets_map[wid]["wallet_type"] == "credit_card":
+            continue
+        wname = wallets_map[wid]["name"]
+        amt = round2(float(r["amount"]))
+        sd = date.fromisoformat(r["start_date"])
+        hh, mm, ctime_str = _parse_hhmm(r["credit_time"])
+        dur = int(r["duration_months"] or 0)
+        done_keys = ri_exec_map.setdefault(rid, set())
+        tlabel = income_type_labels.get(r["income_type"], "Recurring Income")
+
+        due_list, next_occ = _autopay_schedule_window(sd, int(r["credit_day"]), hh, mm, dur, now_ist, done_keys)
+        for cnum, ckey, occ_dt in due_list:
+            if dur > 0 and len(done_keys) >= dur:
+                break
+            occ_date_str = occ_dt.strftime("%Y-%m-%d")
+            occ_ts_str = occ_dt.strftime("%Y-%m-%d %H:%M")
+            cat = (r["category_name"] or "").strip() or tlabel
+            tx_note = f"Recurring Income ({tlabel}): {r['name']} ({ckey} at {ctime_str} IST)" + (f" • {r['note']}" if r["note"] else "")
+            tx = _validate_and_normalize_tx(
+                conn,
+                {
+                    "date": occ_date_str,
+                    "action_type": "income",
+                    "wallet_id": wid,
+                    "amount": amt,
+                    "category_name": cat,
+                    "note": tx_note,
+                },
+            )
+            now_utc = _utc_iso()
+            tx_cur = conn.execute(
+                """
+                INSERT INTO transactions (
+                    date, action_type, amount, my_share, is_split, split_mode, include_me,
+                    wallet_id, paid_by_person_id, from_type, from_id, to_type, to_id,
+                    category_name, asset_id, quantity, borrow_mode, note, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    tx["date"], tx["action_type"], tx["amount"], tx["my_share"], tx["is_split"],
+                    tx["split_mode"], tx["include_me"], tx["wallet_id"], tx["paid_by_person_id"],
+                    tx["from_type"], tx["from_id"], tx["to_type"], tx["to_id"],
+                    tx["category_name"], tx["asset_id"], tx["quantity"], tx["borrow_mode"],
+                    tx["note"], now_utc, now_utc,
+                ),
+            )
+            tx_id = tx_cur.lastrowid
+            conn.execute(
+                """
+                INSERT INTO recurring_income_executions (
+                    recurring_income_id, cycle_key, cycle_index, scheduled_at_ist, executed_at_ist,
+                    amount, wallet_id, transaction_id, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (rid, ckey, cnum, occ_ts_str, now_ist.strftime("%Y-%m-%d %H:%M"), amt, wid, tx_id, now_utc),
+            )
+            done_keys.add(ckey)
+            _insert_notification(
+                conn,
+                event_key=f"rec_inc_exec:{rid}:{ckey}",
+                notif_type="credit",
+                severity="success",
+                title=f"Recurring Income Credited: {r['name']} (+₹{amt:,.2f})",
+                message=f"+₹{amt:,.2f} ({tlabel}) credited to {wname} for cycle {ckey} (scheduled {occ_ts_str} IST).",
+                amount=amt,
+                wallet_id=wid,
+                transaction_id=tx_id,
+                recurring_income_id=rid,
+                notify_at_ist=occ_ts_str,
+            )
+            changes += 1
+
+        if dur > 0 and len(done_keys) >= dur:
+            conn.execute("UPDATE recurring_incomes SET status = 'completed', updated_at = ? WHERE id = ?", (_utc_iso(), rid))
+            if _insert_notification(
+                conn,
+                event_key=f"rec_inc_done:{rid}",
+                notif_type="credit",
+                severity="info",
+                title=f"Recurring Income Completed: {r['name']}",
+                message=f"All {dur} scheduled monthly credits for {r['name']} into {wname} have completed.",
+                amount=amt,
+                wallet_id=wid,
+                recurring_income_id=rid,
+                notify_at_ist=now_ist.strftime("%Y-%m-%d %H:%M"),
+            ):
+                changes += 1
+        elif next_occ is not None:
+            _, n_ckey, n_dt = next_occ
+            if now_ist >= n_dt - timedelta(hours=24):
+                pre_dt = n_dt - timedelta(hours=24)
+                if _insert_notification(
+                    conn,
+                    event_key=f"rec_inc_pre:{rid}:{n_ckey}",
+                    notif_type="credit",
+                    severity="info",
+                    title=f"Recurring Income Upcoming: {r['name']} (+₹{amt:,.2f})",
+                    message=f"+₹{amt:,.2f} ({tlabel}) scheduled to credit {wname} on {n_dt.strftime('%d %b %Y')} at {ctime_str} IST.",
+                    amount=amt,
+                    wallet_id=wid,
+                    recurring_income_id=rid,
+                    notify_at_ist=pre_dt.strftime("%Y-%m-%d %H:%M"),
                 ):
                     changes += 1
 
@@ -4958,6 +5249,270 @@ def delete_autopay(autopay_id: int, db_path: str | Path | None = None) -> None:
         conn.execute("DELETE FROM autopays WHERE id = ?", (autopay_id,))
 
 
+_VALID_INCOME_TYPES = ("salary", "investment_redemption", "dividend", "rental", "other")
+
+
+def _build_recurring_incomes_overview(
+    conn: sqlite3.Connection,
+    now_ist: datetime,
+) -> dict[str, Any]:
+    wallets_map = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM wallets").fetchall()}
+    ri_rows = conn.execute(
+        "SELECT * FROM recurring_incomes ORDER BY CASE status WHEN 'active' THEN 0 WHEN 'paused' THEN 1 WHEN 'completed' THEN 2 ELSE 3 END, credit_day ASC, id ASC"
+    ).fetchall()
+    exec_rows = conn.execute(
+        """
+        SELECT rie.*, ri.name AS income_name, ri.income_type, w.name AS wallet_name
+        FROM recurring_income_executions rie
+        JOIN recurring_incomes ri ON ri.id = rie.recurring_income_id
+        LEFT JOIN wallets w ON w.id = rie.wallet_id
+        ORDER BY rie.scheduled_at_ist DESC, rie.id DESC
+        """
+    ).fetchall()
+
+    exec_by_ri: dict[int, list[dict[str, Any]]] = {}
+    recent_executions: list[dict[str, Any]] = []
+    for er in exec_rows:
+        ed = {
+            "id": er["id"],
+            "recurring_income_id": er["recurring_income_id"],
+            "income_name": er["income_name"],
+            "income_type": er["income_type"],
+            "cycle_key": er["cycle_key"],
+            "cycle_index": int(er["cycle_index"]),
+            "scheduled_at_ist": er["scheduled_at_ist"],
+            "executed_at_ist": er["executed_at_ist"],
+            "amount": round2(float(er["amount"])),
+            "wallet_id": er["wallet_id"],
+            "wallet_name": er["wallet_name"] or wallets_map.get(er["wallet_id"], ""),
+            "transaction_id": er["transaction_id"],
+        }
+        exec_by_ri.setdefault(er["recurring_income_id"], []).append(ed)
+        recent_executions.append(ed)
+
+    incomes: list[dict[str, Any]] = []
+    for r in ri_rows:
+        rid = r["id"]
+        amt = round2(float(r["amount"]))
+        sd = date.fromisoformat(r["start_date"])
+        hh, mm, ctime_str = _parse_hhmm(r["credit_time"])
+        dur = int(r["duration_months"] or 0)
+        done_list = exec_by_ri.get(rid, [])
+        done_keys = {e["cycle_key"] for e in done_list}
+        _, next_occ = _autopay_schedule_window(sd, int(r["credit_day"]), hh, mm, dur, now_ist, done_keys)
+        next_credit_at = next_occ[2].strftime("%Y-%m-%d %H:%M") if (r["status"] == "active" and next_occ) else ""
+        next_credit_label = next_occ[2].strftime("%d %b %Y, %H:%M IST") if (r["status"] == "active" and next_occ) else ""
+
+        end_date_preview = ""
+        if dur > 0:
+            fy, fm = _autopay_first_ym(sd, int(r["credit_day"]))
+            ly, lm = _add_months_ym(fy, fm, dur - 1)
+            end_date_preview = _bill_date_for_month(ly, lm, int(r["credit_day"])).strftime("%Y-%m-%d")
+
+        incomes.append(
+            {
+                "id": rid,
+                "name": r["name"],
+                "income_type": r["income_type"],
+                "amount": amt,
+                "start_date": r["start_date"],
+                "credit_day": int(r["credit_day"]),
+                "credit_time": ctime_str,
+                "duration_months": dur,
+                "wallet_id": r["wallet_id"],
+                "wallet_name": wallets_map.get(r["wallet_id"], ""),
+                "category_name": r["category_name"] or "Salary",
+                "note": r["note"] or "",
+                "status": r["status"],
+                "executed_count": len(done_list),
+                "remaining_count": max(0, dur - len(done_list)) if dur > 0 else None,
+                "next_credit_at_ist": next_credit_at,
+                "next_credit_label": next_credit_label,
+                "end_date_preview": end_date_preview,
+                "created_at": r["created_at"],
+                "updated_at": r["updated_at"],
+            }
+        )
+
+    active_list = [x for x in incomes if x["status"] == "active"]
+    paused_list = [x for x in incomes if x["status"] == "paused"]
+    cancelled_list = [x for x in incomes if x["status"] == "cancelled"]
+    completed_list = [x for x in incomes if x["status"] == "completed"]
+    summary = {
+        "now_ist": now_ist.strftime("%Y-%m-%d %H:%M IST"),
+        "active_count": len(active_list),
+        "paused_count": len(paused_list),
+        "cancelled_count": len(cancelled_list),
+        "completed_count": len(completed_list),
+        "monthly_recurring_income_total": round2(sum(x["amount"] for x in active_list)),
+    }
+    return {
+        "summary": summary,
+        "recurring_incomes": incomes,
+        "recent_executions": recent_executions[:100],
+    }
+
+
+def get_recurring_incomes_overview(
+    as_of_dt: datetime | None = None,
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    now_ist = (as_of_dt.astimezone(IST) if as_of_dt else _ist_now())
+    sync_ist_automations(as_of_dt=now_ist, db_path=db_path)
+    conn = get_connection(db_path)
+    try:
+        return _build_recurring_incomes_overview(conn, now_ist)
+    finally:
+        conn.close()
+
+
+def create_recurring_income(
+    name: str,
+    amount: float,
+    start_date: str,
+    credit_day: int,
+    credit_time: str = "09:00",
+    duration_months: int = 0,
+    wallet_id: int = 0,
+    income_type: str = "salary",
+    category_name: str = "Salary",
+    note: str = "",
+    as_of_dt: datetime | None = None,
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    clean_name = (name or "").strip()
+    if not clean_name:
+        raise ValueError("Recurring income name is required")
+    itype = (income_type or "salary").strip()
+    if itype not in _VALID_INCOME_TYPES:
+        raise ValueError("Invalid income_type")
+    amt = round2(float(amount))
+    if amt <= 0:
+        raise ValueError("Amount must be greater than 0")
+    sdate_str = (start_date or _today_str()).strip()
+    try:
+        date.fromisoformat(sdate_str)
+    except ValueError as exc:
+        raise ValueError("Start date must be YYYY-MM-DD") from exc
+    c_day = int(credit_day)
+    if not (1 <= c_day <= 31):
+        raise ValueError("Recurrence day of month must be between 1 and 31")
+    _, _, ctime_str = _parse_hhmm(credit_time)
+    dur = int(duration_months or 0)
+    if dur < 0:
+        raise ValueError("Duration cannot be negative (use 0 for Ongoing)")
+    wid = int(wallet_id or 0)
+    cat = (category_name or "").strip() or ("Dividend / Gain" if itype in ("investment_redemption", "dividend") else "Salary")
+    now_ist = (as_of_dt.astimezone(IST) if as_of_dt else _ist_now())
+
+    with atomic_tx(db_path) as conn:
+        wrow = conn.execute("SELECT id, wallet_type FROM wallets WHERE id = ?", (wid,)).fetchone()
+        if not wrow or wrow["wallet_type"] == "credit_card":
+            raise ValueError("Valid Bank or Cash wallet is required for Recurring Income")
+        now_utc = _utc_iso()
+        cur = conn.execute(
+            """
+            INSERT INTO recurring_incomes (
+                name, income_type, amount, start_date, credit_day, credit_time, duration_months,
+                wallet_id, category_name, note, status, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)
+            """,
+            (clean_name, itype, amt, sdate_str, c_day, ctime_str, dur, wid, cat, (note or "").strip(), now_utc, now_utc),
+        )
+        rid = cur.lastrowid
+        _run_ist_automations_in_conn(conn, now_ist)
+        ov = _build_recurring_incomes_overview(conn, now_ist)
+        return next(x for x in ov["recurring_incomes"] if x["id"] == rid)
+
+
+def update_recurring_income(
+    recurring_income_id: int,
+    name: str | None = None,
+    income_type: str | None = None,
+    amount: float | None = None,
+    start_date: str | None = None,
+    credit_day: int | None = None,
+    credit_time: str | None = None,
+    duration_months: int | None = None,
+    wallet_id: int | None = None,
+    category_name: str | None = None,
+    note: str | None = None,
+    status: str | None = None,
+    as_of_dt: datetime | None = None,
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    now_ist = (as_of_dt.astimezone(IST) if as_of_dt else _ist_now())
+    with atomic_tx(db_path) as conn:
+        row = conn.execute("SELECT * FROM recurring_incomes WHERE id = ?", (recurring_income_id,)).fetchone()
+        if not row:
+            raise ValueError("Recurring income schedule not found")
+
+        new_name = name.strip() if name is not None else row["name"]
+        if not new_name:
+            raise ValueError("Recurring income name cannot be empty")
+        new_itype = income_type.strip() if income_type is not None else row["income_type"]
+        if new_itype not in _VALID_INCOME_TYPES:
+            raise ValueError("Invalid income_type")
+        new_amt = round2(float(amount)) if amount is not None else round2(float(row["amount"]))
+        if new_amt <= 0:
+            raise ValueError("Amount must be greater than 0")
+        new_start = start_date.strip() if start_date is not None else row["start_date"]
+        try:
+            date.fromisoformat(new_start)
+        except ValueError as exc:
+            raise ValueError("Start date must be YYYY-MM-DD") from exc
+        new_day = int(credit_day) if credit_day is not None else int(row["credit_day"])
+        if not (1 <= new_day <= 31):
+            raise ValueError("Recurrence day of month must be between 1 and 31")
+        _, _, new_time = _parse_hhmm(credit_time if credit_time is not None else row["credit_time"])
+        new_dur = int(duration_months) if duration_months is not None else int(row["duration_months"])
+        if new_dur < 0:
+            raise ValueError("Duration cannot be negative")
+        new_wid = int(wallet_id) if wallet_id is not None else int(row["wallet_id"])
+        wrow = conn.execute("SELECT id, wallet_type FROM wallets WHERE id = ?", (new_wid,)).fetchone()
+        if not wrow or wrow["wallet_type"] == "credit_card":
+            raise ValueError("Valid Bank or Cash wallet is required")
+        new_cat = (category_name.strip() or "Salary") if category_name is not None else (row["category_name"] or "Salary")
+        new_note = note.strip() if note is not None else (row["note"] or "")
+        new_status = status if status is not None else row["status"]
+        if new_status not in ("active", "paused", "cancelled", "completed"):
+            raise ValueError("Invalid status")
+
+        conn.execute(
+            """
+            UPDATE recurring_incomes
+            SET name = ?, income_type = ?, amount = ?, start_date = ?, credit_day = ?, credit_time = ?,
+                duration_months = ?, wallet_id = ?, category_name = ?, note = ?, status = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (new_name, new_itype, new_amt, new_start, new_day, new_time, new_dur, new_wid, new_cat, new_note, new_status, _utc_iso(), recurring_income_id),
+        )
+        if status in ("paused", "cancelled") and status != row["status"]:
+            _insert_notification(
+                conn,
+                event_key=f"rec_inc_status:{recurring_income_id}:{new_status}:{_utc_iso()}",
+                notif_type="credit",
+                severity="info",
+                title=f"Recurring Income {new_status.title()}: {new_name}",
+                message=f"Recurring income '{new_name}' (+₹{new_amt:,.2f}) was marked {new_status}.",
+                amount=new_amt,
+                wallet_id=new_wid,
+                recurring_income_id=recurring_income_id,
+                notify_at_ist=now_ist.strftime("%Y-%m-%d %H:%M"),
+            )
+        if new_status == "active":
+            _run_ist_automations_in_conn(conn, now_ist)
+        ov = _build_recurring_incomes_overview(conn, now_ist)
+        return next(x for x in ov["recurring_incomes"] if x["id"] == recurring_income_id)
+
+
+def delete_recurring_income(recurring_income_id: int, db_path: str | Path | None = None) -> None:
+    with atomic_tx(db_path) as conn:
+        if not conn.execute("SELECT 1 FROM recurring_incomes WHERE id = ?", (recurring_income_id,)).fetchone():
+            raise ValueError("Recurring income schedule not found")
+        conn.execute("DELETE FROM recurring_incomes WHERE id = ?", (recurring_income_id,))
+
+
 def get_notifications(
     as_of_dt: datetime | None = None,
     limit: int = 200,
@@ -5034,6 +5589,8 @@ def _export_pg_to_sqlite(pg_conn: Any, dest_path: Path) -> None:
         dst.execute("BEGIN IMMEDIATE")
         for tbl in (
             "notifications",
+            "recurring_income_executions",
+            "recurring_incomes",
             "autopay_executions",
             "autopays",
             "recurring_bill_payments",
@@ -5067,6 +5624,8 @@ def _export_pg_to_sqlite(pg_conn: Any, dest_path: Path) -> None:
             "recurring_bill_payments",
             "autopays",
             "autopay_executions",
+            "recurring_incomes",
+            "recurring_income_executions",
             "notifications",
         )
         for tbl in copy_order:
@@ -5103,6 +5662,8 @@ def _import_sqlite_to_pg(sqlite_conn: sqlite3.Connection, pg_conn: Any) -> None:
     }
     delete_order = (
         "notifications",
+        "recurring_income_executions",
+        "recurring_incomes",
         "autopay_executions",
         "autopays",
         "recurring_bill_payments",
@@ -5139,6 +5700,8 @@ def _import_sqlite_to_pg(sqlite_conn: sqlite3.Connection, pg_conn: Any) -> None:
         "recurring_bill_payments",
         "autopays",
         "autopay_executions",
+        "recurring_incomes",
+        "recurring_income_executions",
         "notifications",
     )
     for tbl in copy_order:

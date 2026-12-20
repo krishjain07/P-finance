@@ -280,6 +280,33 @@ class NotificationReadPayload(BaseModel):
     mark_all: bool = False
 
 
+class RecurringIncomeCreatePayload(BaseModel):
+    name: str
+    income_type: str = "salary"
+    amount: float
+    start_date: str
+    credit_day: int
+    credit_time: str = "09:00"
+    duration_months: int = 0
+    wallet_id: int
+    category_name: str = "Salary"
+    note: str = ""
+
+
+class RecurringIncomePatchPayload(BaseModel):
+    name: str | None = None
+    income_type: str | None = None
+    amount: float | None = None
+    start_date: str | None = None
+    credit_day: int | None = None
+    credit_time: str | None = None
+    duration_months: int | None = None
+    wallet_id: int | None = None
+    category_name: str | None = None
+    note: str | None = None
+    status: str | None = None
+
+
 # ---------------------------------------------------------------------------
 # Root & Health
 # ---------------------------------------------------------------------------
@@ -382,6 +409,14 @@ def api_meta():
 @app.get("/api/dashboard", dependencies=[Depends(require_auth)])
 def api_dashboard(as_of: str | None = None, as_of_dt: str | None = None):
     return db.get_dashboard(as_of_date=_parse_as_of_query(as_of), as_of_dt=_parse_as_of_dt_query(as_of_dt))
+
+
+@app.get("/api/analytics", dependencies=[Depends(require_auth)])
+def api_analytics(timeframe: str = "this_month", as_of: str | None = None):
+    try:
+        return db.get_analytics(timeframe=timeframe, as_of_date=_parse_as_of_query(as_of))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.get("/api/analytics", dependencies=[Depends(require_auth)])
@@ -1684,6 +1719,91 @@ async def api_restore_backup(file: UploadFile = File(...)):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     finally:
         tmp_path.unlink(missing_ok=True)
+
+
+# ---------------------------------------------------------------------------
+# Recurring Income Schedules (Salary, Investment Redemption, Dividend, etc.)
+# ---------------------------------------------------------------------------
+
+@app.get("/api/recurring-incomes", dependencies=[Depends(require_auth)])
+def api_recurring_incomes_overview(as_of_dt: str | None = None):
+    return db.get_recurring_incomes_overview(as_of_dt=_parse_as_of_dt_query(as_of_dt))
+
+
+@app.post("/api/recurring-incomes", dependencies=[Depends(require_auth)], status_code=201)
+def api_create_recurring_income(payload: RecurringIncomeCreatePayload, as_of_dt: str | None = None):
+    try:
+        return db.create_recurring_income(
+            name=payload.name,
+            income_type=payload.income_type,
+            amount=payload.amount,
+            start_date=payload.start_date,
+            credit_day=payload.credit_day,
+            credit_time=payload.credit_time,
+            duration_months=payload.duration_months,
+            wallet_id=payload.wallet_id,
+            category_name=payload.category_name,
+            note=payload.note,
+            as_of_dt=_parse_as_of_dt_query(as_of_dt),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.put("/api/recurring-incomes/{recurring_income_id}", dependencies=[Depends(require_auth)])
+def api_update_recurring_income(recurring_income_id: int, payload: RecurringIncomeCreatePayload, as_of_dt: str | None = None):
+    try:
+        return db.update_recurring_income(
+            recurring_income_id=recurring_income_id,
+            name=payload.name,
+            income_type=payload.income_type,
+            amount=payload.amount,
+            start_date=payload.start_date,
+            credit_day=payload.credit_day,
+            credit_time=payload.credit_time,
+            duration_months=payload.duration_months,
+            wallet_id=payload.wallet_id,
+            category_name=payload.category_name,
+            note=payload.note,
+            as_of_dt=_parse_as_of_dt_query(as_of_dt),
+        )
+    except ValueError as exc:
+        msg = str(exc)
+        code = 404 if "not found" in msg.lower() else 400
+        raise HTTPException(status_code=code, detail=msg) from exc
+
+
+@app.patch("/api/recurring-incomes/{recurring_income_id}", dependencies=[Depends(require_auth)])
+def api_patch_recurring_income(recurring_income_id: int, payload: RecurringIncomePatchPayload, as_of_dt: str | None = None):
+    try:
+        return db.update_recurring_income(
+            recurring_income_id=recurring_income_id,
+            name=payload.name,
+            income_type=payload.income_type,
+            amount=payload.amount,
+            start_date=payload.start_date,
+            credit_day=payload.credit_day,
+            credit_time=payload.credit_time,
+            duration_months=payload.duration_months,
+            wallet_id=payload.wallet_id,
+            category_name=payload.category_name,
+            note=payload.note,
+            status=payload.status,
+            as_of_dt=_parse_as_of_dt_query(as_of_dt),
+        )
+    except ValueError as exc:
+        msg = str(exc)
+        code = 404 if "not found" in msg.lower() else 400
+        raise HTTPException(status_code=code, detail=msg) from exc
+
+
+@app.delete("/api/recurring-incomes/{recurring_income_id}", dependencies=[Depends(require_auth)])
+def api_delete_recurring_income(recurring_income_id: int):
+    try:
+        db.delete_recurring_income(recurring_income_id)
+        return {"ok": True}
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 if __name__ == "__main__":

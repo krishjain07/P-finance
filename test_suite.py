@@ -690,6 +690,12 @@ class FinanceAppTestSuite(unittest.TestCase):
             "an-portfolio-summary",
             "an-friends-card",
             "an-reserves-card",
+            "rec-income-new-btn",
+            "rec-incomes-grid",
+            "rec-income-modal",
+            "rim-type",
+            "rim-credit-time",
+            "rim-duration",
         ):
             self.assertIn(f'id="{required_id}"', html, f"Missing DOM element #{required_id}")
 
@@ -2334,6 +2340,124 @@ class FinanceAppTestSuite(unittest.TestCase):
         dash_after = self.client.get("/api/dashboard?as_of=2026-12-20").json()
         self.assertAlmostEqual(dash_after["kpis"]["true_net_worth"], dash["kpis"]["true_net_worth"])
         self._assert_accounting_conservation("after read-only Analytics & Insights queries")
+
+    # ------------------------------------------------------------------
+    # 17. Recurring Income (Salary & Investment Redemption) + Analytics Date Sync
+    # ------------------------------------------------------------------
+    def test_17_recurring_income_ist_and_analytics_sync(self) -> None:
+        self._login()
+        _, wallets, _ = self._meta_maps()
+        icici_id = wallets["ICICI"]
+        sbi_id = wallets["SBI"]
+        cc_id = wallets["Axis Bank Credit Card"]
+
+        # Reject credit card as target for recurring income
+        r_bad = self.client.post(
+            "/api/recurring-incomes?as_of_dt=2026-12-20T10:00",
+            json={
+                "name": "Bad Card Income",
+                "income_type": "salary",
+                "amount": 5000.0,
+                "start_date": "2026-12-01",
+                "credit_day": 1,
+                "credit_time": "09:00",
+                "duration_months": 0,
+                "wallet_id": cc_id,
+            },
+        )
+        self.assertEqual(r_bad.status_code, 400)
+
+        # 1. Create Monthly Salary ₹75,000 due 1st of month at 09:00 IST (already due by Dec 20)
+        r_sal = self.client.post(
+            "/api/recurring-incomes?as_of_dt=2026-12-20T10:00",
+            json={
+                "name": "Monthly Salary",
+                "income_type": "salary",
+                "amount": 75000.0,
+                "start_date": "2026-12-01",
+                "credit_day": 1,
+                "credit_time": "09:00",
+                "duration_months": 0,
+                "wallet_id": icici_id,
+                "category_name": "Salary",
+                "note": "Primary employer",
+            },
+        )
+        self.assertEqual(r_sal.status_code, 201)
+        sal = r_sal.json()
+        self.assertEqual(sal["executed_count"], 1)
+        self.assertEqual(sal["status"], "active")
+
+        # Immediately reflects in Analytics & Liquid Cash as of 2026-12-20
+        an1 = self.client.get("/api/analytics?timeframe=this_month&as_of=2026-12-20").json()
+        self.assertAlmostEqual(an1["kpis"]["period_income"], 75000.0)
+        self.assertAlmostEqual(an1["spend_capacity"]["available_liquid_cash"], 75000.0)
+        self.assertAlmostEqual(an1["spend_capacity"]["safe_to_spend"], 75000.0)
+
+        # 2. Create Recurring Investment Redemption (SWP) ₹12,500 due 25th at 10:30 IST for 2 months
+        r_swp = self.client.post(
+            "/api/recurring-incomes?as_of_dt=2026-12-20T10:00",
+            json={
+                "name": "MF SWP Redemption",
+                "income_type": "investment_redemption",
+                "amount": 12500.0,
+                "start_date": "2026-12-25",
+                "credit_day": 25,
+                "credit_time": "10:30",
+                "duration_months": 2,
+                "wallet_id": sbi_id,
+                "category_name": "Investment Redemption",
+            },
+        )
+        self.assertEqual(r_swp.status_code, 201)
+        swp = r_swp.json()
+        self.assertEqual(swp["executed_count"], 0)  # Dec 25 hasn't arrived on Dec 20
+
+        # Analytics on Dec 20 shows realized 75,000 + scheduled 12,500 on Dec 25!
+        an2 = self.client.get("/api/analytics?timeframe=this_month&as_of=2026-12-20").json()
+        self.assertAlmostEqual(an2["kpis"]["period_income"], 75000.0)
+        self.assertAlmostEqual(an2["kpis"]["expected_income_in_period"], 12500.0)
+        self.assertAlmostEqual(an2["kpis"]["projected_period_income"], 87500.0)
+        self.assertAlmostEqual(an2["spend_capacity"]["expected_income_this_month"], 12500.0)
+        self.assertAlmostEqual(an2["spend_capacity"]["projected_liquid_with_expected_income"], 87500.0)
+        dec_bucket = next(m for m in an2["monthly_trend"] if m["ym"] == "2026-12")
+        self.assertAlmostEqual(dec_bucket["income"], 75000.0)
+        self.assertAlmostEqual(dec_bucket["scheduled_income"], 12500.0)
+        self.assertEqual(an2["spend_capacity"]["upcoming_incomes"][0]["date"], "2026-12-25")
+
+        # 3. Advance IST clock past Dec 25 10:30 -> SWP auto-credits SBI & becomes realized in Analytics!
+        dash_dec25 = self.client.get("/api/dashboard?as_of_dt=2026-12-25T10:35").json()
+        sbi_w = next(w for w in dash_dec25["wallets"] if w["id"] == sbi_id)
+        self.assertAlmostEqual(sbi_w["balance"], 12500.0)
+
+        an3 = self.client.get("/api/analytics?timeframe=this_month&as_of=2026-12-25").json()
+        self.assertAlmostEqual(an3["kpis"]["period_income"], 87500.0)
+        self.assertAlmostEqual(an3["kpis"]["expected_income_in_period"], 0.0)
+        self.assertAlmostEqual(an3["spend_capacity"]["available_liquid_cash"], 87500.0)
+
+        # 4. Advance to Jan 25 2027 -> Jan Salary + 2nd SWP execute; SWP completes (2/2)!
+        dash_jan25 = self.client.get("/api/dashboard?as_of_dt=2027-01-25T11:00").json()
+        icici_w = next(w for w in dash_jan25["wallets"] if w["id"] == icici_id)
+        sbi_w2 = next(w for w in dash_jan25["wallets"] if w["id"] == sbi_id)
+        self.assertAlmostEqual(icici_w["balance"], 150000.0)  # Dec + Jan salary
+        self.assertAlmostEqual(sbi_w2["balance"], 25000.0)    # 2 x 12,500 SWP
+
+        ov_jan = self.client.get("/api/recurring-incomes?as_of_dt=2027-01-25T11:00").json()
+        swp_after = next(x for x in ov_jan["recurring_incomes"] if x["id"] == swp["id"])
+        self.assertEqual(swp_after["executed_count"], 2)
+        self.assertEqual(swp_after["status"], "completed")
+
+        # Analytics for Jan 2027 matches 75k + 12.5k = 87.5k realized
+        an_jan = self.client.get("/api/analytics?timeframe=this_month&as_of=2027-01-25").json()
+        self.assertAlmostEqual(an_jan["kpis"]["period_income"], 87500.0)
+
+        # Pause Salary & verify no Feb credit executes while paused; Resume later
+        r_pause = self.client.patch(f"/api/recurring-incomes/{sal['id']}?as_of_dt=2027-01-28T10:00", json={"status": "paused"})
+        self.assertEqual(r_pause.status_code, 200)
+        self.assertEqual(r_pause.json()["status"], "paused")
+        dash_feb = self.client.get("/api/dashboard?as_of_dt=2027-02-05T10:00").json()
+        self.assertAlmostEqual(next(w for w in dash_feb["wallets"] if w["id"] == icici_id)["balance"], 150000.0)
+        self._assert_accounting_conservation("after recurring salary & investment redemption executions")
 
 
 if __name__ == "__main__":

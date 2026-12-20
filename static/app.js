@@ -15,6 +15,7 @@
     reserves: null,
     bills: null,
     autopays: null,
+    recurringIncomes: null,
     notifications: null,
     notifFilter: 'all',
     transactions: [],
@@ -306,6 +307,7 @@
     if (screen === 'bills') {
       renderBillsScreen();
       renderAutoPaysSection();
+      renderRecurringIncomesSection();
     }
     if (screen === 'notifications') renderNotificationsScreen();
     if (screen === 'settings') renderSettingsScreen();
@@ -337,7 +339,7 @@
   // Data Refresh
   // -------------------------------------------------------------------------
   async function refreshAll() {
-    const [meta, dashboard, investments, people, reserves, bills, autopays, notifications] = await Promise.all([
+    const [meta, dashboard, investments, people, reserves, bills, autopays, recIncomes, notifications] = await Promise.all([
       api('/api/meta'),
       api('/api/dashboard'),
       api('/api/investments'),
@@ -355,6 +357,10 @@
         if (err && err.message === 'Authentication required') throw err;
         return { summary: { now_ist: '', active_count: 0, paused_count: 0, cancelled_count: 0, completed_count: 0, monthly_autopay_total: 0 }, autopays: [], recent_executions: [] };
       }),
+      api('/api/recurring-incomes').catch((err) => {
+        if (err && err.message === 'Authentication required') throw err;
+        return { summary: { now_ist: '', active_count: 0, paused_count: 0, cancelled_count: 0, completed_count: 0, monthly_recurring_income_total: 0 }, recurring_incomes: [], recent_executions: [] };
+      }),
       api('/api/notifications').catch((err) => {
         if (err && err.message === 'Authentication required') throw err;
         return { now_ist: '', unread_count: 0, notifications: [] };
@@ -367,6 +373,7 @@
     state.reserves = reserves;
     state.bills = bills;
     state.autopays = autopays;
+    state.recurringIncomes = recIncomes;
     state.notifications = notifications;
     state.analyticsCache = {};
 
@@ -393,6 +400,7 @@
     renderReservesScreen();
     renderBillsScreen();
     renderAutoPaysSection();
+    renderRecurringIncomesSection();
     renderNotificationsScreen();
     renderSettingsScreen();
     populateHistoryFilters();
@@ -3861,6 +3869,263 @@
   }
 
   // -------------------------------------------------------------------------
+  // RECURRING INCOME & INVESTMENT REDEMPTIONS (Inside Bills & Dues)
+  // -------------------------------------------------------------------------
+  function renderRecurringIncomesSection() {
+    const ov = state.recurringIncomes;
+    if (!ov) return;
+    const { summary, recurring_incomes: incomes, recent_executions } = ov;
+
+    const clkEl = $('#rec-income-ist-clock');
+    if (clkEl && summary.now_ist) clkEl.textContent = `IST Clock: ${summary.now_ist}`;
+
+    $('#rec-income-summary-strip').innerHTML = `
+      <div class="glass-card p-3.5">
+        <div class="text-[11px] font-medium text-slate-500 dark:text-[#94A3B8]">Active Monthly Recurring Income</div>
+        <div class="text-lg font-bold mt-1">${moneySpan(summary.monthly_recurring_income_total, 'text-emerald-600 dark:text-[#10B981]', true)}</div>
+        <div class="text-[11px] text-slate-400 dark:text-[#94A3B8] mt-0.5">${summary.active_count} active schedule(s)</div>
+      </div>
+      <div class="glass-card p-3.5">
+        <div class="text-[11px] font-medium text-slate-500 dark:text-[#94A3B8]">Paused / Completed</div>
+        <div class="text-lg font-bold mt-1 text-sky-600 dark:text-[#38BDF8] tabular-nums">${summary.paused_count} / ${summary.completed_count}</div>
+        <div class="text-[11px] text-slate-400 dark:text-[#94A3B8] mt-0.5">${summary.cancelled_count} cancelled</div>
+      </div>
+      <div class="glass-card p-3.5">
+        <div class="text-[11px] font-medium text-slate-500 dark:text-[#94A3B8]">Auto-Credits Recorded</div>
+        <div class="text-lg font-bold mt-1 tabular-nums">${recent_executions.length}</div>
+        <div class="text-[11px] text-slate-400 dark:text-[#94A3B8] mt-0.5">Synced to Analytics by IST date</div>
+      </div>
+    `;
+
+    const grid = $('#rec-incomes-grid');
+    if (!incomes.length) {
+      grid.innerHTML = `<div class="col-span-full glass-card p-6 text-center text-sm text-slate-400 dark:text-[#94A3B8]">No recurring income or investment redemption schedules yet. Click <span class="font-semibold text-emerald-500">+ Add Recurring Income</span> above to schedule Salary, SWP Redemptions or Dividends.</div>`;
+    } else {
+      const statusBadge = {
+        active: ['Active', 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/30'],
+        paused: ['Paused', 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30'],
+        completed: ['Completed', 'bg-sky-500/15 text-sky-700 dark:text-[#38BDF8] border border-sky-500/30'],
+        cancelled: ['Cancelled', 'bg-slate-500/15 text-slate-600 dark:text-slate-400 border border-slate-500/30'],
+      };
+      const typeLabelMap = {
+        salary: 'Salary',
+        investment_redemption: 'Investment Redemption',
+        dividend: 'Dividend / Gain',
+        rental: 'Rental / Retainer',
+        other: 'Recurring Income',
+      };
+      grid.innerHTML = incomes
+        .map((ri) => {
+          const [sLabel, sCls] = statusBadge[ri.status] || statusBadge.active;
+          const durText = ri.duration_months > 0 ? `${ri.executed_count}/${ri.duration_months} mo (${ri.remaining_count} left)` : `${ri.executed_count} credited • Ongoing`;
+          const canControl = ri.status === 'active' || ri.status === 'paused';
+          return `
+            <div class="glass-card p-4 space-y-3">
+              <div class="flex items-start justify-between gap-2">
+                <div class="min-w-0">
+                  <div class="text-sm font-bold truncate">${esc(ri.name)}</div>
+                  <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] truncate">${esc(typeLabelMap[ri.income_type] || ri.income_type)} • ${esc(ri.category_name)} → ${esc(ri.wallet_name)}</div>
+                </div>
+                <span class="shrink-0 text-[10px] font-bold px-2.5 py-0.5 rounded-full ${sCls}">${sLabel}</span>
+              </div>
+              <div class="flex items-baseline justify-between gap-2">
+                <div class="text-xl font-bold">${moneySpan(ri.amount, 'text-emerald-600 dark:text-[#10B981]', true)}</div>
+                <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] tabular-nums">Every ${ordinalDay(ri.credit_day)} • ${esc(ri.credit_time)} IST</div>
+              </div>
+              <div class="glass-subcard p-2.5 rounded-xl text-[11px] space-y-0.5">
+                <div class="text-slate-600 dark:text-slate-300 font-medium">${ri.next_credit_label ? `Next credit: ${esc(ri.next_credit_label)}` : `Started ${esc(fmtShortDate(ri.start_date))}`}</div>
+                <div class="text-slate-400 dark:text-[#94A3B8] tabular-nums">${esc(durText)}${ri.end_date_preview ? ` • Ends ${esc(fmtShortDate(ri.end_date_preview))}` : ''}</div>
+              </div>
+              ${ri.note ? `<div class="text-[11px] text-slate-400 dark:text-[#94A3B8] truncate">${esc(ri.note)}</div>` : ''}
+              <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
+                <button type="button" data-ri-edit="${ri.id}" class="px-2.5 py-1 rounded-lg glass-btn-ghost text-[11px] font-semibold">Edit</button>
+                ${canControl ? `<button type="button" data-ri-toggle="${ri.id}" class="px-2.5 py-1 rounded-lg glass-btn-ghost text-[11px] font-semibold">${ri.status === 'paused' ? 'Resume' : 'Pause'}</button>` : ''}
+                ${canControl ? `<button type="button" data-ri-cancel="${ri.id}" class="px-2.5 py-1 rounded-lg glass-btn-ghost text-[11px] font-semibold text-amber-600 dark:text-amber-300">Cancel</button>` : ''}
+                <button type="button" data-ri-delete="${ri.id}" class="px-2.5 py-1 rounded-lg glass-btn-rose text-[11px] font-semibold ml-auto">Delete</button>
+              </div>
+            </div>`;
+        })
+        .join('');
+    }
+
+    $('#rec-income-exec-count').textContent = `${recent_executions.length} credit(s)`;
+    const tbody = $('#rec-income-exec-tbody');
+    if (!recent_executions.length) {
+      tbody.innerHTML = `<tr><td colspan="5" class="px-4 py-6 text-center text-xs text-slate-400 dark:text-[#94A3B8]">No recurring income credits executed yet.</td></tr>`;
+    } else {
+      tbody.innerHTML = recent_executions
+        .map(
+          (ex) => `
+          <tr class="border-b border-slate-900/5 dark:border-white/[0.06] hover:bg-white/[0.04]">
+            <td class="px-4 py-2.5 text-xs tabular-nums">${esc(ex.scheduled_at_ist)} IST</td>
+            <td class="px-3 py-2.5 font-semibold">${esc(ex.income_name)}</td>
+            <td class="px-3 py-2.5 text-xs tabular-nums">#${ex.cycle_index} (${esc(ex.cycle_key)})</td>
+            <td class="px-3 py-2.5 text-xs">${esc(ex.wallet_name)}</td>
+            <td class="px-4 py-2.5 text-right font-bold tabular-nums">${moneySpan(ex.amount, 'text-emerald-600 dark:text-[#10B981]', true)}</td>
+          </tr>`
+        )
+        .join('');
+    }
+  }
+
+  function updateRecurringIncomePreview() {
+    const day = Number($('#rim-credit-day').value || 1);
+    const time = $('#rim-credit-time').value || '09:00';
+    const dur = Number($('#rim-duration').value || 0);
+    const wName = $('#rim-wallet').selectedOptions[0]?.textContent || 'selected account';
+    const durLabel = dur > 0 ? `for ${dur} month(s)` : 'ongoing until cancelled';
+    $('#rim-preview').textContent = `Auto-credits ${wName} on the ${ordinalDay(day)} of each month at ${time} IST (${durLabel}), updating Analytics by date.`;
+  }
+
+  function openRecurringIncomeModal(ri = null) {
+    const wallets = (state.meta?.wallets || []).filter((w) => w.wallet_type !== 'credit_card');
+    const cats = [...(state.meta?.categories?.income || [])];
+    ['Investment Redemption', 'Dividend / Gain', 'Salary'].forEach((cname) => {
+      if (!cats.some((c) => c.name === cname)) cats.push({ id: -1, name: cname });
+    });
+
+    const daySel = $('#rim-credit-day');
+    if (daySel && daySel.options.length === 0) {
+      daySel.innerHTML = Array.from({ length: 31 }, (_, i) => {
+        const d = i + 1;
+        return `<option value="${d}">${ordinalDay(d)} of every month</option>`;
+      }).join('');
+    }
+
+    const wSel = $('#rim-wallet');
+    wSel.innerHTML = wallets.map((w) => `<option value="${w.id}">${esc(w.name)}</option>`).join('');
+    const cSel = $('#rim-category');
+    if (ri?.category_name && !cats.some((c) => c.name === ri.category_name)) {
+      cats.push({ id: -1, name: ri.category_name });
+    }
+    cSel.innerHTML = cats.map((c) => `<option value="${esc(c.name)}">${esc(c.name)}</option>`).join('');
+
+    const isEdit = Boolean(ri);
+    const today = todayISO();
+    const todayDay = Number(today.split('-')[2]) || 1;
+    $('#rim-id').value = isEdit ? String(ri.id) : '';
+    $('#rim-title').textContent = isEdit ? `Edit Recurring Income: ${ri.name}` : 'Add Recurring Income';
+    $('#rim-submit-btn').textContent = isEdit ? 'Save Changes' : 'Save Recurring Income';
+    $('#rim-name').value = isEdit ? ri.name : '';
+    $('#rim-type').value = isEdit ? ri.income_type : 'salary';
+    $('#rim-amount').value = isEdit ? String(ri.amount) : '';
+    $('#rim-start-date').value = isEdit ? ri.start_date : today;
+    $('#rim-credit-time').value = isEdit ? ri.credit_time : '09:00';
+    $('#rim-credit-day').value = isEdit ? String(ri.credit_day) : String(todayDay);
+    $('#rim-duration').value = isEdit ? String(ri.duration_months || 0) : '0';
+    $('#rim-note').value = isEdit ? ri.note || '' : '';
+    if (isEdit && ri.wallet_id) wSel.value = String(ri.wallet_id);
+    else if (wallets[0]) wSel.value = String(wallets[0].id);
+    cSel.value = isEdit ? (ri.category_name || 'Salary') : 'Salary';
+
+    updateRecurringIncomePreview();
+    $('#rec-income-modal').classList.remove('hidden');
+    $('#rim-name').focus();
+  }
+
+  $('#rec-income-new-btn').addEventListener('click', () => openRecurringIncomeModal(null));
+  $('#rim-close-btn').addEventListener('click', () => $('#rec-income-modal').classList.add('hidden'));
+  $('#rim-cancel-btn').addEventListener('click', () => $('#rec-income-modal').classList.add('hidden'));
+  $('#rim-type').addEventListener('change', () => {
+    if ($('#rim-id').value) return;
+    const t = $('#rim-type').value;
+    if (t === 'salary') $('#rim-category').value = 'Salary';
+    else if (t === 'investment_redemption') $('#rim-category').value = 'Investment Redemption';
+    else if (t === 'dividend') $('#rim-category').value = 'Dividend / Gain';
+  });
+  $('#rim-start-date').addEventListener('change', () => {
+    const val = $('#rim-start-date').value;
+    if (val && !$('#rim-id').value) {
+      const d = Number(val.split('-')[2]);
+      if (d >= 1 && d <= 31) $('#rim-credit-day').value = String(d);
+    }
+    updateRecurringIncomePreview();
+  });
+  ['#rim-credit-day', '#rim-credit-time', '#rim-duration', '#rim-wallet'].forEach((sel) => {
+    $(sel).addEventListener('change', updateRecurringIncomePreview);
+  });
+
+  $('#rim-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const rid = $('#rim-id').value;
+    const payload = {
+      name: $('#rim-name').value.trim(),
+      income_type: $('#rim-type').value || 'salary',
+      amount: round2(parseFloat($('#rim-amount').value)),
+      start_date: $('#rim-start-date').value,
+      credit_day: Number($('#rim-credit-day').value),
+      credit_time: $('#rim-credit-time').value || '09:00',
+      duration_months: Number($('#rim-duration').value) || 0,
+      wallet_id: Number($('#rim-wallet').value),
+      category_name: $('#rim-category').value || 'Salary',
+      note: $('#rim-note').value.trim(),
+    };
+    try {
+      if (rid) {
+        await api(`/api/recurring-incomes/${rid}`, { method: 'PUT', body: payload });
+        showToast('Recurring income updated');
+      } else {
+        const res = await api('/api/recurring-incomes', { method: 'POST', body: payload });
+        showToast(res.executed_count > 0 ? `Recurring income saved & ${res.executed_count} credit posted!` : 'Recurring income scheduled (IST)');
+      }
+      $('#rec-income-modal').classList.add('hidden');
+      await refreshAll();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  document.addEventListener('click', async (e) => {
+    const toggleBtn = e.target.closest('[data-ri-toggle]');
+    if (toggleBtn) {
+      const ri = state.recurringIncomes?.recurring_incomes.find((x) => x.id === Number(toggleBtn.dataset.riToggle));
+      if (!ri) return;
+      const nextStatus = ri.status === 'paused' ? 'active' : 'paused';
+      try {
+        await api(`/api/recurring-incomes/${ri.id}`, { method: 'PATCH', body: { status: nextStatus } });
+        showToast(nextStatus === 'active' ? `Resumed ${ri.name}` : `Paused ${ri.name}`);
+        await refreshAll();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+      return;
+    }
+    const cancelBtn = e.target.closest('[data-ri-cancel]');
+    if (cancelBtn) {
+      const ri = state.recurringIncomes?.recurring_incomes.find((x) => x.id === Number(cancelBtn.dataset.riCancel));
+      if (!ri) return;
+      if (!confirm(`Cancel recurring income "${ri.name}"? Future scheduled credits will stop, while past History stays intact.`)) return;
+      try {
+        await api(`/api/recurring-incomes/${ri.id}`, { method: 'PATCH', body: { status: 'cancelled' } });
+        showToast(`Cancelled: ${ri.name}`);
+        await refreshAll();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+      return;
+    }
+    const editBtn = e.target.closest('[data-ri-edit]');
+    if (editBtn) {
+      const ri = state.recurringIncomes?.recurring_incomes.find((x) => x.id === Number(editBtn.dataset.riEdit));
+      if (ri) openRecurringIncomeModal(ri);
+      return;
+    }
+    const delBtn = e.target.closest('[data-ri-delete]');
+    if (delBtn) {
+      const ri = state.recurringIncomes?.recurring_incomes.find((x) => x.id === Number(delBtn.dataset.riDelete));
+      if (!ri) return;
+      if (!confirm(`Delete recurring income "${ri.name}"? Past transactions already credited remain in History.`)) return;
+      try {
+        await api(`/api/recurring-incomes/${ri.id}`, { method: 'DELETE' });
+        showToast('Recurring income deleted');
+        await refreshAll();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    }
+  });
+
+  // -------------------------------------------------------------------------
   // SCREEN 3E: ANALYTICS & INSIGHTS
   // -------------------------------------------------------------------------
   function _anDestroyChart(key) {
@@ -4132,49 +4397,63 @@
     const trendCanvas = $('#chart-an-trend');
     const trendEmpty = $('#chart-an-trend-empty');
     _anDestroyChart('anTrend');
-    const hasTrendData = trend.some((m) => m.income > 0 || m.expense > 0);
+    const hasTrendData = trend.some((m) => m.income > 0 || m.scheduled_income > 0 || m.expense > 0);
     if (!hasTrendData) {
       trendCanvas.classList.add('hidden');
       trendEmpty.classList.remove('hidden');
     } else {
       trendCanvas.classList.remove('hidden');
       trendEmpty.classList.add('hidden');
+      const trendDatasets = [
+        {
+          label: 'Income (₹)',
+          data: trend.map((m) => m.income),
+          backgroundColor: 'rgba(16, 185, 129, 0.72)',
+          borderColor: '#10B981',
+          borderWidth: 1,
+          borderRadius: 6,
+          order: 2,
+        },
+        ...(trend.some((m) => Number(m.scheduled_income || 0) > 0)
+          ? [
+              {
+                label: 'Scheduled Income (₹)',
+                data: trend.map((m) => Number(m.scheduled_income || 0)),
+                backgroundColor: 'rgba(56, 189, 248, 0.35)',
+                borderColor: '#38BDF8',
+                borderWidth: 1,
+                borderRadius: 6,
+                order: 2,
+              },
+            ]
+          : []),
+        {
+          label: 'Expenses (₹)',
+          data: trend.map((m) => m.expense),
+          backgroundColor: 'rgba(244, 63, 94, 0.72)',
+          borderColor: '#F43F5E',
+          borderWidth: 1,
+          borderRadius: 6,
+          order: 2,
+        },
+        {
+          type: 'line',
+          label: 'Net Cash Flow (₹)',
+          data: trend.map((m) => m.net_cash_flow),
+          borderColor: '#38BDF8',
+          backgroundColor: 'rgba(56, 189, 248, 0.18)',
+          borderWidth: 2.2,
+          pointRadius: 3.5,
+          pointBackgroundColor: '#38BDF8',
+          tension: 0.3,
+          order: 1,
+        },
+      ];
       state.charts.anTrend = new Chart(trendCanvas, {
         type: 'bar',
         data: {
           labels: trend.map((m) => m.label),
-          datasets: [
-            {
-              label: 'Income (₹)',
-              data: trend.map((m) => m.income),
-              backgroundColor: 'rgba(16, 185, 129, 0.72)',
-              borderColor: '#10B981',
-              borderWidth: 1,
-              borderRadius: 6,
-              order: 2,
-            },
-            {
-              label: 'Expenses (₹)',
-              data: trend.map((m) => m.expense),
-              backgroundColor: 'rgba(244, 63, 94, 0.72)',
-              borderColor: '#F43F5E',
-              borderWidth: 1,
-              borderRadius: 6,
-              order: 2,
-            },
-            {
-              type: 'line',
-              label: 'Net Cash Flow (₹)',
-              data: trend.map((m) => m.net_cash_flow),
-              borderColor: '#38BDF8',
-              backgroundColor: 'rgba(56, 189, 248, 0.18)',
-              borderWidth: 2.2,
-              pointRadius: 3.5,
-              pointBackgroundColor: '#38BDF8',
-              tension: 0.3,
-              order: 1,
-            },
-          ],
+          datasets: trendDatasets,
         },
         options: {
           responsive: true,
@@ -4384,6 +4663,12 @@
               <span class="text-slate-500 dark:text-[#94A3B8]">MTD Burn Rate:</span>
               <span class="font-bold ml-1 tabular-nums">${moneySpan(sc.daily_burn_rate)}/day</span>
             </div>
+            ${Number(sc.expected_income_this_month || 0) > 0 ? `
+            <div class="glass-subcard px-3 py-1.5 rounded-xl border border-emerald-400/30">
+              <span class="text-slate-500 dark:text-[#94A3B8]">Expected Income (Rest of Month):</span>
+              <span class="font-bold ml-1 tabular-nums">${moneySpan(sc.expected_income_this_month, 'text-emerald-600 dark:text-[#10B981]', true)}</span>
+              <span class="text-[10px] text-slate-400 dark:text-[#94A3B8] ml-1">(Proj. Cash ${moneySpan(sc.projected_liquid_with_expected_income)})</span>
+            </div>` : ''}
           </div>
         </div>
 
@@ -4451,6 +4736,10 @@
           <span>In: ${moneySpan(k.period_income, 'font-bold text-emerald-600 dark:text-[#10B981]')}</span>
           ${_anDeltaBadge(k.income_delta_pct, false)}
         </div>
+        ${Number(k.expected_income_in_period || 0) > 0 ? `
+        <div class="text-[10px] text-sky-600 dark:text-[#38BDF8] tabular-nums">
+          Scheduled Upcoming: ${moneySpan(k.expected_income_in_period, '', true)} (Proj: ${moneySpan(k.projected_period_income)})
+        </div>` : ''}
         <div class="flex items-center justify-between text-xs tabular-nums">
           <span>Out: ${moneySpan(k.period_expenses, 'font-bold text-rose-600 dark:text-[#F43F5E]')}</span>
           ${_anDeltaBadge(k.expense_delta_pct, true)}
