@@ -168,8 +168,11 @@
     #edit-tx-modal input:not([type="checkbox"]):not([type="hidden"]),
     #edit-tx-modal select,
     #reserve-goal-modal input:not([type="checkbox"]):not([type="hidden"]),
+    #reserve-goal-modal select,
     #reserve-goal-modal textarea,
     #reserve-entry-modal input:not([type="checkbox"]):not([type="hidden"]),
+    #reserve-entry-modal select,
+    #reserve-link-wallet-modal select,
     #bill-modal input:not([type="checkbox"]):not([type="hidden"]),
     #bill-modal select,
     #pay-bill-modal input:not([type="checkbox"]):not([type="hidden"]),
@@ -191,8 +194,11 @@
     html.dark #edit-tx-modal input:not([type="checkbox"]):not([type="hidden"]),
     html.dark #edit-tx-modal select,
     html.dark #reserve-goal-modal input:not([type="checkbox"]):not([type="hidden"]),
+    html.dark #reserve-goal-modal select,
     html.dark #reserve-goal-modal textarea,
     html.dark #reserve-entry-modal input:not([type="checkbox"]):not([type="hidden"]),
+    html.dark #reserve-entry-modal select,
+    html.dark #reserve-link-wallet-modal select,
     html.dark #bill-modal input:not([type="checkbox"]):not([type="hidden"]),
     html.dark #bill-modal select,
     html.dark #pay-bill-modal input:not([type="checkbox"]):not([type="hidden"]),
@@ -213,8 +219,11 @@
     #edit-tx-modal input:not([type="checkbox"]):focus,
     #edit-tx-modal select:focus,
     #reserve-goal-modal input:focus,
+    #reserve-goal-modal select:focus,
     #reserve-goal-modal textarea:focus,
     #reserve-entry-modal input:focus,
+    #reserve-entry-modal select:focus,
+    #reserve-link-wallet-modal select:focus,
     #bill-modal input:focus,
     #bill-modal select:focus,
     #pay-bill-modal input:focus,
@@ -232,6 +241,17 @@
     html.dark select optgroup {
       background-color: #0F172A;
       color: #F8FAFC;
+    }
+
+    /* Remove native browser increase/decrease spinner arrows from all number/amount inputs */
+    input[type="number"]::-webkit-outer-spin-button,
+    input[type="number"]::-webkit-inner-spin-button {
+      -webkit-appearance: none;
+      margin: 0;
+    }
+    input[type="number"] {
+      -moz-appearance: textfield;
+      appearance: textfield;
     }
 
     /* Interactive Cyan Glass Pills & Buttons */
@@ -1776,6 +1796,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=29"></script>
+  <script src="/static/app.js?v=30"></script>
 </body>
 </html>

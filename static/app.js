@@ -6939,6 +6939,17 @@
     }
   }, 300000);
 
+  // Prevent accidental mouse-wheel increments/decrements on focused number/amount inputs
+  document.addEventListener(
+    'wheel',
+    (e) => {
+      if (document.activeElement?.tagName === 'INPUT' && document.activeElement.type === 'number') {
+        document.activeElement.blur();
+      }
+    },
+    { passive: true }
+  );
+
   // Boot
   initAuth();
 })();

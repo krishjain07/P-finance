@@ -4139,7 +4139,7 @@ def _bill_cycle_state(
         skip_phantom_prev = (
             created_ist_date is not None
             and prev_cycle_key not in paid_cycles
-            and prev_due < created_ist_date <= ref
+            and prev_due < created_ist_date
         )
         if ref >= this_gen or skip_phantom_prev:
             cycle_key = f"{ref.year:04d}-{ref.month:02d}"

@@ -709,6 +709,10 @@ class FinanceAppTestSuite(unittest.TestCase):
         for tab in ("expense", "income", "transfer", "lend_borrow", "invest"):
             self.assertIn(f'data-qa-tab="{tab}"', html, f"Missing Quick-Add tab {tab}")
 
+        # Verify number input spinner arrows are globally disabled across amount blanks
+        self.assertIn("input[type=\"number\"]::-webkit-inner-spin-button", html)
+        self.assertIn("-moz-appearance: textfield", html)
+
         for panel in ("profile", "appearance", "wallets", "people", "groups", "categories", "backup"):
             self.assertIn(f'data-settings-open="{panel}"', html, f"Missing Settings menu item {panel}")
             self.assertIn(f'data-settings-panel="{panel}"', html, f"Missing Settings panel {panel}")
