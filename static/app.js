@@ -315,15 +315,15 @@
     $$('.nav-btn').forEach((btn) => {
       const active = btn.dataset.nav === screen;
       btn.className = active
-        ? 'nav-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold glass-pill-active transition'
-        : 'nav-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-600 dark:text-[#94A3B8] hover:bg-slate-900/5 dark:hover:bg-white/[0.05] hover:text-slate-900 dark:hover:text-[#F8FAFC] border border-transparent transition';
+        ? 'nav-btn w-full flex items-center gap-3 px-3 py-2 rounded-xl text-[13.5px] font-semibold glass-pill-active transition'
+        : 'nav-btn w-full flex items-center gap-3 px-3 py-2 rounded-xl text-[13.5px] font-medium text-slate-600 dark:text-[#94A3B8] hover:bg-slate-900/[0.04] dark:hover:bg-white/[0.05] hover:text-slate-900 dark:hover:text-[#F8FAFC] border border-transparent transition';
     });
 
     $$('.nav-btn-mobile').forEach((btn) => {
       const active = btn.dataset.nav === screen;
       btn.className = active
-        ? 'nav-btn-mobile flex flex-col items-center justify-center py-2 text-[11px] font-semibold text-sky-600 dark:text-[#38BDF8]'
-        : 'nav-btn-mobile flex flex-col items-center justify-center py-2 text-[11px] font-medium text-slate-500 dark:text-[#94A3B8]';
+        ? 'nav-btn-mobile flex flex-col items-center justify-center py-2 text-[10px] font-semibold text-sky-700 dark:text-[#38BDF8]'
+        : 'nav-btn-mobile flex flex-col items-center justify-center py-2 text-[10px] font-medium text-slate-500 dark:text-[#94A3B8]';
     });
 
     if (screen === 'analytics') loadAnalyticsScreen(state.analyticsTimeframe);
@@ -479,7 +479,7 @@
             ? 'bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-800 dark:text-amber-200'
             : 'glass-btn-primary';
           return `
-            <div class="rounded-[20px] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${wrapCls}">
+            <div class="rounded-[18px] px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${wrapCls}">
               <div class="space-y-0.5">
                 <div class="text-xs sm:text-sm font-bold flex flex-wrap items-center gap-2">
                   <span>Credit Card Due: ${esc(c.name)}</span>
@@ -511,7 +511,7 @@
             : 'glass-pill-active';
           const btnCls = isOverdue ? 'glass-btn-rose' : 'glass-btn-emerald';
           return `
-            <div class="rounded-[20px] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${wrapCls}">
+            <div class="rounded-[18px] px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${wrapCls}">
               <div class="space-y-0.5">
                 <div class="text-xs sm:text-sm font-bold flex flex-wrap items-center gap-2">
                   <span>Monthly Bill: ${esc(b.name)}</span>
@@ -604,19 +604,19 @@
       .map((c) => {
         if (c.highlight) {
           return `
-            <div class="col-span-2 sm:col-span-1 glass-card p-3.5 bg-gradient-to-br from-emerald-500/20 via-sky-500/15 to-transparent border-emerald-400/35">
-              <div class="text-[11px] font-medium text-emerald-700 dark:text-[#10B981]">${esc(c.label)}</div>
-              <div class="text-lg sm:text-xl font-bold mt-1">${moneySpan(c.val, c.cls, c.withSign)}</div>
-              <div class="text-[11px] text-slate-600 dark:text-[#94A3B8] mt-0.5">${esc(c.sub)}</div>
+            <div class="col-span-2 sm:col-span-1 glass-card p-4 bg-gradient-to-br from-emerald-500/15 via-sky-500/10 to-transparent" style="border-color: rgba(16, 185, 129, 0.32);">
+              <div class="text-xs font-medium text-emerald-700 dark:text-[#34D399]">${esc(c.label)}</div>
+              <div class="kpi-figure text-xl sm:text-[22px] font-bold mt-1.5">${moneySpan(c.val, c.cls, c.withSign)}</div>
+              <div class="text-[11px] text-slate-600 dark:text-[#94A3B8] mt-1">${esc(c.sub)}</div>
             </div>`;
         }
         const navAttr = c.navTarget ? `data-kpi-nav="${c.navTarget}" role="button" tabindex="0"` : '';
         const hoverCls = c.navTarget ? 'glass-card-interactive cursor-pointer' : '';
         return `
-          <div ${navAttr} class="glass-card p-3.5 ${hoverCls}">
-            <div class="text-[11px] font-medium text-slate-500 dark:text-[#94A3B8]">${esc(c.label)}</div>
-            <div class="text-base sm:text-lg font-bold mt-1">${moneySpan(c.val, c.cls, c.withSign)}</div>
-            <div class="text-[11px] text-slate-400 dark:text-[#94A3B8]/80 mt-0.5 truncate">${esc(c.sub)}</div>
+          <div ${navAttr} class="glass-card p-4 ${hoverCls}">
+            <div class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">${esc(c.label)}</div>
+            <div class="kpi-figure text-lg sm:text-[20px] font-bold mt-1.5">${moneySpan(c.val, c.cls, c.withSign)}</div>
+            <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-1 truncate">${esc(c.sub)}</div>
           </div>`;
       })
       .join('');
@@ -1973,6 +1973,7 @@
   // -------------------------------------------------------------------------
   function renderCharts() {
     if (typeof Chart === 'undefined' || !state.dashboard) return;
+    Chart.defaults.font.family = '"IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
     const isDark = document.documentElement.classList.contains('dark');
     const textColor = isDark ? '#94A3B8' : '#334155';
     const gridColor = isDark ? 'rgba(255, 255, 255, 0.07)' : 'rgba(15, 23, 42, 0.08)';
@@ -2146,7 +2147,9 @@
 
     const renderCard = (p, isReceivable) => {
       const initial = esc((p.name || '?').charAt(0).toUpperCase());
-      const borderAccent = isReceivable ? 'border-l-[3px] border-l-[#10B981]' : 'border-l-[3px] border-l-[#F43F5E]';
+      const borderAccent = isReceivable
+        ? 'border border-emerald-500/25 bg-emerald-500/[0.04]'
+        : 'border border-rose-500/25 bg-rose-500/[0.04]';
       const avatarCls = isReceivable
         ? 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/25'
         : 'bg-rose-500/15 text-rose-700 dark:text-[#F43F5E] border border-rose-500/25';
@@ -2467,13 +2470,13 @@
     const remTotal = round2(Math.max(0, summary.total_target - summary.total_reserved));
 
     $('#reserves-summary-strip').innerHTML = `
-      <div class="glass-card p-4 sm:p-5 bg-gradient-to-br from-emerald-500/20 via-sky-500/10 to-transparent border-emerald-400/35 flex flex-col justify-between gap-2">
+      <div class="glass-card p-5 bg-gradient-to-br from-teal-500/15 via-sky-500/8 to-transparent flex flex-col justify-between gap-2" style="border-color: rgba(20, 184, 166, 0.30);">
         <div>
           <div class="flex items-center justify-between gap-2">
-            <span class="text-xs font-medium text-emerald-700 dark:text-[#10B981]">Total Reserved Funds</span>
-            <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/25 text-emerald-700 dark:text-[#10B981]">Excluded from Net Worth</span>
+            <span class="text-xs font-semibold text-teal-700 dark:text-[#2DD4BF]">Total Reserved Funds</span>
+            <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-teal-500/12 border border-teal-500/30 text-teal-700 dark:text-[#2DD4BF]">Excluded from Net Worth</span>
           </div>
-          <div class="text-2xl sm:text-3xl font-bold mt-1.5 text-slate-900 dark:text-[#F8FAFC]">${moneySpan(summary.total_reserved)}</div>
+          <div class="kpi-figure text-2xl sm:text-3xl font-bold mt-2 text-slate-900 dark:text-[#F8FAFC]">${moneySpan(summary.total_reserved)}</div>
         </div>
         <div class="text-xs text-slate-500 dark:text-[#94A3B8]">Across ${summary.goal_count} active goal(s) / sinking fund(s)</div>
       </div>
@@ -3244,11 +3247,11 @@
           const bCls = badgeStyles[b.status] || badgeStyles.upcoming;
           const borderAccent =
             b.status === 'overdue'
-              ? 'border-l-[3px] border-l-[#F43F5E]'
+              ? 'border border-rose-500/35 bg-rose-500/[0.05]'
               : b.status === 'due'
-              ? 'border-l-[3px] border-l-amber-400'
+              ? 'border border-amber-500/35 bg-amber-500/[0.05]'
               : b.status === 'paid'
-              ? 'border-l-[3px] border-l-[#10B981]'
+              ? 'border border-emerald-500/28 bg-emerald-500/[0.04]'
               : '';
           const canPayNow = !b.is_paused && !b.is_paid_cycle;
           const payBtnCls = b.status === 'overdue' ? 'glass-btn-rose' : b.status === 'due' ? 'glass-btn-emerald' : 'glass-btn-primary';
@@ -4453,7 +4456,7 @@
       const active = btn.dataset.anTimeframe === tf;
       btn.className = active
         ? 'an-tf-btn px-3 py-1.5 rounded-xl text-xs font-semibold glass-pill-active transition'
-        : 'an-tf-btn px-3 py-1.5 rounded-xl text-xs font-semibold glass-btn-ghost transition';
+        : 'an-tf-btn px-3 py-1.5 rounded-xl text-xs font-medium text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] border border-transparent transition';
     });
     if (!opts.force && state.analyticsCache[tf]) {
       state.analyticsData = state.analyticsCache[tf];
@@ -4772,8 +4775,8 @@
               </button>
             </div>
           </div>
-          <div class="text-2xl sm:text-3xl font-extrabold tabular-nums">
-            ${moneySpan(activeSafe, safePos ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]', true)}
+          <div class="kpi-figure text-2xl sm:text-3xl font-bold tabular-nums">
+            ${moneySpan(activeSafe, safePos ? 'text-emerald-700 dark:text-[#34D399]' : 'text-rose-700 dark:text-[#FB7185]', true)}
           </div>
           <div class="text-xs text-slate-600 dark:text-[#94A3B8] tabular-nums" title="${isMonthView ? 'Available Liquid Cash − Commitments Payable This Month (Next-month bills/CC dues excluded)' : 'Available Liquid Cash − All Active Commitments (Credit Card Billed Due + Current & Next-Month Bills + Friend Payables)'}">
             ${isMonthView
@@ -6449,8 +6452,8 @@
           bCls = 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30';
         }
         const unreadCls = !n.is_read
-          ? (n.severity === 'danger' ? 'border-l-[3px] border-l-[#F43F5E]' : 'border-l-[3px] border-l-[#38BDF8]')
-          : 'opacity-80';
+          ? (n.severity === 'danger' ? 'border border-rose-500/35 bg-rose-500/[0.06]' : 'border border-sky-500/30 bg-sky-500/[0.05]')
+          : 'opacity-75';
         const rawMsg = String(n.message || '');
         const sfIdx = rawMsg.indexOf('Cash Shortfall:');
         const mainMsg = sfIdx >= 0 ? rawMsg.slice(0, sfIdx).trim() : rawMsg;
@@ -6489,8 +6492,8 @@
       const inPop = Boolean(btn.closest('#pop-notif-filters'));
       const padCls = inPop ? 'px-2.5 py-1 text-[11px]' : 'px-3 py-1.5 text-xs';
       btn.className = active
-        ? `notif-filter-btn ${padCls} rounded-xl font-semibold glass-pill-active transition`
-        : `notif-filter-btn ${padCls} rounded-xl font-semibold glass-btn-ghost transition`;
+        ? `notif-filter-btn ${padCls} rounded-full font-semibold glass-pill-active transition`
+        : `notif-filter-btn ${padCls} rounded-full font-semibold glass-btn-ghost transition`;
     });
 
     const all = data.notifications || [];
