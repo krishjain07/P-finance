@@ -677,7 +677,12 @@ class FinanceAppTestSuite(unittest.TestCase):
             "screen-notifications",
             "notifications-list",
             "header-notif-btn",
-            "nav-notif-badge",
+            "header-notif-badge",
+            "header-notif-popover",
+            "header-notif-popover-list",
+            "pop-notif-filters",
+            "pop-notif-clear-read-btn",
+            "notif-clear-read-btn",
             "screen-analytics",
             "an-timeframe-filters",
             "analytics-spend-capacity",
@@ -712,6 +717,13 @@ class FinanceAppTestSuite(unittest.TestCase):
         # Verify number input spinner arrows are globally disabled across amount blanks
         self.assertIn("input[type=\"number\"]::-webkit-inner-spin-button", html)
         self.assertIn("-moz-appearance: textfield", html)
+
+        # Notifications removed from left sidebar, kept exclusively in top navigation bar + strict filter pills
+        self.assertNotIn('data-nav="notifications"', html)
+        self.assertNotIn('id="nav-notif-badge"', html)
+        for nf in ("all", "bills_autopay", "income", "collections"):
+            self.assertIn(f'data-notif-filter="{nf}"', html)
+        self.assertIn("Clear All Read", html)
 
         for panel in ("profile", "appearance", "wallets", "people", "groups", "categories", "backup"):
             self.assertIn(f'data-settings-open="{panel}"', html, f"Missing Settings menu item {panel}")
@@ -1451,9 +1463,9 @@ class FinanceAppTestSuite(unittest.TestCase):
         txs_after_res = self.client.get("/api/transactions").json()
         self.assertEqual(txs_after_res, baseline_txs)
 
-        # Notifications logged for reserve wallet transfers
+        # Manual reserve transfers do NOT generate notifications (strict automated-only rule)
         notifs = self.client.get("/api/notifications").json()["notifications"]
-        self.assertTrue(any("Reserve Transfer" in n["title"] for n in notifs))
+        self.assertFalse(any("Reserve Transfer" in n["title"] for n in notifs))
 
         # Delete goal cascades entries and cleanly restores Cash, ICICI, and SBI balances
         self.assertEqual(self.client.delete(f"/api/reserves/{g3['id']}").status_code, 200)
@@ -2105,7 +2117,7 @@ class FinanceAppTestSuite(unittest.TestCase):
         self._login()
         _, wallets, _ = self._meta_maps()
 
-        # 1. Income triggers an instant Credit notification
+        # 1. Manual Income / Expense must NOT generate notifications (strict automated-only filter)
         r_inc = self.client.post(
             "/api/transactions",
             json={
@@ -2118,6 +2130,8 @@ class FinanceAppTestSuite(unittest.TestCase):
             },
         )
         self.assertEqual(r_inc.status_code, 201)
+        notifs_manual = self.client.get("/api/notifications?as_of_dt=2026-12-18T11:00").json()
+        self.assertEqual(len(notifs_manual["notifications"]), 0)
 
         # 2. Schedule Auto-Pay: Netflix ₹649 on 20th of every month at 10:00 IST for 3 months
         r_ap = self.client.post(
@@ -2212,14 +2226,15 @@ class FinanceAppTestSuite(unittest.TestCase):
             0.0,
         )
 
-        # Verify Notifications contain Credit, Auto-Pay Executed/Completed, Debit, Bill Due & Mark Read / Clear
+        # Verify Notifications contain Auto-Pay reminders/executions/completion & Bill Due (NO manual tx alerts) & Mark Read / Clear
         self.client.post(
             "/api/bills?as_of=2026-12-26",
             json={"name": "Rent Test", "amount": 5000.0, "gen_day": 26, "due_day": 2, "due_next_month": True, "default_wallet_id": wallets["ICICI"]},
         )
         notifs = self.client.get("/api/notifications?as_of_dt=2026-12-26T09:15").json()
         types_seen = {n["notif_type"] for n in notifs["notifications"]}
-        self.assertIn("credit", types_seen)
+        self.assertNotIn("credit", types_seen)
+        self.assertNotIn("debit", types_seen)
         self.assertIn("autopay_upcoming", types_seen)
         self.assertIn("autopay_executed", types_seen)
         self.assertIn("autopay_completed", types_seen)
@@ -2635,6 +2650,129 @@ class FinanceAppTestSuite(unittest.TestCase):
         an_dec24 = self.client.get("/api/analytics?timeframe=this_month&as_of=2026-12-24").json()
         self.assertAlmostEqual(an_dec24["kpis"]["period_income"], 75000.0 + 12500.0 + 28333.0)
         self._assert_accounting_conservation("after recurring salary & investment redemption executions")
+
+    # ------------------------------------------------------------------
+    # 18. Strict Notification Filtering, 4/2/1-Day Collection Series & Shortfall Alert
+    # ------------------------------------------------------------------
+    def test_18_collection_reminders_shortfall_and_strict_filtering(self) -> None:
+        self._login()
+        _, wallets, people = self._meta_maps()
+        icici_id = wallets["ICICI"]
+        cash_id = wallets["Cash"]
+        cc_id = wallets["Axis Bank Credit Card"]
+        love_id = people["Lovepreet"]
+        garv_id = people["Garvit"]
+
+        # 1. Manual expense, manual income, manual split, and manual transfer -> ZERO notifications!
+        self.client.patch(f"/api/wallets/{icici_id}", json={"opening_balance": 5000.0})
+        self.client.post(
+            "/api/transactions",
+            json={"date": "2026-12-10", "action_type": "income", "wallet_id": cash_id, "amount": 2000.0, "category_name": "Gift"},
+        )
+        self.client.post(
+            "/api/transactions",
+            json={"date": "2026-12-11", "action_type": "expense", "paid_by_type": "wallet", "wallet_id": cash_id, "amount": 500.0, "category_name": "Food", "is_split": False},
+        )
+        self.client.post(
+            "/api/transactions",
+            json={"date": "2026-12-12", "action_type": "transfer", "from_type": "wallet", "from_id": icici_id, "to_type": "wallet", "to_id": cash_id, "amount": 1000.0},
+        )
+        # Verify zero notifications from all manual entries
+        n_manual = self.client.get("/api/notifications?as_of_dt=2026-12-20T10:00").json()
+        self.assertEqual(len(n_manual["notifications"]), 0)
+
+        # 2. Credit Card billed ₹8,000 due 2027-01-04 (billing_day=16, due_days=19), Liquid Cash = 4,000 + 2,500 - 500 = 6,500
+        # Add split expense on CC before Dec 16 so ₹8,000 billed due AND Lovepreet owes ₹2,000 + Garvit owes ₹1,000 = ₹3,000 receivable!
+        self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-15",
+                "action_type": "expense",
+                "paid_by_type": "wallet",
+                "wallet_id": cc_id,
+                "amount": 8000.0,
+                "category_name": "Pool / Outing",
+                "is_split": True,
+                "split_mode": "exact",
+                "include_me": True,
+                "my_share": 5000.0,
+                "splits": [
+                    {"person_id": love_id, "share_amount": 2000.0},
+                    {"person_id": garv_id, "share_amount": 1000.0},
+                ],
+            },
+        )
+        # Still zero notifications on 2026-12-20 (manual split ignored, and due-4 is Dec 31!)
+        n_dec20 = self.client.get("/api/notifications?as_of_dt=2026-12-20T10:00").json()
+        self.assertFalse(any(n["notif_type"] in ("debit", "credit") for n in n_dec20["notifications"]))
+        self.assertFalse(any(n["notif_type"] == "cc_collection_reminder" for n in n_dec20["notifications"]))
+
+        # 3. Recurring bill due in Dec (₹2,500) + Recurring Income scheduled Jan 1 (₹15,000) -> upcoming reminder Dec 31!
+        self.client.post(
+            "/api/bills?as_of=2026-12-20",
+            json={"name": "WiFi Bill", "amount": 2500.0, "gen_day": 18, "due_day": 28, "default_wallet_id": icici_id},
+        )
+        self.client.post(
+            "/api/recurring-incomes?as_of_dt=2026-12-20T10:00",
+            json={"name": "Jan Stipend", "income_type": "salary", "amount": 15000.0, "start_date": "2027-01-01", "credit_day": 1, "credit_time": "09:00", "duration_months": 1, "wallet_id": icici_id, "adjust_business_days": False},
+        )
+
+        # Total upcoming dues on Dec 31 = CC Billed (8,000) + Due WiFi Bill (2,500) = 10,500
+        # Available Liquid Cash = ICICI (4,000) + Cash (2,500) = 6,500 -> Shortfall = ₹4,000.00!
+        # 4a. Milestone 4 days before due date (2026-12-31 -> due 2027-01-04)
+        n_d4 = self.client.get("/api/notifications?as_of_dt=2026-12-31T09:15").json()
+        col_d4 = [n for n in n_d4["notifications"] if n["notif_type"] == "cc_collection_reminder"]
+        self.assertEqual(len(col_d4), 1)
+        self.assertEqual(col_d4[0]["severity"], "danger")
+        self.assertIn("4 days", col_d4[0]["title"])
+        self.assertIn("3,000.00", col_d4[0]["title"])
+        self.assertIn("Lovepreet", col_d4[0]["message"])
+        self.assertIn("Garvit", col_d4[0]["message"])
+        self.assertIn("Cash Shortfall: ₹4,000.00 needed before due date", col_d4[0]["message"])
+        # Recurring income upcoming reminder ALSO appears cleanly
+        self.assertTrue(any(n["notif_type"] == "rec_income_upcoming" for n in n_d4["notifications"]))
+
+        # Re-polling at due - 4 must NOT duplicate!
+        n_d4_dup = self.client.get("/api/notifications?as_of_dt=2026-12-31T18:00").json()
+        self.assertEqual(len([n for n in n_d4_dup["notifications"] if n["notif_type"] == "cc_collection_reminder"]), 1)
+
+        # 4b. Milestone 2 days before due date (2027-01-02): Note Jan Stipend +15,000 executed on Jan 1!
+        # So Liquid Cash = 6,500 + 15,000 = 21,500 > Dues (10,500) -> ZERO shortfall!
+        n_d2 = self.client.get("/api/notifications?as_of_dt=2027-01-02T09:00").json()
+        col_d2 = [n for n in n_d2["notifications"] if n["notif_type"] == "cc_collection_reminder"]
+        self.assertEqual(len(col_d2), 2)
+        newest_d2 = col_d2[0]
+        self.assertEqual(newest_d2["severity"], "warning")
+        self.assertIn("2 days", newest_d2["title"])
+        self.assertNotIn("Cash Shortfall", newest_d2["message"])
+        # Recurring income executed notification ALSO present!
+        self.assertTrue(any(n["notif_type"] == "rec_income_executed" for n in n_d2["notifications"]))
+
+        # 4c. Milestone 1 day before due date (2027-01-03)
+        n_d1 = self.client.get("/api/notifications?as_of_dt=2027-01-03T09:00").json()
+        col_d1 = [n for n in n_d1["notifications"] if n["notif_type"] == "cc_collection_reminder"]
+        self.assertEqual(len(col_d1), 3)
+        self.assertIn("1 day", col_d1[0]["title"])
+
+        # 5. Settle both friend receivables to ₹0 before next cycle's due-4 (2027-01-31 for Feb 4 due date)
+        self.client.post(
+            "/api/transactions",
+            json={"date": "2027-01-03", "action_type": "transfer", "from_type": "person", "from_id": love_id, "to_type": "wallet", "to_id": icici_id, "amount": 2000.0},
+        )
+        self.client.post(
+            "/api/transactions",
+            json={"date": "2027-01-03", "action_type": "transfer", "from_type": "person", "from_id": garv_id, "to_type": "wallet", "to_id": icici_id, "amount": 1000.0},
+        )
+        # Re-open at next billing cycle due-4 (2027-01-31 -> next due 2027-02-04): ₹0 receivable -> NO new collection reminder!
+        n_next = self.client.get("/api/notifications?as_of_dt=2027-01-31T09:00").json()
+        col_next = [n for n in n_next["notifications"] if n["notif_type"] == "cc_collection_reminder"]
+        self.assertEqual(len(col_next), 3)
+
+        # Mark read & Clear All Read tidies up cleanly
+        self.assertEqual(self.client.post("/api/notifications/read", json={"mark_all": True}).status_code, 200)
+        clr = self.client.delete("/api/notifications/clear-read").json()
+        self.assertGreater(clr["deleted"], 0)
+        self.assertEqual(len(self.client.get("/api/notifications?as_of_dt=2027-01-31T09:00").json()["notifications"]), 0)
 
 
 if __name__ == "__main__":

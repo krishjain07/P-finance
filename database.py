@@ -2082,7 +2082,9 @@ def get_dashboard(
         now_ist = (as_of_dt.astimezone(IST) if as_of_dt else _ist_now())
         autopays_ov = _build_autopays_overview(conn, now_ist)
         rec_incomes_ov = _build_recurring_incomes_overview(conn, now_ist)
-        unread_notifications = conn.execute("SELECT COUNT(*) FROM notifications WHERE is_read = 0").fetchone()[0]
+        unread_notifications = conn.execute(
+            f"SELECT COUNT(*) FROM notifications WHERE is_read = 0 AND {_ALLOWED_NOTIF_SQL}"
+        ).fetchone()[0]
 
         return {
             "kpis": {
@@ -3290,7 +3292,6 @@ def create_transaction(data: dict[str, Any], db_path: str | Path | None = None) 
 
         row = conn.execute("SELECT * FROM transactions WHERE id = ?", (tx_id,)).fetchone()
         hydrated = _hydrate_transactions(conn, [row])[0]
-        _emit_tx_notification(conn, hydrated, _ist_now())
         return hydrated
 
 
@@ -3361,7 +3362,6 @@ def update_transaction(tx_id: int, data: dict[str, Any], db_path: str | Path | N
 
         row = conn.execute("SELECT * FROM transactions WHERE id = ?", (tx_id,)).fetchone()
         hydrated = _hydrate_transactions(conn, [row])[0]
-        _emit_tx_notification(conn, hydrated, _ist_now())
         return hydrated
 
 
@@ -3852,21 +3852,12 @@ def create_reserve(
         res_id = cur.lastrowid
         if initial > 0:
             validated_wid = _validate_reserve_wallet(conn, wallet_id)
-            ent_cur = conn.execute(
+            conn.execute(
                 """
                 INSERT INTO reserve_entries (reserve_id, date, entry_type, amount, note, wallet_id, created_at)
                 VALUES (?, ?, 'deposit', ?, ?, ?, ?)
                 """,
                 (res_id, _today_str(), initial, "Initial balance", validated_wid, now),
-            )
-            _emit_reserve_wallet_notification(
-                conn,
-                entry_id=int(ent_cur.lastrowid),
-                reserve_name=clean_name,
-                entry_type="deposit",
-                amount=initial,
-                wallet_id=validated_wid,
-                entry_date=_today_str(),
             )
         items = [r for r in _list_reserves_summary(conn) if r["id"] == res_id]
         return items[0]
@@ -3970,15 +3961,6 @@ def add_reserve_entry(
         )
         conn.execute("UPDATE reserves SET updated_at = ? WHERE id = ?", (now, reserve_id))
         entry_id = cur.lastrowid
-        _emit_reserve_wallet_notification(
-            conn,
-            entry_id=int(entry_id),
-            reserve_name=res_row["name"],
-            entry_type=entry_type,
-            amount=amt,
-            wallet_id=validated_wid,
-            entry_date=dt,
-        )
         row = conn.execute(
             """
             SELECT re.*, res.name AS reserve_name, COALESCE(w.name, '') AS wallet_name
@@ -4032,16 +4014,6 @@ def update_reserve_entry_wallet(
                 "DELETE FROM notifications WHERE event_key LIKE ? OR event_key LIKE ?",
                 (f"reserve_debit:{entry_id}:%", f"reserve_credit:{entry_id}:%"),
             )
-            if validated_wid is not None:
-                _emit_reserve_wallet_notification(
-                    conn,
-                    entry_id=entry_id,
-                    reserve_name=existing["reserve_name"],
-                    entry_type=existing["entry_type"],
-                    amount=float(existing["amount"]),
-                    wallet_id=validated_wid,
-                    entry_date=existing["date"],
-                )
         row = conn.execute(
             """
             SELECT re.*, res.name AS reserve_name, COALESCE(w.name, '') AS wallet_name
@@ -4785,6 +4757,26 @@ def _recurring_income_schedule_window(
     return due_list, next_occ
 
 
+_ALLOWED_NOTIF_SQL = (
+    "(notif_type IN ("
+    "'bill_due', 'bill_overdue', 'bill_paid', 'card_due', "
+    "'autopay_upcoming', 'autopay_executed', 'autopay_completed', 'autopay_paused', "
+    "'rec_income_upcoming', 'rec_income_executed', 'rec_income_completed', "
+    "'cc_collection_reminder'"
+    ") OR (notif_type = 'credit' AND recurring_income_id IS NOT NULL))"
+)
+
+
+def _cc_collection_milestone(days_until_due: int) -> int | None:
+    if 3 <= days_until_due <= 4:
+        return 4
+    if days_until_due == 2:
+        return 2
+    if days_until_due == 1:
+        return 1
+    return None
+
+
 def _insert_notification(
     conn: sqlite3.Connection,
     *,
@@ -4963,10 +4955,13 @@ def _compute_pending_ist_work(conn: sqlite3.Connection, now_ist: datetime) -> bo
                     if not conn.execute("SELECT 1 FROM notifications WHERE event_key = ?", (ev,)).fetchone():
                         return True
 
-    # Check recurring bills morning IST reminders (08:00 / 09:00 / 09:30 IST)
+    # Check recurring bills morning IST reminders (upcoming <=3d, due, overdue)
     bills_ov = _build_recurring_bills_overview(conn, as_of_date=now_ist.date())
     for b in bills_ov["bills"]:
-        if b["status"] == "due":
+        if b["status"] == "upcoming" and 0 <= b["days_until_gen"] <= 3:
+            if not conn.execute("SELECT 1 FROM notifications WHERE event_key = ?", (f"bill_upcoming:{b['id']}:{b['cycle_key']}",)).fetchone():
+                return True
+        elif b["status"] == "due":
             if now_ist >= datetime.combine(date.fromisoformat(b["gen_date"]), datetime.min.time(), tzinfo=IST).replace(hour=9):
                 if not conn.execute("SELECT 1 FROM notifications WHERE event_key = ?", (f"bill_gen:{b['id']}:{b['cycle_key']}",)).fetchone():
                     return True
@@ -4979,8 +4974,10 @@ def _compute_pending_ist_work(conn: sqlite3.Connection, now_ist: datetime) -> bo
                 if not conn.execute("SELECT 1 FROM notifications WHERE event_key = ?", (f"bill_overdue:{b['id']}:{b['cycle_key']}",)).fetchone():
                     return True
 
-    # Check credit card reminders
+    # Check credit card reminders & 4/2/1-day Friend Collection reminder series
     wbal = _compute_wallet_balances(conn)
+    pbal = _compute_people_balances(conn)
+    total_receivable = round2(sum(v for v in pbal.values() if v >= 0.01))
     for wr in conn.execute("SELECT * FROM wallets WHERE wallet_type = 'credit_card' AND is_archived = 0").fetchall():
         cc = _compute_credit_card_details(conn, wr, wbal.get(wr["id"], 0.0), as_of_date=now_ist.date())
         if cc["billed_due"] >= 0.01:
@@ -4996,6 +4993,12 @@ def _compute_pending_ist_work(conn: sqlite3.Connection, now_ist: datetime) -> bo
                 ev = f"cc_soon:{wr['id']}:{cc['last_bill_date']}"
                 if not conn.execute("SELECT 1 FROM notifications WHERE event_key = ?", (ev,)).fetchone():
                     return True
+            if total_receivable >= 0.01:
+                milestone = _cc_collection_milestone(int(cc["days_until_due"]))
+                if milestone is not None:
+                    c_ev = f"cc_collect:{wr['id']}:{cc['last_bill_date']}:d{milestone}"
+                    if not conn.execute("SELECT 1 FROM notifications WHERE event_key = ?", (c_ev,)).fetchone():
+                        return True
 
     # Check active recurring incomes
     ri_rows = conn.execute("SELECT * FROM recurring_incomes WHERE status = 'active'").fetchall()
@@ -5148,7 +5151,21 @@ def _run_ist_automations_in_conn(conn: sqlite3.Connection, now_ist: datetime) ->
     for b in bills_ov["bills"]:
         gen_d = date.fromisoformat(b["gen_date"])
         due_d = date.fromisoformat(b["due_date"])
-        if b["status"] == "due":
+        if b["status"] == "upcoming" and 0 <= b["days_until_gen"] <= 3:
+            if _insert_notification(
+                conn,
+                event_key=f"bill_upcoming:{b['id']}:{b['cycle_key']}",
+                notif_type="bill_due",
+                severity="info",
+                title=f"Upcoming Bill: {b['name']} (₹{b['amount']:,.2f})",
+                message=f"Generates {gen_d.strftime('%d %b')} (in {b['days_until_gen']}d) • Payable by {due_d.strftime('%d %b %Y')}.",
+                amount=b["amount"],
+                wallet_id=b["default_wallet_id"],
+                bill_id=b["id"],
+                notify_at_ist=now_ist.strftime("%Y-%m-%d %H:%M"),
+            ):
+                changes += 1
+        elif b["status"] == "due":
             gen_trigger = datetime(gen_d.year, gen_d.month, gen_d.day, 9, 0, tzinfo=IST)
             if now_ist >= gen_trigger:
                 if _insert_notification(
@@ -5196,54 +5213,7 @@ def _run_ist_automations_in_conn(conn: sqlite3.Connection, now_ist: datetime) ->
                 ):
                     changes += 1
 
-    # Credit Card Due Alerts (08:00 - 09:30 IST)
-    wbal = _compute_wallet_balances(conn)
-    for wr in conn.execute("SELECT * FROM wallets WHERE wallet_type = 'credit_card' AND is_archived = 0").fetchall():
-        cc = _compute_credit_card_details(conn, wr, wbal.get(wr["id"], 0.0), as_of_date=now_ist.date())
-        if cc["billed_due"] >= 0.01:
-            due_d = date.fromisoformat(cc["due_date"])
-            if cc["days_until_due"] < 0:
-                t_str = (datetime(due_d.year, due_d.month, due_d.day, 9, 30, tzinfo=IST) + timedelta(days=1)).strftime("%Y-%m-%d %H:%M")
-                if _insert_notification(
-                    conn,
-                    event_key=f"cc_over:{wr['id']}:{cc['last_bill_date']}",
-                    notif_type="card_due",
-                    severity="danger",
-                    title=f"Credit Card Overdue: {wr['name']} (₹{cc['billed_due']:,.2f})",
-                    message=cc["reminder_text"],
-                    amount=cc["billed_due"],
-                    wallet_id=wr["id"],
-                    notify_at_ist=t_str,
-                ):
-                    changes += 1
-            elif cc["days_until_due"] == 0 and now_ist.hour >= 8:
-                if _insert_notification(
-                    conn,
-                    event_key=f"cc_today:{wr['id']}:{cc['last_bill_date']}",
-                    notif_type="card_due",
-                    severity="warning",
-                    title=f"Card Due Today: {wr['name']} (₹{cc['billed_due']:,.2f})",
-                    message=cc["reminder_text"],
-                    amount=cc["billed_due"],
-                    wallet_id=wr["id"],
-                    notify_at_ist=now_ist.strftime("%Y-%m-%d 08:00"),
-                ):
-                    changes += 1
-            elif cc["days_until_due"] <= 5 and (now_ist.hour >= 9 or cc["days_until_due"] <= 4):
-                if _insert_notification(
-                    conn,
-                    event_key=f"cc_soon:{wr['id']}:{cc['last_bill_date']}",
-                    notif_type="card_due",
-                    severity="warning",
-                    title=f"Card Payment Reminder: {wr['name']} (₹{cc['billed_due']:,.2f})",
-                    message=cc["reminder_text"],
-                    amount=cc["billed_due"],
-                    wallet_id=wr["id"],
-                    notify_at_ist=now_ist.strftime("%Y-%m-%d 09:00"),
-                ):
-                    changes += 1
-
-    # Recurring Income IST Scheduled Credits (Salary, Investment Redemption / SWP, Dividend, etc.)
+    # Recurring Income IST Scheduled Credits (run before shortfall checks so live liquid cash includes due credits)
     ri_rows = conn.execute("SELECT * FROM recurring_incomes WHERE status = 'active' ORDER BY id ASC").fetchall()
     ri_exec_rows = conn.execute("SELECT recurring_income_id, cycle_key FROM recurring_income_executions").fetchall()
     ri_exec_map: dict[int, set[str]] = {}
@@ -5322,7 +5292,7 @@ def _run_ist_automations_in_conn(conn: sqlite3.Connection, now_ist: datetime) ->
             _insert_notification(
                 conn,
                 event_key=f"rec_inc_exec:{rid}:{ckey}",
-                notif_type="credit",
+                notif_type="rec_income_executed",
                 severity="success",
                 title=f"Recurring Income Credited: {r['name']} (+₹{amt:,.2f})",
                 message=f"+₹{amt:,.2f} ({tlabel}) credited to {wname} for cycle {ckey} (scheduled {occ_ts_str} IST).",
@@ -5339,7 +5309,7 @@ def _run_ist_automations_in_conn(conn: sqlite3.Connection, now_ist: datetime) ->
             if _insert_notification(
                 conn,
                 event_key=f"rec_inc_done:{rid}",
-                notif_type="credit",
+                notif_type="rec_income_completed",
                 severity="info",
                 title=f"Recurring Income Completed: {r['name']}",
                 message=f"All {dur} scheduled monthly credits for {r['name']} into {wname} have completed.",
@@ -5357,7 +5327,7 @@ def _run_ist_automations_in_conn(conn: sqlite3.Connection, now_ist: datetime) ->
                 if _insert_notification(
                     conn,
                     event_key=f"rec_inc_pre:{rid}:{n_ckey}",
-                    notif_type="credit",
+                    notif_type="rec_income_upcoming",
                     severity="info",
                     title=f"Recurring Income Upcoming: {r['name']} (+₹{amt:,.2f})",
                     message=f"+₹{amt:,.2f} ({tlabel}) scheduled to credit {wname} on {n_dt.strftime('%d %b %Y')} at {ctime_str} IST{extra_msg}.",
@@ -5367,6 +5337,105 @@ def _run_ist_automations_in_conn(conn: sqlite3.Connection, now_ist: datetime) ->
                     notify_at_ist=pre_dt.strftime("%Y-%m-%d %H:%M"),
                 ):
                     changes += 1
+
+    # Credit Card Due Alerts + 4/2/1-Day Friend & Family Collection Series with Shortfall Check
+    wbal = _compute_wallet_balances(conn)
+    all_wallet_rows = conn.execute("SELECT * FROM wallets ORDER BY sort_order ASC, id ASC").fetchall()
+    available_liquid_cash = round2(
+        sum(wbal.get(w["id"], 0.0) for w in all_wallet_rows if w["wallet_type"] in ("bank", "cash"))
+    )
+    active_cc_cards: list[tuple[sqlite3.Row, dict[str, Any]]] = []
+    total_cc_billed_due = 0.0
+    for wr in all_wallet_rows:
+        if wr["wallet_type"] == "credit_card":
+            cc = _compute_credit_card_details(conn, wr, wbal.get(wr["id"], 0.0), as_of_date=now_ist.date())
+            total_cc_billed_due += cc["billed_due"]
+            if not wr["is_archived"]:
+                active_cc_cards.append((wr, cc))
+    total_cc_billed_due = round2(total_cc_billed_due)
+    due_bills_total = round2(bills_ov["summary"]["total_due_now"])
+    total_upcoming_dues = round2(total_cc_billed_due + due_bills_total)
+    shortfall = round2(max(0.0, total_upcoming_dues - available_liquid_cash))
+
+    pbal = _compute_people_balances(conn)
+    people_rows = conn.execute("SELECT id, name FROM people ORDER BY name ASC").fetchall()
+    receivables = [
+        (p["id"], p["name"], round2(bal))
+        for p in people_rows
+        for bal in [pbal.get(p["id"], 0.0)]
+        if bal >= 0.01
+    ]
+    receivables.sort(key=lambda x: (-x[2], x[1]))
+    total_receivable = round2(sum(x[2] for x in receivables))
+
+    for wr, cc in active_cc_cards:
+        if cc["billed_due"] >= 0.01:
+            due_d = date.fromisoformat(cc["due_date"])
+            if cc["days_until_due"] < 0:
+                t_str = (datetime(due_d.year, due_d.month, due_d.day, 9, 30, tzinfo=IST) + timedelta(days=1)).strftime("%Y-%m-%d %H:%M")
+                if _insert_notification(
+                    conn,
+                    event_key=f"cc_over:{wr['id']}:{cc['last_bill_date']}",
+                    notif_type="card_due",
+                    severity="danger",
+                    title=f"Credit Card Overdue: {wr['name']} (₹{cc['billed_due']:,.2f})",
+                    message=cc["reminder_text"],
+                    amount=cc["billed_due"],
+                    wallet_id=wr["id"],
+                    notify_at_ist=t_str,
+                ):
+                    changes += 1
+            elif cc["days_until_due"] == 0 and now_ist.hour >= 8:
+                if _insert_notification(
+                    conn,
+                    event_key=f"cc_today:{wr['id']}:{cc['last_bill_date']}",
+                    notif_type="card_due",
+                    severity="warning",
+                    title=f"Card Due Today: {wr['name']} (₹{cc['billed_due']:,.2f})",
+                    message=cc["reminder_text"],
+                    amount=cc["billed_due"],
+                    wallet_id=wr["id"],
+                    notify_at_ist=now_ist.strftime("%Y-%m-%d 08:00"),
+                ):
+                    changes += 1
+            elif cc["days_until_due"] <= 5 and (now_ist.hour >= 9 or cc["days_until_due"] <= 4):
+                if _insert_notification(
+                    conn,
+                    event_key=f"cc_soon:{wr['id']}:{cc['last_bill_date']}",
+                    notif_type="card_due",
+                    severity="warning",
+                    title=f"Card Payment Reminder: {wr['name']} (₹{cc['billed_due']:,.2f})",
+                    message=cc["reminder_text"],
+                    amount=cc["billed_due"],
+                    wallet_id=wr["id"],
+                    notify_at_ist=now_ist.strftime("%Y-%m-%d 09:00"),
+                ):
+                    changes += 1
+
+            # Friend & Family Collection Series (4d / 2d / 1d before CC due date)
+            if total_receivable >= 0.01:
+                milestone = _cc_collection_milestone(int(cc["days_until_due"]))
+                if milestone is not None:
+                    dleft = int(cc["days_until_due"])
+                    day_lbl = "1 day" if dleft == 1 else f"{dleft} days"
+                    breakdown = ", ".join(f"{name} ₹{amt:,.2f}" for _, name, amt in receivables[:4])
+                    if len(receivables) > 4:
+                        breakdown += f" +{len(receivables) - 4} more"
+                    msg = f"{day_lbl} left until {wr['name']} due date ({due_d.strftime('%d %b %Y')}). Collect ₹{total_receivable:,.2f} from: {breakdown}."
+                    if shortfall >= 0.01:
+                        msg += f" Cash Shortfall: ₹{shortfall:,.2f} needed before due date (Liquid Cash ₹{available_liquid_cash:,.2f} vs Dues ₹{total_upcoming_dues:,.2f})."
+                    if _insert_notification(
+                        conn,
+                        event_key=f"cc_collect:{wr['id']}:{cc['last_bill_date']}:d{milestone}",
+                        notif_type="cc_collection_reminder",
+                        severity="danger" if shortfall >= 0.01 else "warning",
+                        title=f"Collect ₹{total_receivable:,.2f} from Friends — {day_lbl} to Card Due ({wr['name']})",
+                        message=msg,
+                        amount=total_receivable,
+                        wallet_id=wr["id"],
+                        notify_at_ist=now_ist.strftime("%Y-%m-%d %H:%M"),
+                    ):
+                        changes += 1
 
     return changes
 
@@ -5922,8 +5991,9 @@ def get_notifications(
     conn = get_connection(db_path)
     try:
         rows = conn.execute(
-            """
+            f"""
             SELECT * FROM notifications
+            WHERE is_read < 2 AND {_ALLOWED_NOTIF_SQL}
             ORDER BY notify_at_ist DESC, id DESC
             LIMIT ?
             """,
@@ -5941,13 +6011,16 @@ def get_notifications(
                 "transaction_id": r["transaction_id"],
                 "bill_id": r["bill_id"],
                 "autopay_id": r["autopay_id"],
+                "recurring_income_id": r["recurring_income_id"] if "recurring_income_id" in r.keys() else None,
                 "notify_at_ist": r["notify_at_ist"],
                 "is_read": bool(r["is_read"]),
                 "created_at": r["created_at"],
             }
             for r in rows
         ]
-        unread_count = conn.execute("SELECT COUNT(*) FROM notifications WHERE is_read = 0").fetchone()[0]
+        unread_count = conn.execute(
+            f"SELECT COUNT(*) FROM notifications WHERE is_read = 0 AND {_ALLOWED_NOTIF_SQL}"
+        ).fetchone()[0]
         return {
             "now_ist": now_ist.strftime("%Y-%m-%d %H:%M IST"),
             "unread_count": int(unread_count),
@@ -5964,14 +6037,15 @@ def mark_notifications_read(
 ) -> None:
     with atomic_tx(db_path) as conn:
         if mark_all:
-            conn.execute("UPDATE notifications SET is_read = 1 WHERE is_read = 0")
+            conn.execute(f"UPDATE notifications SET is_read = 1 WHERE is_read = 0 AND {_ALLOWED_NOTIF_SQL}")
         elif notification_id is not None:
             conn.execute("UPDATE notifications SET is_read = 1 WHERE id = ?", (int(notification_id),))
 
 
 def clear_read_notifications(db_path: str | Path | None = None) -> int:
     with atomic_tx(db_path) as conn:
-        cur = conn.execute("DELETE FROM notifications WHERE is_read = 1")
+        # Soft-dismiss (is_read = 2) so cleared event_keys do not re-trigger in the same billing cycle
+        cur = conn.execute(f"UPDATE notifications SET is_read = 2 WHERE is_read = 1 AND {_ALLOWED_NOTIF_SQL}")
         return cur.rowcount or 0
 
 

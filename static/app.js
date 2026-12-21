@@ -253,7 +253,33 @@
     navigateTo('settings');
   });
 
-  $('#header-notif-btn').addEventListener('click', () => navigateTo('notifications'));
+  function closeNotifPopover() {
+    $('#header-notif-popover')?.classList.add('hidden');
+  }
+
+  $('#header-notif-btn').addEventListener('click', (e) => {
+    e.stopPropagation();
+    const pop = $('#header-notif-popover');
+    if (!pop) {
+      navigateTo('notifications');
+      return;
+    }
+    const willOpen = pop.classList.contains('hidden');
+    pop.classList.toggle('hidden', !willOpen);
+    if (willOpen) renderNotificationsScreen();
+  });
+  $('#pop-notif-close-btn')?.addEventListener('click', closeNotifPopover);
+  $('#pop-notif-expand-btn')?.addEventListener('click', () => {
+    closeNotifPopover();
+    navigateTo('notifications');
+  });
+  document.addEventListener('click', (e) => {
+    const wrap = $('#header-notif-wrap');
+    const pop = $('#header-notif-popover');
+    if (wrap && pop && !pop.classList.contains('hidden') && !wrap.contains(e.target)) {
+      closeNotifPopover();
+    }
+  });
 
   $('#header-privacy-btn').addEventListener('click', async () => {
     const next = !state.privacyBlur;
@@ -379,11 +405,11 @@
     state.analyticsCache = {};
 
     const unread = Number(notifications?.unread_count ?? dashboard?.unread_notifications ?? 0);
-    [$('#nav-notif-badge'), $('#header-notif-badge')].forEach((badge) => {
-      if (!badge) return;
-      badge.textContent = unread > 99 ? '99+' : String(unread);
-      badge.classList.toggle('hidden', unread <= 0);
-    });
+    const hdrBadge = $('#header-notif-badge');
+    if (hdrBadge) {
+      hdrBadge.textContent = unread > 99 ? '99+' : String(unread);
+      hdrBadge.classList.toggle('hidden', unread <= 0);
+    }
 
     const prefs = meta.preferences || {};
     state.userId = prefs.user_id || state.userId || 'admin';
@@ -3163,121 +3189,6 @@
   });
 
   // -------------------------------------------------------------------------
-  // SCREEN 3D: NOTIFICATIONS CENTER
-  // -------------------------------------------------------------------------
-  function renderNotificationsScreen() {
-    const data = state.notifications;
-    if (!data) return;
-    const nowEl = $('#notif-now-ist');
-    if (nowEl && data.now_ist) nowEl.textContent = data.now_ist;
-
-    $$('.notif-filter-btn').forEach((btn) => {
-      const active = btn.dataset.notifFilter === state.notifFilter;
-      btn.className = active
-        ? 'notif-filter-btn px-3 py-1.5 rounded-xl text-xs font-semibold glass-pill-active transition'
-        : 'notif-filter-btn px-3 py-1.5 rounded-xl text-xs font-semibold glass-btn-ghost transition';
-    });
-
-    const all = data.notifications || [];
-    const filtered = all.filter((n) => {
-      if (state.notifFilter === 'unread') return !n.is_read;
-      if (state.notifFilter === 'debit_credit') {
-        return ['debit', 'credit', 'bill_paid', 'autopay_executed'].includes(n.notif_type);
-      }
-      if (state.notifFilter === 'autopay') {
-        return n.notif_type.startsWith('autopay_');
-      }
-      if (state.notifFilter === 'bills') {
-        return ['bill_due', 'bill_overdue', 'bill_paid', 'card_due'].includes(n.notif_type);
-      }
-      return true;
-    });
-
-    const listEl = $('#notifications-list');
-    if (filtered.length === 0) {
-      listEl.innerHTML = `<div class="glass-card p-8 text-center text-sm text-slate-400 dark:text-[#94A3B8]">No notifications in this view.</div>`;
-      return;
-    }
-
-    const typeMeta = {
-      debit: ['Debit', 'bg-rose-500/15 text-rose-700 dark:text-[#F43F5E] border border-rose-500/25'],
-      credit: ['Credit', 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/25'],
-      autopay_upcoming: ['Auto-Pay Reminder', 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30'],
-      autopay_executed: ['Auto-Pay Debited', 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/25'],
-      autopay_completed: ['Auto-Pay Done', 'glass-pill-active'],
-      autopay_paused: ['Auto-Pay Updated', 'bg-slate-500/15 text-slate-700 dark:text-[#94A3B8] border border-white/15'],
-      bill_due: ['Bill Due', 'bg-sky-500/15 text-sky-700 dark:text-[#38BDF8] border border-sky-500/25'],
-      bill_overdue: ['Bill Overdue', 'bg-rose-500/20 text-rose-700 dark:text-[#F43F5E] border border-rose-500/35'],
-      bill_paid: ['Bill Paid', 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/25'],
-      card_due: ['Credit Card Due', 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30'],
-    };
-
-    listEl.innerHTML = filtered
-      .map((n) => {
-        const [lbl, bCls] = typeMeta[n.notif_type] || [n.notif_type, 'bg-slate-500/15 text-slate-600 dark:text-[#94A3B8]'];
-        const unreadCls = !n.is_read ? 'border-l-[3px] border-l-[#38BDF8]' : 'opacity-80';
-        return `
-          <div class="glass-card glass-card-interactive p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${unreadCls}">
-            <div class="min-w-0">
-              <div class="flex flex-wrap items-center gap-2">
-                ${!n.is_read ? '<span class="w-2 h-2 rounded-full bg-[#38BDF8]"></span>' : ''}
-                <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${bCls}">${esc(lbl)}</span>
-                <span class="text-[11px] font-mono text-slate-400 dark:text-[#94A3B8]">${esc(n.notify_at_ist)} IST</span>
-              </div>
-              <div class="text-sm font-bold mt-1">${esc(n.title)}</div>
-              <div class="text-xs text-slate-500 dark:text-[#CBD5E1] mt-0.5">${esc(n.message)}</div>
-            </div>
-            <div class="flex items-center gap-2 shrink-0">
-              ${n.bill_id || n.autopay_id || n.notif_type === 'card_due' ? `<button type="button" data-open-bills-tab="1" class="px-2.5 py-1 rounded-lg glass-btn-ghost text-xs font-semibold">View Bills →</button>` : ''}
-              ${!n.is_read ? `<button type="button" data-notif-read="${n.id}" class="px-2.5 py-1 rounded-lg glass-btn-primary text-xs font-semibold">Mark Read</button>` : ''}
-            </div>
-          </div>`;
-      })
-      .join('');
-  }
-
-  $('#notif-filters').addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-notif-filter]');
-    if (!btn) return;
-    state.notifFilter = btn.dataset.notifFilter;
-    renderNotificationsScreen();
-  });
-
-  $('#notif-mark-all-btn').addEventListener('click', async () => {
-    try {
-      await api('/api/notifications/read', { method: 'POST', body: { mark_all: true } });
-      await refreshAll();
-      showToast('All notifications marked read');
-    } catch (err) {
-      showToast(err.message, 'error');
-    }
-  });
-
-  $('#notif-clear-read-btn').addEventListener('click', async () => {
-    try {
-      await api('/api/notifications/clear-read', { method: 'DELETE' });
-      await refreshAll();
-      showToast('Cleared read notifications');
-    } catch (err) {
-      showToast(err.message, 'error');
-    }
-  });
-
-  document.addEventListener('click', async (e) => {
-    const readBtn = e.target.closest('[data-notif-read]');
-    if (!readBtn) return;
-    try {
-      await api('/api/notifications/read', {
-        method: 'POST',
-        body: { notification_id: Number(readBtn.dataset.notifRead), mark_all: false },
-      });
-      await refreshAll();
-    } catch (err) {
-      showToast(err.message, 'error');
-    }
-  });
-
-  // -------------------------------------------------------------------------
   // SCREEN 3C: RECURRING MONTHLY BILLS & DUES
   // -------------------------------------------------------------------------
   function renderBillsScreen() {
@@ -3608,7 +3519,13 @@
 
   document.addEventListener('click', async (e) => {
     if (e.target.closest('[data-open-bills-tab]')) {
+      closeNotifPopover();
       navigateTo('bills');
+      return;
+    }
+    if (e.target.closest('[data-open-people-tab]')) {
+      closeNotifPopover();
+      navigateTo('people');
       return;
     }
     const payBtn = e.target.closest('[data-bill-pay]');
@@ -3919,121 +3836,6 @@
       } catch (err) {
         showToast(err.message, 'error');
       }
-    }
-  });
-
-  // -------------------------------------------------------------------------
-  // SCREEN 3D: NOTIFICATIONS CENTER
-  // -------------------------------------------------------------------------
-  function renderNotificationsScreen() {
-    const data = state.notifications;
-    if (!data) return;
-    const nowEl = $('#notif-now-ist');
-    if (nowEl && data.now_ist) nowEl.textContent = data.now_ist;
-
-    $$('.notif-filter-btn').forEach((btn) => {
-      const active = btn.dataset.notifFilter === state.notifFilter;
-      btn.className = active
-        ? 'notif-filter-btn px-3 py-1.5 rounded-xl text-xs font-semibold glass-pill-active transition'
-        : 'notif-filter-btn px-3 py-1.5 rounded-xl text-xs font-semibold glass-btn-ghost transition';
-    });
-
-    const all = data.notifications || [];
-    const filtered = all.filter((n) => {
-      if (state.notifFilter === 'unread') return !n.is_read;
-      if (state.notifFilter === 'debit_credit') {
-        return ['debit', 'credit', 'bill_paid', 'autopay_executed'].includes(n.notif_type);
-      }
-      if (state.notifFilter === 'autopay') {
-        return n.notif_type.startsWith('autopay_');
-      }
-      if (state.notifFilter === 'bills') {
-        return ['bill_due', 'bill_overdue', 'bill_paid', 'card_due'].includes(n.notif_type);
-      }
-      return true;
-    });
-
-    const listEl = $('#notifications-list');
-    if (filtered.length === 0) {
-      listEl.innerHTML = `<div class="glass-card p-8 text-center text-sm text-slate-400 dark:text-[#94A3B8]">No notifications in this view.</div>`;
-      return;
-    }
-
-    const typeMeta = {
-      debit: ['Debit', 'bg-rose-500/15 text-rose-700 dark:text-[#F43F5E] border border-rose-500/25'],
-      credit: ['Credit', 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/25'],
-      autopay_upcoming: ['Auto-Pay Reminder', 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30'],
-      autopay_executed: ['Auto-Pay Debited', 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/25'],
-      autopay_completed: ['Auto-Pay Done', 'glass-pill-active'],
-      autopay_paused: ['Auto-Pay Updated', 'bg-slate-500/15 text-slate-700 dark:text-[#94A3B8] border border-white/15'],
-      bill_due: ['Bill Due', 'bg-sky-500/15 text-sky-700 dark:text-[#38BDF8] border border-sky-500/25'],
-      bill_overdue: ['Bill Overdue', 'bg-rose-500/20 text-rose-700 dark:text-[#F43F5E] border border-rose-500/35'],
-      bill_paid: ['Bill Paid', 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/25'],
-      card_due: ['Credit Card Due', 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30'],
-    };
-
-    listEl.innerHTML = filtered
-      .map((n) => {
-        const [lbl, bCls] = typeMeta[n.notif_type] || [n.notif_type, 'bg-slate-500/15 text-slate-600 dark:text-[#94A3B8]'];
-        const unreadCls = !n.is_read ? 'border-l-[3px] border-l-[#38BDF8]' : 'opacity-80';
-        return `
-          <div class="glass-card glass-card-interactive p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${unreadCls}">
-            <div class="min-w-0">
-              <div class="flex flex-wrap items-center gap-2">
-                ${!n.is_read ? '<span class="w-2 h-2 rounded-full bg-[#38BDF8]"></span>' : ''}
-                <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${bCls}">${esc(lbl)}</span>
-                <span class="text-[11px] font-mono text-slate-400 dark:text-[#94A3B8]">${esc(n.notify_at_ist)} IST</span>
-              </div>
-              <div class="text-sm font-bold mt-1">${esc(n.title)}</div>
-              <div class="text-xs text-slate-500 dark:text-[#CBD5E1] mt-0.5">${esc(n.message)}</div>
-            </div>
-            <div class="flex items-center gap-2 shrink-0">
-              ${n.bill_id || n.autopay_id || n.notif_type === 'card_due' ? `<button type="button" data-open-bills-tab="1" class="px-2.5 py-1 rounded-lg glass-btn-ghost text-xs font-semibold">View Bills →</button>` : ''}
-              ${!n.is_read ? `<button type="button" data-notif-read="${n.id}" class="px-2.5 py-1 rounded-lg glass-btn-primary text-xs font-semibold">Mark Read</button>` : ''}
-            </div>
-          </div>`;
-      })
-      .join('');
-  }
-
-  $('#notif-filters').addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-notif-filter]');
-    if (!btn) return;
-    state.notifFilter = btn.dataset.notifFilter;
-    renderNotificationsScreen();
-  });
-
-  $('#notif-mark-all-btn').addEventListener('click', async () => {
-    try {
-      await api('/api/notifications/read', { method: 'POST', body: { mark_all: true } });
-      await refreshAll();
-      showToast('All notifications marked read');
-    } catch (err) {
-      showToast(err.message, 'error');
-    }
-  });
-
-  $('#notif-clear-read-btn').addEventListener('click', async () => {
-    try {
-      await api('/api/notifications/clear-read', { method: 'DELETE' });
-      await refreshAll();
-      showToast('Cleared read notifications');
-    } catch (err) {
-      showToast(err.message, 'error');
-    }
-  });
-
-  document.addEventListener('click', async (e) => {
-    const readBtn = e.target.closest('[data-notif-read]');
-    if (!readBtn) return;
-    try {
-      await api('/api/notifications/read', {
-        method: 'POST',
-        body: { notification_id: Number(readBtn.dataset.notifRead), mark_all: false },
-      });
-      await refreshAll();
-    } catch (err) {
-      showToast(err.message, 'error');
     }
   });
 
@@ -5763,121 +5565,6 @@
     }
   });
 
-  // -------------------------------------------------------------------------
-  // SCREEN 3D: NOTIFICATIONS CENTER
-  // -------------------------------------------------------------------------
-  function renderNotificationsScreen() {
-    const data = state.notifications;
-    if (!data) return;
-    const nowEl = $('#notif-now-ist');
-    if (nowEl && data.now_ist) nowEl.textContent = data.now_ist;
-
-    $$('.notif-filter-btn').forEach((btn) => {
-      const active = btn.dataset.notifFilter === state.notifFilter;
-      btn.className = active
-        ? 'notif-filter-btn px-3 py-1.5 rounded-xl text-xs font-semibold glass-pill-active transition'
-        : 'notif-filter-btn px-3 py-1.5 rounded-xl text-xs font-semibold glass-btn-ghost transition';
-    });
-
-    const all = data.notifications || [];
-    const filtered = all.filter((n) => {
-      if (state.notifFilter === 'unread') return !n.is_read;
-      if (state.notifFilter === 'debit_credit') {
-        return ['debit', 'credit', 'bill_paid', 'autopay_executed'].includes(n.notif_type);
-      }
-      if (state.notifFilter === 'autopay') {
-        return n.notif_type.startsWith('autopay_');
-      }
-      if (state.notifFilter === 'bills') {
-        return ['bill_due', 'bill_overdue', 'bill_paid', 'card_due'].includes(n.notif_type);
-      }
-      return true;
-    });
-
-    const listEl = $('#notifications-list');
-    if (filtered.length === 0) {
-      listEl.innerHTML = `<div class="glass-card p-8 text-center text-sm text-slate-400 dark:text-[#94A3B8]">No notifications in this view.</div>`;
-      return;
-    }
-
-    const typeMeta = {
-      debit: ['Debit', 'bg-rose-500/15 text-rose-700 dark:text-[#F43F5E] border border-rose-500/25'],
-      credit: ['Credit', 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/25'],
-      autopay_upcoming: ['Auto-Pay Reminder', 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30'],
-      autopay_executed: ['Auto-Pay Debited', 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/25'],
-      autopay_completed: ['Auto-Pay Done', 'glass-pill-active'],
-      autopay_paused: ['Auto-Pay Updated', 'bg-slate-500/15 text-slate-700 dark:text-[#94A3B8] border border-white/15'],
-      bill_due: ['Bill Due', 'bg-sky-500/15 text-sky-700 dark:text-[#38BDF8] border border-sky-500/25'],
-      bill_overdue: ['Bill Overdue', 'bg-rose-500/20 text-rose-700 dark:text-[#F43F5E] border border-rose-500/35'],
-      bill_paid: ['Bill Paid', 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/25'],
-      card_due: ['Credit Card Due', 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30'],
-    };
-
-    listEl.innerHTML = filtered
-      .map((n) => {
-        const [lbl, bCls] = typeMeta[n.notif_type] || [n.notif_type, 'bg-slate-500/15 text-slate-600 dark:text-[#94A3B8]'];
-        const unreadCls = !n.is_read ? 'border-l-[3px] border-l-[#38BDF8]' : 'opacity-80';
-        return `
-          <div class="glass-card glass-card-interactive p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${unreadCls}">
-            <div class="min-w-0">
-              <div class="flex flex-wrap items-center gap-2">
-                ${!n.is_read ? '<span class="w-2 h-2 rounded-full bg-[#38BDF8]"></span>' : ''}
-                <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${bCls}">${esc(lbl)}</span>
-                <span class="text-[11px] font-mono text-slate-400 dark:text-[#94A3B8]">${esc(n.notify_at_ist)} IST</span>
-              </div>
-              <div class="text-sm font-bold mt-1">${esc(n.title)}</div>
-              <div class="text-xs text-slate-500 dark:text-[#CBD5E1] mt-0.5">${esc(n.message)}</div>
-            </div>
-            <div class="flex items-center gap-2 shrink-0">
-              ${n.bill_id || n.autopay_id || n.notif_type === 'card_due' ? `<button type="button" data-open-bills-tab="1" class="px-2.5 py-1 rounded-lg glass-btn-ghost text-xs font-semibold">View Bills →</button>` : ''}
-              ${!n.is_read ? `<button type="button" data-notif-read="${n.id}" class="px-2.5 py-1 rounded-lg glass-btn-primary text-xs font-semibold">Mark Read</button>` : ''}
-            </div>
-          </div>`;
-      })
-      .join('');
-  }
-
-  $('#notif-filters').addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-notif-filter]');
-    if (!btn) return;
-    state.notifFilter = btn.dataset.notifFilter;
-    renderNotificationsScreen();
-  });
-
-  $('#notif-mark-all-btn').addEventListener('click', async () => {
-    try {
-      await api('/api/notifications/read', { method: 'POST', body: { mark_all: true } });
-      await refreshAll();
-      showToast('All notifications marked read');
-    } catch (err) {
-      showToast(err.message, 'error');
-    }
-  });
-
-  $('#notif-clear-read-btn').addEventListener('click', async () => {
-    try {
-      await api('/api/notifications/clear-read', { method: 'DELETE' });
-      await refreshAll();
-      showToast('Cleared read notifications');
-    } catch (err) {
-      showToast(err.message, 'error');
-    }
-  });
-
-  document.addEventListener('click', async (e) => {
-    const readBtn = e.target.closest('[data-notif-read]');
-    if (!readBtn) return;
-    try {
-      await api('/api/notifications/read', {
-        method: 'POST',
-        body: { notification_id: Number(readBtn.dataset.notifRead), mark_all: false },
-      });
-      await refreshAll();
-    } catch (err) {
-      showToast(err.message, 'error');
-    }
-  });
-
   $('#etm-close-btn').addEventListener('click', () => $('#edit-tx-modal').classList.add('hidden'));
 
   // -------------------------------------------------------------------------
@@ -6717,45 +6404,33 @@
   });
 
   // -------------------------------------------------------------------------
-  // SCREEN 3D: NOTIFICATIONS CENTER
+  // SCREEN 3D & TOP-BAR POPOVER: NOTIFICATIONS CENTER
   // -------------------------------------------------------------------------
-  function renderNotificationsScreen() {
-    const data = state.notifications;
-    if (!data) return;
-    const nowEl = $('#notif-now-ist');
-    if (nowEl && data.now_ist) nowEl.textContent = data.now_ist;
+  function _notifMatchesFilter(n, filterKey) {
+    if (filterKey === 'bills_autopay') {
+      return ['bill_due', 'bill_overdue', 'bill_paid', 'card_due', 'autopay_upcoming', 'autopay_executed', 'autopay_completed', 'autopay_paused'].includes(n.notif_type);
+    }
+    if (filterKey === 'income') {
+      return ['rec_income_upcoming', 'rec_income_executed', 'rec_income_completed', 'credit'].includes(n.notif_type);
+    }
+    if (filterKey === 'collections') {
+      return n.notif_type === 'cc_collection_reminder';
+    }
+    return true;
+  }
 
-    $$('.notif-filter-btn').forEach((btn) => {
-      const active = btn.dataset.notifFilter === state.notifFilter;
-      btn.className = active
-        ? 'notif-filter-btn px-3 py-1.5 rounded-xl text-xs font-semibold glass-pill-active transition'
-        : 'notif-filter-btn px-3 py-1.5 rounded-xl text-xs font-semibold glass-btn-ghost transition';
-    });
-
-    const all = data.notifications || [];
-    const filtered = all.filter((n) => {
-      if (state.notifFilter === 'unread') return !n.is_read;
-      if (state.notifFilter === 'debit_credit') {
-        return ['debit', 'credit', 'bill_paid', 'autopay_executed'].includes(n.notif_type);
-      }
-      if (state.notifFilter === 'autopay') {
-        return n.notif_type.startsWith('autopay_');
-      }
-      if (state.notifFilter === 'bills') {
-        return ['bill_due', 'bill_overdue', 'bill_paid', 'card_due'].includes(n.notif_type);
-      }
-      return true;
-    });
-
-    const listEl = $('#notifications-list');
+  function _renderNotifListInto(listEl, filtered, compact = false) {
+    if (!listEl) return;
     if (filtered.length === 0) {
-      listEl.innerHTML = `<div class="glass-card p-8 text-center text-sm text-slate-400 dark:text-[#94A3B8]">No notifications in this view.</div>`;
+      listEl.innerHTML = `<div class="${compact ? 'p-6' : 'glass-card p-8'} text-center text-xs sm:text-sm text-slate-400 dark:text-[#94A3B8]">No active reminders in this view.</div>`;
       return;
     }
 
     const typeMeta = {
-      debit: ['Debit', 'bg-rose-500/15 text-rose-700 dark:text-[#F43F5E] border border-rose-500/25'],
-      credit: ['Credit', 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/25'],
+      rec_income_upcoming: ['Income Upcoming', 'bg-sky-500/15 text-sky-700 dark:text-[#38BDF8] border border-sky-500/25'],
+      rec_income_executed: ['Income Credited', 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/25'],
+      rec_income_completed: ['Income Completed', 'glass-pill-active'],
+      credit: ['Recurring Income', 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/25'],
       autopay_upcoming: ['Auto-Pay Reminder', 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30'],
       autopay_executed: ['Auto-Pay Debited', 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/25'],
       autopay_completed: ['Auto-Pay Done', 'glass-pill-active'],
@@ -6764,40 +6439,68 @@
       bill_overdue: ['Bill Overdue', 'bg-rose-500/20 text-rose-700 dark:text-[#F43F5E] border border-rose-500/35'],
       bill_paid: ['Bill Paid', 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/25'],
       card_due: ['Credit Card Due', 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30'],
+      cc_collection_reminder: ['Collection Reminder', 'bg-rose-500/15 text-rose-700 dark:text-[#F43F5E] border border-rose-500/35'],
     };
 
     listEl.innerHTML = filtered
       .map((n) => {
-        const [lbl, bCls] = typeMeta[n.notif_type] || [n.notif_type, 'bg-slate-500/15 text-slate-600 dark:text-[#94A3B8]'];
-        const unreadCls = !n.is_read ? 'border-l-[3px] border-l-[#38BDF8]' : 'opacity-80';
+        let [lbl, bCls] = typeMeta[n.notif_type] || [n.notif_type, 'bg-slate-500/15 text-slate-600 dark:text-[#94A3B8]'];
+        if (n.notif_type === 'cc_collection_reminder' && n.severity !== 'danger') {
+          bCls = 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30';
+        }
+        const unreadCls = !n.is_read
+          ? (n.severity === 'danger' ? 'border-l-[3px] border-l-[#F43F5E]' : 'border-l-[3px] border-l-[#38BDF8]')
+          : 'opacity-80';
+        const rawMsg = String(n.message || '');
+        const sfIdx = rawMsg.indexOf('Cash Shortfall:');
+        const mainMsg = sfIdx >= 0 ? rawMsg.slice(0, sfIdx).trim() : rawMsg;
+        const shortfallMsg = sfIdx >= 0 ? rawMsg.slice(sfIdx).trim() : '';
+
         return `
-          <div class="glass-card glass-card-interactive p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${unreadCls}">
+          <div class="glass-card glass-card-interactive ${compact ? 'p-3' : 'p-3.5 sm:p-4'} flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${unreadCls}">
             <div class="min-w-0">
-              <div class="flex flex-wrap items-center gap-2">
-                ${!n.is_read ? '<span class="w-2 h-2 rounded-full bg-[#38BDF8]"></span>' : ''}
+              <div class="flex flex-wrap items-center gap-1.5">
+                ${!n.is_read ? `<span class="w-2 h-2 rounded-full ${n.severity === 'danger' ? 'bg-[#F43F5E]' : 'bg-[#38BDF8]'}"></span>` : ''}
                 <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${bCls}">${esc(lbl)}</span>
-                <span class="text-[11px] font-mono text-slate-400 dark:text-[#94A3B8]">${esc(n.notify_at_ist)} IST</span>
+                <span class="text-[10px] font-mono text-slate-400 dark:text-[#94A3B8]">${esc(n.notify_at_ist)} IST</span>
               </div>
-              <div class="text-sm font-bold mt-1">${esc(n.title)}</div>
-              <div class="text-xs text-slate-500 dark:text-[#CBD5E1] mt-0.5">${esc(n.message)}</div>
+              <div class="${compact ? 'text-xs' : 'text-sm'} font-bold mt-1">${esc(n.title)}</div>
+              <div class="text-xs text-slate-500 dark:text-[#CBD5E1] mt-0.5">${esc(mainMsg)}</div>
+              ${shortfallMsg ? `<div class="mt-1.5 px-2.5 py-1.5 rounded-lg bg-rose-500/15 border border-rose-500/35 text-rose-600 dark:text-[#F43F5E] text-[11px] font-semibold tabular-nums">${esc(shortfallMsg)}</div>` : ''}
             </div>
-            <div class="flex items-center gap-2 shrink-0">
-              ${n.bill_id || n.autopay_id || n.notif_type === 'card_due' ? `<button type="button" data-open-bills-tab="1" class="px-2.5 py-1 rounded-lg glass-btn-ghost text-xs font-semibold">View Bills →</button>` : ''}
-              ${!n.is_read ? `<button type="button" data-notif-read="${n.id}" class="px-2.5 py-1 rounded-lg glass-btn-primary text-xs font-semibold">Mark Read</button>` : ''}
+            <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+              ${n.notif_type === 'cc_collection_reminder' ? `<button type="button" data-open-people-tab="1" class="px-2.5 py-1 rounded-lg glass-btn-emerald text-[11px] font-semibold">Collect from Friends →</button>` : ''}
+              ${n.bill_id || n.autopay_id || n.notif_type === 'card_due' ? `<button type="button" data-open-bills-tab="1" class="px-2.5 py-1 rounded-lg glass-btn-ghost text-[11px] font-semibold">View Bills →</button>` : ''}
+              ${!n.is_read ? `<button type="button" data-notif-read="${n.id}" class="px-2.5 py-1 rounded-lg glass-btn-primary text-[11px] font-semibold">Mark Read</button>` : ''}
             </div>
           </div>`;
       })
       .join('');
   }
 
-  $('#notif-filters').addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-notif-filter]');
-    if (!btn) return;
-    state.notifFilter = btn.dataset.notifFilter;
-    renderNotificationsScreen();
-  });
+  function renderNotificationsScreen() {
+    const data = state.notifications;
+    if (!data) return;
+    if ($('#notif-now-ist') && data.now_ist) $('#notif-now-ist').textContent = data.now_ist;
+    if ($('#pop-notif-now-ist') && data.now_ist) $('#pop-notif-now-ist').textContent = data.now_ist;
 
-  $('#notif-mark-all-btn').addEventListener('click', async () => {
+    $$('.notif-filter-btn').forEach((btn) => {
+      const active = btn.dataset.notifFilter === state.notifFilter;
+      const inPop = Boolean(btn.closest('#pop-notif-filters'));
+      const padCls = inPop ? 'px-2.5 py-1 text-[11px]' : 'px-3 py-1.5 text-xs';
+      btn.className = active
+        ? `notif-filter-btn ${padCls} rounded-xl font-semibold glass-pill-active transition`
+        : `notif-filter-btn ${padCls} rounded-xl font-semibold glass-btn-ghost transition`;
+    });
+
+    const all = data.notifications || [];
+    const filtered = all.filter((n) => _notifMatchesFilter(n, state.notifFilter));
+
+    _renderNotifListInto($('#notifications-list'), filtered, false);
+    _renderNotifListInto($('#header-notif-popover-list'), filtered, true);
+  }
+
+  async function _markAllNotificationsRead() {
     try {
       await api('/api/notifications/read', { method: 'POST', body: { mark_all: true } });
       await refreshAll();
@@ -6805,17 +6508,31 @@
     } catch (err) {
       showToast(err.message, 'error');
     }
-  });
+  }
 
-  $('#notif-clear-read-btn').addEventListener('click', async () => {
+  async function _clearReadNotifications() {
     try {
       await api('/api/notifications/clear-read', { method: 'DELETE' });
       await refreshAll();
-      showToast('Cleared read notifications');
+      showToast('Cleared all read notifications');
     } catch (err) {
       showToast(err.message, 'error');
     }
+  }
+
+  ['#notif-filters', '#pop-notif-filters'].forEach((sel) => {
+    $(sel)?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-notif-filter]');
+      if (!btn) return;
+      state.notifFilter = btn.dataset.notifFilter;
+      renderNotificationsScreen();
+    });
   });
+
+  $('#notif-mark-all-btn')?.addEventListener('click', _markAllNotificationsRead);
+  $('#pop-notif-mark-all-btn')?.addEventListener('click', _markAllNotificationsRead);
+  $('#notif-clear-read-btn')?.addEventListener('click', _clearReadNotifications);
+  $('#pop-notif-clear-read-btn')?.addEventListener('click', _clearReadNotifications);
 
   document.addEventListener('click', async (e) => {
     const readBtn = e.target.closest('[data-notif-read]');
