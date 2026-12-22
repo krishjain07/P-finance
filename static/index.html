@@ -1116,18 +1116,19 @@
         </section>
 
         <!-- SCREEN 3E: ANALYTICS & INSIGHTS -->
-        <section id="screen-analytics" class="screen-section hidden space-y-6">
+        <section id="screen-analytics" class="screen-section hidden space-y-5">
+          <!-- Compact Header Bar -->
           <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-            <div>
+            <div class="min-w-0">
               <div class="flex flex-wrap items-center gap-2.5">
                 <h3 class="text-lg font-semibold tracking-tight">Analytics &amp; Financial Insights</h3>
                 <span id="an-timeframe-badge" class="px-2.5 py-0.5 rounded-full glass-pill-active text-[11px] font-semibold">This Month</span>
               </div>
-              <p class="text-xs text-slate-500 dark:text-[#94A3B8] mt-1">
-                Cash flow intelligence, Safe-to-Spend capacity, and portfolio allocation reconciled to your live ledger.
+              <p class="text-xs text-slate-500 dark:text-[#94A3B8] mt-0.5">
+                Two-cycle cash flow waterfall, live Safe-to-Spend advisor, and wealth breakdown.
               </p>
             </div>
-            <div id="an-timeframe-filters" class="flex flex-wrap items-center gap-1 p-1 rounded-2xl glass-subcard">
+            <div id="an-timeframe-filters" class="flex flex-wrap items-center gap-1 p-1 rounded-2xl glass-subcard shrink-0">
               <button type="button" data-an-timeframe="this_month" class="an-tf-btn px-3 py-1.5 rounded-xl text-xs font-semibold glass-pill-active transition">This Month</button>
               <button type="button" data-an-timeframe="last_month" class="an-tf-btn px-3 py-1.5 rounded-xl text-xs font-medium text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] border border-transparent transition">Last Month</button>
               <button type="button" data-an-timeframe="last_3m" class="an-tf-btn px-3 py-1.5 rounded-xl text-xs font-medium text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] border border-transparent transition">Last 3 Months</button>
@@ -1137,116 +1138,125 @@
             </div>
           </div>
 
-          <!-- Spend Capacity & Safe-to-Spend -->
-          <div id="analytics-spend-capacity" class="glass-card p-5 sm:p-6" style="border-color: rgba(16, 185, 129, 0.25);"></div>
+          <!-- ZONE 1: Executive Summary (Always Visible) -->
+          <div id="analytics-spend-capacity" class="glass-card p-5 sm:p-6"></div>
 
-          <!-- Core KPI Strip -->
-          <div id="analytics-kpi-strip" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5"></div>
+          <div id="analytics-kpi-strip" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 items-stretch"></div>
 
-          <!-- Smart Insights -->
-          <div class="space-y-3">
-            <h4 class="text-[15px] font-semibold tracking-tight">Smart Computed Insights</h4>
+          <!-- ZONE 2: Sub-Navigation Pills -->
+          <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <div id="an-subtab-bar" class="inline-flex flex-wrap items-center gap-1.5 p-1 rounded-2xl glass-subcard">
+              <button type="button" data-an-subtab="overview" class="an-subtab-btn px-3.5 py-2 rounded-xl text-xs font-semibold glass-pill-active transition">Overview &amp; Insights</button>
+              <button type="button" data-an-subtab="spending" class="an-subtab-btn px-3.5 py-2 rounded-xl text-xs font-medium text-slate-600 dark:text-[#94A3B8] transition">Spending Deep Dive</button>
+              <button type="button" data-an-subtab="wealth" class="an-subtab-btn px-3.5 py-2 rounded-xl text-xs font-medium text-slate-600 dark:text-[#94A3B8] transition">Wealth &amp; People</button>
+            </div>
+          </div>
+
+          <!-- Sub-Tab 1: Overview & Insights -->
+          <div id="an-panel-overview" class="an-subpanel space-y-5">
             <div id="analytics-insights-strip" class="grid grid-cols-1 md:grid-cols-2 gap-3.5"></div>
-          </div>
 
-          <!-- Cash Flow Trend & Daily Rhythm -->
-          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <div class="glass-card p-5">
-              <div class="flex items-center justify-between gap-2 mb-4">
-                <div>
-                  <h4 class="text-[15px] font-semibold tracking-tight">Income vs. Expense Trend</h4>
-                  <span id="an-trend-sub" class="text-xs text-slate-500 dark:text-[#94A3B8]">Monthly comparison with Net Cash Flow line</span>
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div class="glass-card p-5 sm:p-6">
+                <div class="flex items-center justify-between gap-2 mb-4">
+                  <div>
+                    <h4 class="text-[15px] font-semibold tracking-tight">Income vs. Expense Trend</h4>
+                    <span id="an-trend-sub" class="text-xs text-slate-500 dark:text-[#94A3B8]">Monthly comparison with Net Cash Flow line</span>
+                  </div>
+                </div>
+                <div class="h-64 relative">
+                  <canvas id="chart-an-trend"></canvas>
+                  <p id="chart-an-trend-empty" class="hidden text-xs text-slate-500 dark:text-[#94A3B8] text-center pt-24">No cash flow transactions recorded in this window.</p>
                 </div>
               </div>
-              <div class="h-64 relative">
-                <canvas id="chart-an-trend"></canvas>
-                <p id="chart-an-trend-empty" class="hidden text-xs text-slate-500 dark:text-[#94A3B8] text-center pt-24">No cash flow transactions recorded in this window.</p>
+
+              <div class="glass-card p-5 sm:p-6">
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+                  <div>
+                    <h4 class="text-[15px] font-semibold tracking-tight">Daily Spending Rhythm</h4>
+                    <span class="text-xs text-slate-500 dark:text-[#94A3B8]">Peak spending pattern across the selected timeframe</span>
+                  </div>
+                  <div class="flex items-center gap-1 glass-subcard p-0.5 rounded-xl">
+                    <button type="button" data-an-rhythm="weekday" class="an-rhythm-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold glass-pill-active transition">Weekday</button>
+                    <button type="button" data-an-rhythm="monthday" class="an-rhythm-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold text-slate-500 dark:text-[#94A3B8] transition">Day of Month</button>
+                  </div>
+                </div>
+                <div class="h-64 relative">
+                  <canvas id="chart-an-rhythm"></canvas>
+                  <p id="chart-an-rhythm-empty" class="hidden text-xs text-slate-500 dark:text-[#94A3B8] text-center pt-24">No expenses logged in this timeframe.</p>
+                </div>
               </div>
             </div>
+          </div>
 
-            <div class="glass-card p-5">
-              <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
-                <div>
-                  <h4 class="text-[15px] font-semibold tracking-tight">Daily Spending Rhythm</h4>
-                  <span class="text-xs text-slate-500 dark:text-[#94A3B8]">Peak spending pattern across the selected timeframe</span>
+          <!-- Sub-Tab 2: Spending Deep Dive -->
+          <div id="an-panel-spending" class="an-subpanel hidden space-y-5">
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+              <div class="lg:col-span-7 glass-card p-5 sm:p-6 space-y-4">
+                <div class="flex items-center justify-between">
+                  <h4 class="text-[15px] font-semibold tracking-tight">Expense Breakdown</h4>
+                  <span id="an-cat-total-label" class="text-xs font-semibold text-slate-500 dark:text-[#94A3B8] tabular-nums"></span>
                 </div>
-                <div class="flex items-center gap-1 glass-subcard p-0.5 rounded-xl">
-                  <button type="button" data-an-rhythm="weekday" class="an-rhythm-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold glass-pill-active transition">Weekday</button>
-                  <button type="button" data-an-rhythm="monthday" class="an-rhythm-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold text-slate-500 dark:text-[#94A3B8] transition">Day of Month</button>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-5 items-center">
+                  <div class="h-56 relative">
+                    <canvas id="chart-an-cat-donut"></canvas>
+                    <p id="chart-an-cat-empty" class="hidden text-xs text-slate-500 dark:text-[#94A3B8] text-center pt-20">No expenses in this period.</p>
+                  </div>
+                  <div class="max-h-64 overflow-y-auto overflow-x-auto pr-1">
+                    <table class="w-full text-left text-xs">
+                      <thead class="text-[10px] uppercase tracking-wider text-slate-500 dark:text-[#94A3B8] border-b border-slate-900/[0.08] dark:border-white/[0.08]">
+                        <tr>
+                          <th class="py-2 pr-2">Category</th>
+                          <th class="py-2 px-2 text-right">Share</th>
+                          <th class="py-2 pl-2 text-right">Spent</th>
+                        </tr>
+                      </thead>
+                      <tbody id="an-cat-tbody"></tbody>
+                    </table>
+                  </div>
                 </div>
               </div>
-              <div class="h-64 relative">
-                <canvas id="chart-an-rhythm"></canvas>
-                <p id="chart-an-rhythm-empty" class="hidden text-xs text-slate-500 dark:text-[#94A3B8] text-center pt-24">No expenses logged in this timeframe.</p>
+
+              <div class="lg:col-span-5 glass-card p-5 sm:p-6 space-y-3.5">
+                <div class="flex items-center justify-between">
+                  <h4 class="text-[15px] font-semibold tracking-tight">Top 5 Largest Expenses</h4>
+                  <span class="text-xs text-slate-500 dark:text-[#94A3B8]">My personal share</span>
+                </div>
+                <div id="an-top-expenses" class="space-y-2.5"></div>
               </div>
             </div>
           </div>
 
-          <!-- Expense Breakdown & Top 5 -->
-          <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            <div class="lg:col-span-7 glass-card p-5 space-y-4">
-              <div class="flex items-center justify-between">
-                <h4 class="text-[15px] font-semibold tracking-tight">Expense Breakdown</h4>
-                <span id="an-cat-total-label" class="text-xs font-semibold text-slate-500 dark:text-[#94A3B8] tabular-nums"></span>
-              </div>
-              <div class="grid grid-cols-1 md:grid-cols-2 gap-5 items-center">
+          <!-- Sub-Tab 3: Wealth & People -->
+          <div id="an-panel-wealth" class="an-subpanel hidden space-y-5">
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+              <div class="lg:col-span-5 glass-card p-5 sm:p-6">
+                <div class="mb-4">
+                  <h4 class="text-[15px] font-semibold tracking-tight">Wealth &amp; Asset Allocation</h4>
+                  <span class="text-xs text-slate-500 dark:text-[#94A3B8]">Liquid Cash, Silver, MF &amp; Stocks, Receivables</span>
+                </div>
                 <div class="h-56 relative">
-                  <canvas id="chart-an-cat-donut"></canvas>
-                  <p id="chart-an-cat-empty" class="hidden text-xs text-slate-500 dark:text-[#94A3B8] text-center pt-20">No expenses in this period.</p>
-                </div>
-                <div class="max-h-56 overflow-y-auto overflow-x-auto">
-                  <table class="w-full text-left text-xs">
-                    <thead class="text-[10px] uppercase tracking-wider text-slate-500 dark:text-[#94A3B8] border-b border-slate-900/[0.08] dark:border-white/[0.08]">
-                      <tr>
-                        <th class="py-2 pr-2">Category</th>
-                        <th class="py-2 px-2 text-right">Share</th>
-                        <th class="py-2 pl-2 text-right">Spent</th>
-                      </tr>
-                    </thead>
-                    <tbody id="an-cat-tbody"></tbody>
-                  </table>
+                  <canvas id="chart-an-wealth"></canvas>
+                  <p id="chart-an-wealth-empty" class="hidden text-xs text-slate-500 dark:text-[#94A3B8] text-center pt-20">No positive asset balances yet.</p>
                 </div>
               </div>
-            </div>
 
-            <div class="lg:col-span-5 glass-card p-5 space-y-3.5">
-              <div class="flex items-center justify-between">
-                <h4 class="text-[15px] font-semibold tracking-tight">Top 5 Largest Expenses</h4>
-                <span class="text-xs text-slate-500 dark:text-[#94A3B8]">My personal share</span>
-              </div>
-              <div id="an-top-expenses" class="space-y-2.5"></div>
-            </div>
-          </div>
-
-          <!-- Wealth Allocation & Investment Returns -->
-          <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            <div class="lg:col-span-5 glass-card p-5">
-              <div class="mb-4">
-                <h4 class="text-[15px] font-semibold tracking-tight">Wealth &amp; Asset Allocation</h4>
-                <span class="text-xs text-slate-500 dark:text-[#94A3B8]">Liquid Cash, Silver, MF &amp; Stocks, Receivables</span>
-              </div>
-              <div class="h-56 relative">
-                <canvas id="chart-an-wealth"></canvas>
-                <p id="chart-an-wealth-empty" class="hidden text-xs text-slate-500 dark:text-[#94A3B8] text-center pt-20">No positive asset balances yet.</p>
-              </div>
-            </div>
-
-            <div class="lg:col-span-7 glass-card p-5 space-y-3.5">
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h4 class="text-[15px] font-semibold tracking-tight">Investment Cost vs. Current Value</h4>
-                  <span class="text-xs text-slate-500 dark:text-[#94A3B8]">Silver, Mutual Funds &amp; Stocks unrealized P&amp;L</span>
+              <div class="lg:col-span-7 glass-card p-5 sm:p-6 space-y-3.5">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 class="text-[15px] font-semibold tracking-tight">Investment Cost vs. Current Value</h4>
+                    <span class="text-xs text-slate-500 dark:text-[#94A3B8]">Silver, Mutual Funds &amp; Stocks unrealized P&amp;L</span>
+                  </div>
+                  <span id="an-inv-total-badge" class="text-xs font-bold tabular-nums"></span>
                 </div>
-                <span id="an-inv-total-badge" class="text-xs font-bold tabular-nums"></span>
+                <div id="an-portfolio-summary" class="space-y-2.5"></div>
               </div>
-              <div id="an-portfolio-summary" class="space-y-2.5"></div>
             </div>
-          </div>
 
-          <!-- Friends Exposure & Isolated Reserves -->
-          <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            <div class="lg:col-span-7 glass-card p-5 space-y-3" id="an-friends-card"></div>
-            <div class="lg:col-span-5 glass-card p-5 space-y-3" id="an-reserves-card"></div>
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+              <div class="lg:col-span-7 glass-card p-5 sm:p-6 space-y-3" id="an-friends-card"></div>
+              <div class="lg:col-span-5 glass-card p-5 sm:p-6 space-y-3" id="an-reserves-card"></div>
+            </div>
           </div>
         </section>
 
@@ -2009,6 +2019,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=32"></script>
+  <script src="/static/app.js?v=33"></script>
 </body>
 </html>

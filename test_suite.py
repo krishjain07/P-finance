@@ -708,6 +708,10 @@ class FinanceAppTestSuite(unittest.TestCase):
             "rem-mode-iso-btn",
             "reserve-link-wallet-modal",
             "rlm-wallet",
+            "an-subtab-bar",
+            "an-panel-overview",
+            "an-panel-spending",
+            "an-panel-wealth",
         ):
             self.assertIn(f'id="{required_id}"', html, f"Missing DOM element #{required_id}")
 
@@ -724,6 +728,9 @@ class FinanceAppTestSuite(unittest.TestCase):
         for nf in ("all", "bills_autopay", "income", "collections"):
             self.assertIn(f'data-notif-filter="{nf}"', html)
         self.assertIn("Clear All Read", html)
+
+        for st in ("overview", "spending", "wealth"):
+            self.assertIn(f'data-an-subtab="{st}"', html)
 
         for panel in ("profile", "appearance", "wallets", "people", "groups", "categories", "backup"):
             self.assertIn(f'data-settings-open="{panel}"', html, f"Missing Settings menu item {panel}")
@@ -2481,6 +2488,45 @@ class FinanceAppTestSuite(unittest.TestCase):
         self.assertAlmostEqual(sc_iso["current_month_safe_to_spend"], round(expected_cash - (6000.0 + expected_payables), 2))
         self.assertAlmostEqual(sc_iso["safe_to_spend"], round(expected_cash - (expected_commit + 10500.0), 2))
         self.assertAlmostEqual(sc_iso["net_overall_with_expected_income"], sc_iso["safe_to_spend"])
+
+        # Two-Cycle Cash Flow Waterfall exact reconciliation (Reserves ₹15,000 strictly excluded!)
+        wf = sc_iso["waterfall"]
+        c1, c2, adv = wf["cycle1"], wf["cycle2"], wf["advisor"]
+        # Cycle 1: Liquid Cash (86,000) vs Billed CC (4,000) + Current Due Bills (Broadband 3,500) + Friend Payables (1,200) = 8,700
+        self.assertAlmostEqual(c1["current_liquid_cash"], expected_cash)
+        self.assertAlmostEqual(c1["cc_billed_due"], expected_cc_billed)
+        self.assertAlmostEqual(c1["current_due_bills"], 3500.0)
+        self.assertAlmostEqual(c1["friend_payables"], expected_payables)
+        self.assertAlmostEqual(c1["total_commitments"], round(expected_cc_billed + 3500.0 + expected_payables, 2))
+        self.assertAlmostEqual(c1["safe_to_spend"], round(expected_cash - c1["total_commitments"], 2))
+        self.assertAlmostEqual(c1["shortfall"], 0.0)
+        self.assertAlmostEqual(c1["collectible_receivables"], dash["kpis"]["owed_to_me"])
+        # Cycle 2: Carry-Forward (77,300) + Upcoming Recurring Income (0) - (Unbilled CC 2,000 + Next Bills (Gym 2,500 + Rent 10,500 = 13,000)) = 62,300
+        self.assertAlmostEqual(c2["carry_forward_net"], c1["safe_to_spend"])
+        self.assertAlmostEqual(c2["cc_unbilled_amount"], dash["kpis"]["unbilled_card_amount"])
+        self.assertAlmostEqual(c2["next_cycle_bills"], 13000.0)
+        self.assertAlmostEqual(c2["total_commitments"], round(dash["kpis"]["unbilled_card_amount"] + 13000.0, 2))
+        self.assertAlmostEqual(c2["projected_balance"], round(c2["carry_forward_net"] - c2["total_commitments"], 2))
+        self.assertTrue(adv["daily_text"])
+        self.assertTrue(adv["pay_text"])
+        self.assertTrue(adv["collect_text"])
+        self.assertTrue(adv["unbilled_text"])
+
+        # Simulate Cycle 1 Shortfall (remove cash via Silver investment ₹78,000 -> Liquid Cash = 8,000 < Commitments 8,700 -> Shortfall ₹700)
+        # Verify Reserves (₹15,000) is NEVER used to cover shortfall, and Friend Receivables (₹2,000) closes the ₹700 gap!
+        self.client.post(
+            "/api/transactions",
+            json={"date": "2026-12-20", "action_type": "invest_buy", "asset_type": "Silver", "asset_name": "Silver", "wallet_id": icici_id, "amount": 78000.0, "quantity": 780.0},
+        )
+        an_short = self.client.get("/api/analytics?timeframe=this_month&as_of=2026-12-20").json()
+        wf_s = an_short["spend_capacity"]["waterfall"]
+        self.assertAlmostEqual(wf_s["cycle1"]["current_liquid_cash"], round(expected_cash - 78000.0, 2))
+        self.assertAlmostEqual(wf_s["cycle1"]["safe_to_spend"], 0.0)
+        self.assertAlmostEqual(wf_s["cycle1"]["shortfall"], 700.0)
+        self.assertAlmostEqual(wf_s["cycle1"]["receivables_needed_to_cover"], 700.0)
+        self.assertAlmostEqual(wf_s["cycle2"]["carry_forward_deficit"], 700.0)
+        self.assertAlmostEqual(wf_s["cycle2"]["carry_forward_net"], -700.0)
+        self.assertIn("700.00", wf_s["advisor"]["collect_text"])
 
         # Final dashboard balances unchanged after analytics reads
         dash_after = self.client.get("/api/dashboard?as_of=2026-12-20").json()

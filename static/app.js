@@ -22,6 +22,7 @@
     charts: { allocation: null, expenses: null, anTrend: null, anRhythm: null, anCatDonut: null, anWealth: null },
     analyticsTimeframe: 'this_month',
     analyticsSpendView: 'month',
+    analyticsSubTab: 'overview',
     analyticsRhythm: 'weekday',
     analyticsCache: {},
     analyticsData: null,
@@ -4424,6 +4425,33 @@
     const invPnl = round2(invVal - invCost);
     const openFr = people.filter((p) => Math.abs(Number(p.balance || 0)) >= 0.01).sort((a, b) => Math.abs(b.balance) - Math.abs(a.balance)).slice(0, 8);
     const wdLabels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    const c1Commit = round2(ccBilled + billsDue + iOwe);
+    const c1Raw = round2(bankCash - c1Commit);
+    const c1Safe = round2(Math.max(0, c1Raw));
+    const c1Short = round2(Math.max(0, -c1Raw));
+    const c1RecNeed = round2(Math.min(owedToMe, c1Short));
+    const c1Uncov = round2(Math.max(0, c1Short - owedToMe));
+    const c1CovPct = c1Commit > 0 && bankCash > 0 ? Math.round(Math.min(100, (bankCash / c1Commit) * 100) * 10) / 10 : (c1Commit <= 0 ? 100 : 0);
+    const c1Daily = round2(c1Safe / daysRem);
+    const c2Commit = round2(ccUnbilled + billsUp);
+    const c2Proj = round2(c1Raw - c2Commit);
+    const utilPct = totalLimit > 0 ? Math.round((ccOutstanding / totalLimit) * 1000) / 10 : 0;
+    const waterfall = {
+      cycle1: { current_liquid_cash: bankCash, collectible_receivables: owedToMe, cc_billed_due: ccBilled, current_due_bills: billsDue, friend_payables: iOwe, total_commitments: c1Commit, raw_net: c1Raw, safe_to_spend: c1Safe, shortfall: c1Short, receivables_needed_to_cover: c1RecNeed, uncovered_after_receivables: c1Uncov, covered_pct: c1CovPct, daily_safe_limit: c1Daily },
+      cycle2: { carry_forward_surplus: c1Safe, carry_forward_deficit: c1Short, carry_forward_net: c1Raw, upcoming_recurring_income: 0, cc_unbilled_amount: ccUnbilled, next_cycle_bills: billsUp, total_commitments: c2Commit, projected_balance: c2Proj, post_income_daily_limit: round2(Math.max(0, c2Proj) / daysRem) },
+      advisor: {
+        daily_limit: c1Daily,
+        daily_text: c1Safe > 0 ? `${fmtINR(c1Daily)}/day right now (${daysRem}d left in cycle).` : '₹0/day until Cycle 1 dues clear.',
+        daily_tone: c1Safe > 0 ? 'emerald' : 'rose',
+        pay_label: utilPct > 60 ? 'Bank / Cash Only — Pause Card Swipes' : (c1Safe > 0 ? 'Pay From Bank / Cash Safely' : 'Preserve Cash for Cycle 1 Bills'),
+        pay_text: utilPct > 60 ? `Card utilization is ${utilPct.toFixed(1)}%. Avoid new card swipes.` : 'Keep Savings & Reserves locked; pay from Bank / Cash.',
+        pay_tone: utilPct > 60 ? 'rose' : (c1Safe > 0 ? 'emerald' : 'amber'),
+        collect_text: c1Short > 0 && owedToMe > 0 ? `Collect ${fmtINR(c1RecNeed)} from friends to cover current shortfall.` : (owedToMe > 0 ? `Collect ${fmtINR(owedToMe)} pending from friends.` : 'No pending friend receivables.'),
+        collect_tone: c1Short > 0 && owedToMe > 0 ? 'rose' : 'emerald',
+        unbilled_text: c2Proj >= 0 ? `Post-bill balance projects +${fmtINR(c2Proj)} surplus.` : `Projected deficit of -${fmtINR(Math.abs(c2Proj))} after Unbilled CC & Next Bills.`,
+        unbilled_tone: c2Proj >= 0 ? 'emerald' : 'rose',
+      },
+    };
     const insights = [
       cats.length ? { tone: 'cyan', title: 'Top Spend Category', text: `${cats[0].category} accounts for ${cats[0].share_pct.toFixed(1)}% (${fmtINR(cats[0].amount)}) of spending in ${spec.label}.` } : { tone: 'neutral', title: 'Top Spend Category', text: `No expenses logged yet in ${spec.label}.` },
       lastMoExp > 0 ? { tone: mtdExp > lastMoExp * 1.1 ? 'rose' : 'emerald', title: 'Month-over-Month Spend', text: `This month's spend (${fmtINR(mtdExp)}) vs last month (${fmtINR(lastMoExp)}): ${pctDelta(mtdExp, lastMoExp) >= 0 ? '+' : ''}${pctDelta(mtdExp, lastMoExp)}%.` } : { tone: 'cyan', title: 'Monthly Baseline', text: `Month-to-date expenses total ${fmtINR(mtdExp)}.` },
@@ -4436,7 +4464,7 @@
       timeframe: tf,
       timeframe_label: spec.label,
       prev_label: spec.prevLabel,
-      spend_capacity: { available_liquid_cash: bankCash, current_month_label: curMonthLabel, cc_billed_due: ccBilled, cc_billed_due_this_month: ccBilledThisMo, cc_billed_due_next_month: ccBilledNextMo, cc_unbilled_amount: ccUnbilled, bills_due_now: billsDue, bills_upcoming: billsUp, bills_due_this_month: billsThisMo, bills_due_next_month: billsNextMo, recurring_bills_total: recBills, friend_payables: iOwe, upcoming_commitments: upcomingCommit, safe_to_spend: safeSpend, current_month_commitments: curMoCommit, current_month_safe_to_spend: curMoSafe, current_month_daily_allowance: curMoDailyAllow, current_month_committed_pct: curMoCommitPct, next_month_commitments: nextMoCommit, days_remaining_in_month: daysRem, daily_spend_allowance: dailyAllowance, committed_pct_of_cash: bankCash > 0 ? Math.round(Math.min(100, (upcomingCommit / bankCash) * 100) * 10) / 10 : (upcomingCommit > 0 ? 100 : 0), mtd_expenses: mtdExp, days_elapsed_in_month: rd, daily_burn_rate: burnRate, projected_month_end_spend: projMoSpend, projected_month_end_liquid: projMoLiq, expected_income_this_month: 0, projected_liquid_with_expected_income: projMoLiq, net_overall_with_expected_income: safeSpend, upcoming_incomes: [] },
+      spend_capacity: { available_liquid_cash: bankCash, current_month_label: curMonthLabel, cc_billed_due: ccBilled, cc_billed_due_this_month: ccBilledThisMo, cc_billed_due_next_month: ccBilledNextMo, cc_unbilled_amount: ccUnbilled, bills_due_now: billsDue, bills_upcoming: billsUp, bills_due_this_month: billsThisMo, bills_due_next_month: billsNextMo, recurring_bills_total: recBills, friend_payables: iOwe, upcoming_commitments: upcomingCommit, safe_to_spend: safeSpend, current_month_commitments: curMoCommit, current_month_safe_to_spend: curMoSafe, current_month_daily_allowance: curMoDailyAllow, current_month_committed_pct: curMoCommitPct, next_month_commitments: nextMoCommit, days_remaining_in_month: daysRem, daily_spend_allowance: dailyAllowance, committed_pct_of_cash: bankCash > 0 ? Math.round(Math.min(100, (upcomingCommit / bankCash) * 100) * 10) / 10 : (upcomingCommit > 0 ? 100 : 0), mtd_expenses: mtdExp, days_elapsed_in_month: rd, daily_burn_rate: burnRate, projected_month_end_spend: projMoSpend, projected_month_end_liquid: projMoLiq, expected_income_this_month: 0, projected_liquid_with_expected_income: projMoLiq, net_overall_with_expected_income: safeSpend, upcoming_incomes: [], waterfall },
       kpis: { true_net_worth: round2(kpis.true_net_worth || 0), bank_cash_total: bankCash, total_investment_value: invVal, total_investment_cost: invCost, total_investment_pnl: invPnl, total_investment_pnl_pct: invCost > 0 ? Math.round((invPnl / invCost) * 1000) / 10 : 0, credit_card_outstanding: ccOutstanding, total_credit_limit: totalLimit, credit_utilization_pct: totalLimit > 0 ? Math.round((ccOutstanding / totalLimit) * 1000) / 10 : 0, period_income: periodInc, period_expenses: periodExp, net_savings: round2(periodInc - periodExp), savings_rate_pct: periodInc > 0 ? Math.round(((periodInc - periodExp) / periodInc) * 1000) / 10 : null, prev_income: spec.prevLabel ? prevInc : null, prev_expenses: spec.prevLabel ? prevExp : null, income_delta_pct: spec.prevLabel ? pctDelta(periodInc, prevInc) : null, expense_delta_pct: spec.prevLabel ? pctDelta(periodExp, prevExp) : null },
       monthly_trend: trend,
       category_breakdown: cats,
@@ -4738,173 +4766,292 @@
 
     $('#an-timeframe-badge').textContent = d.timeframe_label || 'This Month';
 
-    // Module A: Spend Capacity & Safe-to-Spend Gauge (This Month Isolated vs Overall Position)
+    // Module A: Two-Cycle Cash Flow Waterfall & Smart Spend Advisor
     const sc = d.spend_capacity || {};
-    const viewMode = state.analyticsSpendView === 'overall' ? 'overall' : 'month';
-    const isMonthView = viewMode === 'month';
-    const moLabel = sc.current_month_label || 'This Month';
-    const activeSafe = Number(isMonthView ? (sc.current_month_safe_to_spend ?? sc.safe_to_spend ?? 0) : (sc.safe_to_spend ?? 0));
-    const activeCommit = Number(isMonthView ? (sc.current_month_commitments ?? sc.upcoming_commitments ?? 0) : (sc.upcoming_commitments ?? 0));
-    const activeDaily = Number(isMonthView ? (sc.current_month_daily_allowance ?? sc.daily_spend_allowance ?? 0) : (sc.daily_spend_allowance ?? 0));
-    const activeCcDue = Number(isMonthView ? (sc.cc_billed_due_this_month ?? 0) : (sc.cc_billed_due ?? 0));
-    const activeRecBills = Number(isMonthView ? (sc.bills_due_this_month ?? 0) : (sc.recurring_bills_total ?? 0));
-    const nextMoTotal = Number(sc.next_month_commitments || 0);
-    const expIncMo = Number(sc.expected_income_this_month || 0);
-    const netOverallWithInc = Number(sc.net_overall_with_expected_income ?? ((Number(sc.available_liquid_cash || 0) + expIncMo) - Number(sc.upcoming_commitments || 0)));
-    const safePos = activeSafe >= 0;
-    const commitPct = Math.max(0, Math.min(100, Number(isMonthView ? (sc.current_month_committed_pct ?? sc.committed_pct_of_cash ?? 0) : (sc.committed_pct_of_cash || 0))));
-    const safePct = Math.max(0, Math.round((100 - commitPct) * 10) / 10);
-    const barCommitCls = commitPct >= 90 ? 'bg-[#F43F5E]' : commitPct >= 65 ? 'bg-amber-400' : 'bg-[#38BDF8]';
+    const wf = sc.waterfall || {};
+    const c1 = wf.cycle1 || {
+      current_liquid_cash: Number(sc.available_liquid_cash || 0),
+      collectible_receivables: Number(d.friends_exposure?.owed_to_me || 0),
+      cc_billed_due: Number(sc.cc_billed_due || 0),
+      current_due_bills: Number(sc.bills_due_now || 0),
+      friend_payables: Number(sc.friend_payables || 0),
+      total_commitments: Number(sc.cc_billed_due || 0) + Number(sc.bills_due_now || 0) + Number(sc.friend_payables || 0),
+      raw_net: Number(sc.available_liquid_cash || 0) - (Number(sc.cc_billed_due || 0) + Number(sc.bills_due_now || 0) + Number(sc.friend_payables || 0)),
+      safe_to_spend: Math.max(0, Number(sc.available_liquid_cash || 0) - (Number(sc.cc_billed_due || 0) + Number(sc.bills_due_now || 0) + Number(sc.friend_payables || 0))),
+      shortfall: Math.max(0, (Number(sc.cc_billed_due || 0) + Number(sc.bills_due_now || 0) + Number(sc.friend_payables || 0)) - Number(sc.available_liquid_cash || 0)),
+      receivables_needed_to_cover: 0,
+      covered_pct: 100,
+      daily_safe_limit: Number(sc.daily_spend_allowance || 0),
+    };
+    const c2 = wf.cycle2 || {
+      carry_forward_surplus: Number(c1.safe_to_spend || 0),
+      carry_forward_deficit: Number(c1.shortfall || 0),
+      carry_forward_net: Number(c1.raw_net || 0),
+      upcoming_recurring_income: Number(sc.expected_income_this_month || 0),
+      cc_unbilled_amount: Number(sc.cc_unbilled_amount || 0),
+      next_cycle_bills: Number(sc.bills_upcoming || 0),
+      total_commitments: Number(sc.cc_unbilled_amount || 0) + Number(sc.bills_upcoming || 0),
+      projected_balance: Number(c1.raw_net || 0) + Number(sc.expected_income_this_month || 0) - (Number(sc.cc_unbilled_amount || 0) + Number(sc.bills_upcoming || 0)),
+    };
+    const adv = wf.advisor || {};
+    const c1Short = Number(c1.shortfall || 0) > 0.005;
+    const c1CovPct = Math.max(0, Math.min(100, Number(c1.covered_pct ?? 100)));
+    const c2Pos = Number(c2.projected_balance || 0) >= 0;
+    const c2Pool = Number(c2.carry_forward_net || 0) + Number(c2.upcoming_recurring_income || 0);
+    const c2CovPct = Number(c2.total_commitments || 0) > 0
+      ? Math.max(0, Math.min(100, c2Pool > 0 ? Math.round((c2Pool / Number(c2.total_commitments)) * 1000) / 10 : 0))
+      : 100;
+
+    const advBadgeCls = {
+      emerald: 'text-emerald-700 dark:text-[#10B981]',
+      cyan: 'text-sky-700 dark:text-[#38BDF8]',
+      amber: 'text-amber-700 dark:text-amber-300',
+      rose: 'text-rose-600 dark:text-[#F43F5E]',
+    };
 
     $('#analytics-spend-capacity').innerHTML = `
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
-        <div class="lg:col-span-5 space-y-2">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex flex-wrap items-center gap-2">
-              <span class="text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-[#10B981]">
-                ${isMonthView ? `Safe-to-Spend (${esc(moLabel)})` : 'Overall Spend Position'}
-              </span>
-              <span class="text-[10px] px-2 py-0.5 rounded-full glass-subcard text-slate-600 dark:text-[#94A3B8]">As of ${esc(d.as_of_date)} (IST)</span>
-            </div>
-            <div class="inline-flex items-center gap-1 p-0.5 rounded-xl glass-subcard">
-              <button type="button" id="an-spend-view-month" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold transition ${isMonthView ? 'glass-pill-active' : 'text-slate-500 dark:text-[#94A3B8] hover:text-slate-800 dark:hover:text-white'}">
-                This Month
-              </button>
-              <button type="button" id="an-spend-view-overall" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold transition ${!isMonthView ? 'glass-pill-active' : 'text-slate-500 dark:text-[#94A3B8] hover:text-slate-800 dark:hover:text-white'}">
-                Overall
-              </button>
-            </div>
+      <div class="space-y-5">
+        <!-- Waterfall Card Header -->
+        <div class="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-slate-900/[0.08] dark:border-white/[0.08]">
+          <div class="flex flex-wrap items-center gap-2.5">
+            <h4 class="text-base font-semibold tracking-tight">Two-Cycle Cash Flow Waterfall</h4>
+            <span class="text-[11px] px-2.5 py-0.5 rounded-full glass-subcard text-slate-600 dark:text-[#94A3B8] tabular-nums">As of ${esc(d.as_of_date)} (IST)</span>
           </div>
-          <div class="kpi-figure text-2xl sm:text-3xl font-bold tabular-nums">
-            ${moneySpan(activeSafe, safePos ? 'text-emerald-700 dark:text-[#34D399]' : 'text-rose-700 dark:text-[#FB7185]', true)}
-          </div>
-          <div class="text-xs text-slate-600 dark:text-[#94A3B8] tabular-nums" title="${isMonthView ? 'Available Liquid Cash − Commitments Payable This Month (Next-month bills/CC dues excluded)' : 'Available Liquid Cash − All Active Commitments (Credit Card Billed Due + Current & Next-Month Bills + Friend Payables)'}">
-            ${isMonthView
-              ? `Formula (${esc(moLabel)}): Liquid Cash (${moneySpan(sc.available_liquid_cash)}) − Due This Month (${moneySpan(activeCommit)})`
-              : `Formula (Overall): Liquid Cash (${moneySpan(sc.available_liquid_cash)}) − All Commitments (${moneySpan(activeCommit)})`}
-          </div>
-          <div class="flex flex-wrap items-center gap-2 pt-0.5 text-xs">
-            <div class="glass-subcard px-3 py-1.5 rounded-xl">
-              <span class="text-slate-500 dark:text-[#94A3B8]">Daily Allowance:</span>
-              <span class="font-bold ml-1 tabular-nums">${moneySpan(activeDaily, 'text-sky-600 dark:text-[#38BDF8]')}/day</span>
-              <span class="text-[10px] text-slate-400 dark:text-[#94A3B8] ml-1">(${sc.days_remaining_in_month}d left)</span>
-            </div>
-            <div class="glass-subcard px-3 py-1.5 rounded-xl">
-              <span class="text-slate-500 dark:text-[#94A3B8]">MTD Burn Rate:</span>
-              <span class="font-bold ml-1 tabular-nums">${moneySpan(sc.daily_burn_rate)}/day</span>
-            </div>
-            ${expIncMo > 0 ? `
-            <div class="glass-subcard px-3 py-1.5 rounded-xl border border-emerald-400/30">
-              <span class="text-slate-500 dark:text-[#94A3B8]">Upcoming Income (${esc(moLabel)}):</span>
-              <span class="font-bold ml-1 tabular-nums">${moneySpan(expIncMo, 'text-emerald-600 dark:text-[#10B981]', true)}</span>
-              <span class="text-[10px] text-slate-400 dark:text-[#94A3B8] ml-1">(Net After All Dues: ${moneySpan(netOverallWithInc, netOverallWithInc >= 0 ? 'text-emerald-600 dark:text-[#10B981] font-semibold' : 'text-rose-600 dark:text-[#F43F5E] font-semibold', true)})</span>
-            </div>` : ''}
-            ${isMonthView && nextMoTotal > 0 ? `
-            <div class="glass-subcard px-3 py-1.5 rounded-xl border border-sky-400/25">
-              <span class="text-slate-500 dark:text-[#94A3B8]">Due Next Month (Excluded):</span>
-              <span class="font-bold ml-1 tabular-nums">${moneySpan(nextMoTotal, 'text-sky-600 dark:text-[#38BDF8]')}</span>
-              <span class="text-[10px] text-slate-400 dark:text-[#94A3B8] ml-1">(Overall: ${moneySpan(sc.safe_to_spend, '', true)})</span>
-            </div>` : (!isMonthView && nextMoTotal > 0 ? `
-            <div class="glass-subcard px-3 py-1.5 rounded-xl border border-sky-400/25">
-              <span class="text-slate-500 dark:text-[#94A3B8]">Isolated ${esc(moLabel)} Only:</span>
-              <span class="font-bold ml-1 tabular-nums">${moneySpan(sc.current_month_safe_to_spend, Number(sc.current_month_safe_to_spend || 0) >= 0 ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]', true)}</span>
-            </div>` : '')}
+          <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/10 border border-amber-500/30 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+            <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>
+            <span>Reserves Locked &amp; Excluded</span>
           </div>
         </div>
 
-        <div class="lg:col-span-7 space-y-3">
-          <div>
-            <div class="flex items-center justify-between text-xs mb-1.5 tabular-nums">
-              <span class="font-semibold text-slate-700 dark:text-slate-200">${isMonthView ? `Committed (${esc(moLabel)}):` : 'Committed (Overall):'} ${commitPct.toFixed(1)}% (${moneySpan(activeCommit)})</span>
-              <span class="font-semibold ${safePos ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]'}">Free Buffer: ${safePct.toFixed(1)}%</span>
+        <!-- Two Side-by-Side Waterfall Columns -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <!-- Column 1: Cycle 1 — Current Obligations -->
+          <div class="glass-subcard p-5 rounded-2xl flex flex-col justify-between space-y-4">
+            <div class="space-y-3">
+              <div class="flex items-start justify-between gap-3">
+                <div>
+                  <div class="text-xs font-semibold text-slate-500 dark:text-[#94A3B8]">Due Now — Cycle 1</div>
+                  <div class="text-[11px] text-slate-400 dark:text-[#94A3B8]/80 mt-0.5">Covered first by Liquid Cash (before next salary)</div>
+                </div>
+                <span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${c1Short ? 'bg-rose-500/15 text-rose-600 dark:text-[#F43F5E] border border-rose-500/30' : 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/30'}">
+                  ${c1Short ? `${c1CovPct.toFixed(0)}% Covered` : '100% Covered'}
+                </span>
+              </div>
+
+              <div class="flex items-baseline justify-between gap-3">
+                <div>
+                  <div class="text-[11px] font-medium text-slate-500 dark:text-[#94A3B8]">
+                    ${c1Short ? 'Cash Deficit (Shortfall)' : 'Current Safe-to-Spend'}
+                  </div>
+                  <div class="text-2xl sm:text-3xl font-bold tabular-nums mt-0.5">
+                    ${moneySpan(c1Short ? -c1.shortfall : c1.safe_to_spend, c1Short ? 'text-rose-600 dark:text-[#F43F5E]' : 'text-emerald-700 dark:text-[#10B981]', true)}
+                  </div>
+                </div>
+                <div class="text-right text-xs tabular-nums">
+                  <div class="text-slate-500 dark:text-[#94A3B8] text-[11px]">Burn Rate</div>
+                  <div class="font-semibold mt-0.5">${moneySpan(sc.daily_burn_rate)}/day</div>
+                </div>
+              </div>
+
+              <div class="w-full h-2 rounded-full bg-slate-900/10 dark:bg-white/10 overflow-hidden">
+                <div class="h-full rounded-full ${c1Short ? 'bg-[#F43F5E]' : 'bg-[#10B981]'} transition-all duration-300" style="width:${c1CovPct}%"></div>
+              </div>
+
+              <div class="space-y-2 pt-1 text-xs tabular-nums">
+                <div class="flex items-center justify-between py-1 border-b border-slate-900/[0.06] dark:border-white/[0.06]">
+                  <span class="text-slate-600 dark:text-[#CBD5E1]">Current Liquid Cash (Banks + Cash)</span>
+                  <span class="font-semibold text-sky-600 dark:text-[#38BDF8]">${moneySpan(c1.current_liquid_cash)}</span>
+                </div>
+                <div class="flex items-center justify-between">
+                  <span class="text-slate-500 dark:text-[#94A3B8]">Credit Card Billed Due</span>
+                  <span class="font-medium ${c1.cc_billed_due > 0 ? 'text-rose-600 dark:text-[#F43F5E]' : ''}">${c1.cc_billed_due > 0 ? `-${moneySpan(c1.cc_billed_due)}` : moneySpan(0)}</span>
+                </div>
+                <div class="flex items-center justify-between">
+                  <span class="text-slate-500 dark:text-[#94A3B8]">Current Due Recurring Bills</span>
+                  <span class="font-medium ${c1.current_due_bills > 0 ? 'text-amber-600 dark:text-amber-300' : ''}">${c1.current_due_bills > 0 ? `-${moneySpan(c1.current_due_bills)}` : moneySpan(0)}</span>
+                </div>
+                <div class="flex items-center justify-between">
+                  <span class="text-slate-500 dark:text-[#94A3B8]">Friend / Family Payables</span>
+                  <span class="font-medium ${c1.friend_payables > 0 ? 'text-rose-600 dark:text-[#F43F5E]' : ''}">${c1.friend_payables > 0 ? `-${moneySpan(c1.friend_payables)}` : moneySpan(0)}</span>
+                </div>
+              </div>
             </div>
-            <div class="w-full h-3 rounded-full bg-slate-900/10 dark:bg-white/10 overflow-hidden flex">
-              <div class="h-full ${barCommitCls} transition-all" style="width:${commitPct}%"></div>
-              <div class="h-full bg-[#10B981]/80 transition-all" style="width:${safePct}%"></div>
+
+            <div class="pt-3 border-t border-slate-900/[0.08] dark:border-white/[0.08] space-y-1.5 text-xs tabular-nums">
+              <div class="flex items-center justify-between">
+                <span class="text-slate-600 dark:text-[#CBD5E1]">Collectible Receivables <span class="text-[10px] text-slate-400">(Potential Cash)</span></span>
+                <span class="font-semibold text-emerald-600 dark:text-[#10B981]">+${moneySpan(c1.collectible_receivables)}</span>
+              </div>
+              ${c1Short && Number(c1.collectible_receivables || 0) > 0 ? `
+              <div class="text-[11px] font-medium text-rose-600 dark:text-[#F43F5E] bg-rose-500/10 border border-rose-500/25 rounded-xl px-3 py-2">
+                Shortfall ${moneySpan(c1.shortfall)} — Collect ${moneySpan(c1.receivables_needed_to_cover)} from Friends/Family to clear billed dues without touching reserves.
+              </div>` : ''}
             </div>
           </div>
-          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-            <div class="glass-subcard p-2.5 rounded-xl">
-              <div class="text-[10px] text-slate-500 dark:text-[#94A3B8]">Available Liquid Cash</div>
-              <div class="font-bold mt-0.5 tabular-nums">${moneySpan(sc.available_liquid_cash, 'text-sky-600 dark:text-[#38BDF8]')}</div>
-              <div class="text-[10px] text-slate-400 dark:text-[#94A3B8]">Banks + Cash</div>
+
+          <!-- Column 2: Cycle 2 — Backed by Next Recurring Income -->
+          <div class="glass-subcard p-5 rounded-2xl flex flex-col justify-between space-y-4">
+            <div class="space-y-3">
+              <div class="flex items-start justify-between gap-3">
+                <div>
+                  <div class="text-xs font-semibold text-slate-500 dark:text-[#94A3B8]">Backed by Next Income — Cycle 2</div>
+                  <div class="text-[11px] text-slate-400 dark:text-[#94A3B8]/80 mt-0.5">Unbilled card &amp; next-cycle bills settled after current dues</div>
+                </div>
+                <span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${c2Pos ? 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/30' : 'bg-rose-500/15 text-rose-600 dark:text-[#F43F5E] border border-rose-500/30'}">
+                  ${c2Pos ? 'Income Covered' : 'Tight Next Cycle'}
+                </span>
+              </div>
+
+              <div class="flex items-baseline justify-between gap-3">
+                <div>
+                  <div class="text-[11px] font-medium text-slate-500 dark:text-[#94A3B8]">Projected Post-Bill Balance</div>
+                  <div class="text-2xl sm:text-3xl font-bold tabular-nums mt-0.5">
+                    ${moneySpan(c2.projected_balance, c2Pos ? 'text-emerald-700 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]', true)}
+                  </div>
+                </div>
+                <div class="text-right text-xs tabular-nums">
+                  <div class="text-slate-500 dark:text-[#94A3B8] text-[11px]">Proj. Mo Spend</div>
+                  <div class="font-semibold mt-0.5">${moneySpan(sc.projected_month_end_spend)}</div>
+                </div>
+              </div>
+
+              <div class="w-full h-2 rounded-full bg-slate-900/10 dark:bg-white/10 overflow-hidden">
+                <div class="h-full rounded-full ${c2Pos ? 'bg-[#38BDF8]' : 'bg-[#F43F5E]'} transition-all duration-300" style="width:${c2CovPct}%"></div>
+              </div>
+
+              <div class="space-y-2 pt-1 text-xs tabular-nums">
+                <div class="flex items-center justify-between py-1 border-b border-slate-900/[0.06] dark:border-white/[0.06]">
+                  <span class="text-slate-600 dark:text-[#CBD5E1]">${Number(c2.carry_forward_deficit || 0) > 0 ? 'Carried Deficit from Cycle 1' : 'Carry-Forward from Cycle 1'}</span>
+                  <span class="font-semibold ${Number(c2.carry_forward_net || 0) < 0 ? 'text-rose-600 dark:text-[#F43F5E]' : 'text-emerald-600 dark:text-[#10B981]'}">${moneySpan(c2.carry_forward_net, '', true)}</span>
+                </div>
+                <div class="flex items-center justify-between">
+                  <span class="text-slate-500 dark:text-[#94A3B8]">Upcoming Recurring Income</span>
+                  <span class="font-semibold text-emerald-600 dark:text-[#10B981]">+${moneySpan(c2.upcoming_recurring_income)}</span>
+                </div>
+                <div class="flex items-center justify-between">
+                  <span class="text-slate-500 dark:text-[#94A3B8]">CC Unbilled Amount (Next Cycle)</span>
+                  <span class="font-medium ${c2.cc_unbilled_amount > 0 ? 'text-amber-600 dark:text-amber-300' : ''}">${c2.cc_unbilled_amount > 0 ? `-${moneySpan(c2.cc_unbilled_amount)}` : moneySpan(0)}</span>
+                </div>
+                <div class="flex items-center justify-between">
+                  <span class="text-slate-500 dark:text-[#94A3B8]">Next-Cycle Recurring Bills</span>
+                  <span class="font-medium ${c2.next_cycle_bills > 0 ? 'text-amber-600 dark:text-amber-300' : ''}">${c2.next_cycle_bills > 0 ? `-${moneySpan(c2.next_cycle_bills)}` : moneySpan(0)}</span>
+                </div>
+              </div>
             </div>
-            <div class="glass-subcard p-2.5 rounded-xl">
-              <div class="text-[10px] text-slate-500 dark:text-[#94A3B8]">${isMonthView ? `CC Due (${esc(moLabel)})` : 'CC Billed Due (Total)'}</div>
-              <div class="font-bold mt-0.5 tabular-nums">${moneySpan(activeCcDue, activeCcDue > 0 ? 'text-rose-600 dark:text-[#F43F5E]' : '')}</div>
-              <div class="text-[10px] text-slate-400 dark:text-[#94A3B8]">${Number(sc.cc_billed_due_next_month || 0) > 0 && isMonthView ? `Next mo: ${moneySpan(sc.cc_billed_due_next_month)}` : `Unbilled: ${moneySpan(sc.cc_unbilled_amount)}`}</div>
+
+            <div class="pt-3 border-t border-slate-900/[0.08] dark:border-white/[0.08] flex items-center justify-between text-xs tabular-nums">
+              <span class="text-slate-500 dark:text-[#94A3B8]">Total Cycle 2 Commitments</span>
+              <span class="font-semibold">${moneySpan(c2.total_commitments)}</span>
             </div>
-            <div class="glass-subcard p-2.5 rounded-xl">
-              <div class="text-[10px] text-slate-500 dark:text-[#94A3B8]">${isMonthView ? `Bills (${esc(moLabel)})` : 'Recurring Bills (All)'}</div>
-              <div class="font-bold mt-0.5 tabular-nums">${moneySpan(activeRecBills, activeRecBills > 0 ? 'text-amber-600 dark:text-amber-300' : '')}</div>
-              <div class="text-[10px] text-slate-400 dark:text-[#94A3B8]">${Number(sc.bills_due_next_month || 0) > 0 ? (isMonthView ? `Next mo: ${moneySpan(sc.bills_due_next_month)}` : `This mo: ${moneySpan(sc.bills_due_this_month)}`) : 'Due + Upcoming'}</div>
+          </div>
+        </div>
+
+        <!-- Bottom Footer Bar: Smart Spend Advisor -->
+        <div class="pt-4 border-t border-slate-900/[0.08] dark:border-white/[0.08] space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-semibold text-slate-700 dark:text-[#F8FAFC]">Smart Spend Advisor</span>
+            <span class="text-[11px] text-slate-500 dark:text-[#94A3B8]">Backed strictly by liquid cash &amp; recurring income</span>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+            <div class="glass-subcard p-3 rounded-xl space-y-1">
+              <div class="flex items-center gap-1.5 text-[11px] font-semibold ${advBadgeCls[adv.daily_tone] || 'text-sky-600 dark:text-[#38BDF8]'}">
+                <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                <span>Daily Safe Limit</span>
+              </div>
+              <p class="text-[11px] text-slate-600 dark:text-[#CBD5E1] leading-relaxed">${esc(adv.daily_text || '')}</p>
             </div>
-            <div class="glass-subcard p-2.5 rounded-xl">
-              <div class="text-[10px] text-slate-500 dark:text-[#94A3B8]">Friend Payables</div>
-              <div class="font-bold mt-0.5 tabular-nums">${moneySpan(sc.friend_payables, sc.friend_payables > 0 ? 'text-rose-600 dark:text-[#F43F5E]' : '')}</div>
-              <div class="text-[10px] text-slate-400 dark:text-[#94A3B8]">Proj. Mo Spend: ${moneySpan(sc.projected_month_end_spend)}</div>
+            <div class="glass-subcard p-3 rounded-xl space-y-1">
+              <div class="flex items-center gap-1.5 text-[11px] font-semibold ${advBadgeCls[adv.pay_tone] || 'text-sky-600 dark:text-[#38BDF8]'}">
+                <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"/></svg>
+                <span>${esc(adv.pay_label || 'Where to Pay From')}</span>
+              </div>
+              <p class="text-[11px] text-slate-600 dark:text-[#CBD5E1] leading-relaxed">${esc(adv.pay_text || '')}</p>
+            </div>
+            <div class="glass-subcard p-3 rounded-xl space-y-1">
+              <div class="flex items-center gap-1.5 text-[11px] font-semibold ${advBadgeCls[adv.collect_tone] || 'text-sky-600 dark:text-[#38BDF8]'}">
+                <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+                <span>Collection Priority</span>
+              </div>
+              <p class="text-[11px] text-slate-600 dark:text-[#CBD5E1] leading-relaxed">${esc(adv.collect_text || '')}</p>
+            </div>
+            <div class="glass-subcard p-3 rounded-xl space-y-1">
+              <div class="flex items-center gap-1.5 text-[11px] font-semibold ${advBadgeCls[adv.unbilled_tone] || 'text-sky-600 dark:text-[#38BDF8]'}">
+                <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                <span>Unbilled Readiness</span>
+              </div>
+              <p class="text-[11px] text-slate-600 dark:text-[#CBD5E1] leading-relaxed">${esc(adv.unbilled_text || '')}</p>
             </div>
           </div>
         </div>
       </div>
     `;
-    $('#an-spend-view-month')?.addEventListener('click', () => {
-      if (state.analyticsSpendView !== 'month') {
-        state.analyticsSpendView = 'month';
-        renderAnalyticsScreen();
-      }
-    });
-    $('#an-spend-view-overall')?.addEventListener('click', () => {
-      if (state.analyticsSpendView !== 'overall') {
-        state.analyticsSpendView = 'overall';
-        renderAnalyticsScreen();
-      }
-    });
 
-    // Module B: Core Financial KPI Strip
+    // Module B: Core Financial KPI Strip (4 Equal-Height Cards)
     const k = d.kpis || {};
     const savRate = k.savings_rate_pct;
     const savCls = savRate === null ? 'text-slate-400 dark:text-[#94A3B8]' : savRate >= 20 ? 'text-emerald-600 dark:text-[#10B981]' : savRate >= 0 ? 'text-sky-600 dark:text-[#38BDF8]' : 'text-rose-600 dark:text-[#F43F5E]';
     const util = Number(k.credit_utilization_pct || 0);
     const utilCls = util < 30 ? 'text-emerald-600 dark:text-[#10B981]' : util <= 70 ? 'text-amber-600 dark:text-amber-400' : 'text-rose-600 dark:text-[#F43F5E]';
+    const utilBarCls = util < 30 ? 'bg-[#10B981]' : util <= 70 ? 'bg-amber-400' : 'bg-[#F43F5E]';
     const utilBand = k.total_credit_limit > 0 ? (util < 30 ? 'Healthy (<30%)' : util <= 70 ? 'Moderate (30–70%)' : 'High (>70%)') : 'No credit limit set';
 
     $('#analytics-kpi-strip').innerHTML = `
-      <div class="glass-card p-3.5 space-y-1">
-        <div class="text-[11px] font-medium text-slate-500 dark:text-[#94A3B8]">Total Net Worth</div>
-        <div class="text-lg font-bold tabular-nums">${moneySpan(k.true_net_worth, k.true_net_worth >= 0 ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]')}</div>
-        <div class="text-[10px] text-slate-400 dark:text-[#94A3B8]">Cash + Invest + Net Friends − Card</div>
+      <div class="glass-card p-4 flex flex-col justify-between min-h-[118px]">
+        <div class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Total Net Worth</div>
+        <div class="text-xl font-bold tabular-nums">${moneySpan(k.true_net_worth, k.true_net_worth >= 0 ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]')}</div>
+        <div class="text-[11px] text-slate-400 dark:text-[#94A3B8]">Cash + Invest + Net Friends − Card</div>
       </div>
-      <div class="glass-card p-3.5 space-y-1">
-        <div class="text-[11px] font-medium text-slate-500 dark:text-[#94A3B8]">Net Savings Rate (${esc(d.timeframe_label)})</div>
-        <div class="text-lg font-bold tabular-nums ${savCls}">${savRate === null ? '—' : `${savRate.toFixed(1)}%`}</div>
-        <div class="text-[10px] text-slate-400 dark:text-[#94A3B8] tabular-nums">
+      <div class="glass-card p-4 flex flex-col justify-between min-h-[118px]">
+        <div class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Net Savings Rate (${esc(d.timeframe_label)})</div>
+        <div class="text-xl font-bold tabular-nums ${savCls}">${savRate === null ? '—' : `${savRate.toFixed(1)}%`}</div>
+        <div class="text-[11px] text-slate-400 dark:text-[#94A3B8] tabular-nums">
           ${k.period_income > 0 ? `Net Saved: ${moneySpan(k.net_savings, k.net_savings >= 0 ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]', true)}` : 'No income recorded in period'}
         </div>
       </div>
-      <div class="glass-card p-3.5 space-y-1.5">
-        <div class="text-[11px] font-medium text-slate-500 dark:text-[#94A3B8]">Income vs. Expenses</div>
-        <div class="flex items-center justify-between text-xs tabular-nums">
-          <span>In: ${moneySpan(k.period_income, 'font-bold text-emerald-600 dark:text-[#10B981]')}</span>
-          ${_anDeltaBadge(k.income_delta_pct, false)}
+      <div class="glass-card p-4 flex flex-col justify-between min-h-[118px]">
+        <div class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Income vs. Expenses</div>
+        <div class="space-y-1 text-xs tabular-nums">
+          <div class="flex items-center justify-between">
+            <span>In: ${moneySpan(k.period_income, 'font-bold text-emerald-600 dark:text-[#10B981]')}</span>
+            ${_anDeltaBadge(k.income_delta_pct, false)}
+          </div>
+          <div class="flex items-center justify-between">
+            <span>Out: ${moneySpan(k.period_expenses, 'font-bold text-rose-600 dark:text-[#F43F5E]')}</span>
+            ${_anDeltaBadge(k.expense_delta_pct, true)}
+          </div>
         </div>
-        ${Number(k.expected_income_in_period || 0) > 0 ? `
-        <div class="text-[10px] text-sky-600 dark:text-[#38BDF8] tabular-nums">
-          Scheduled Upcoming: ${moneySpan(k.expected_income_in_period, '', true)} (Proj: ${moneySpan(k.projected_period_income)})
-        </div>` : ''}
-        <div class="flex items-center justify-between text-xs tabular-nums">
-          <span>Out: ${moneySpan(k.period_expenses, 'font-bold text-rose-600 dark:text-[#F43F5E]')}</span>
-          ${_anDeltaBadge(k.expense_delta_pct, true)}
+        <div class="text-[11px] text-sky-600 dark:text-[#38BDF8] tabular-nums">
+          ${Number(k.expected_income_in_period || 0) > 0 ? `Scheduled: +${moneySpan(k.expected_income_in_period)} (Proj ${moneySpan(k.projected_period_income)})` : 'All scheduled income realized'}
         </div>
       </div>
-      <div class="glass-card p-3.5 space-y-1">
-        <div class="text-[11px] font-medium text-slate-500 dark:text-[#94A3B8]">Credit Utilization Ratio</div>
-        <div class="text-lg font-bold tabular-nums ${utilCls}">${k.total_credit_limit > 0 ? `${util.toFixed(1)}%` : '0.0%'}</div>
-        <div class="text-[10px] text-slate-400 dark:text-[#94A3B8] tabular-nums">
-          ${esc(utilBand)} • ${moneySpan(k.credit_card_outstanding)} / ${moneySpan(k.total_credit_limit)}
+      <div class="glass-card p-4 flex flex-col justify-between min-h-[118px]">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Credit Utilization</span>
+          <span class="text-[10px] font-semibold ${utilCls}">${esc(utilBand)}</span>
+        </div>
+        <div class="space-y-1.5">
+          <div class="text-xl font-bold tabular-nums ${utilCls}">${k.total_credit_limit > 0 ? `${util.toFixed(1)}%` : '0.0%'}</div>
+          <div class="w-full h-1.5 rounded-full bg-slate-900/10 dark:bg-white/10 overflow-hidden">
+            <div class="h-full rounded-full ${utilBarCls} transition-all duration-300" style="width:${Math.min(100, Math.max(0, util))}%"></div>
+          </div>
+        </div>
+        <div class="text-[11px] text-slate-400 dark:text-[#94A3B8] tabular-nums">
+          ${moneySpan(k.credit_card_outstanding)} / ${moneySpan(k.total_credit_limit)}
         </div>
       </div>
     `;
+
+    // Sync Zone 2 Sub-Navigation Pills & Panels
+    const activeSub = ['overview', 'spending', 'wealth'].includes(state.analyticsSubTab) ? state.analyticsSubTab : 'overview';
+    $$('.an-subtab-btn').forEach((btn) => {
+      const active = btn.dataset.anSubtab === activeSub;
+      btn.className = active
+        ? 'an-subtab-btn px-3.5 py-2 rounded-xl text-xs font-semibold glass-pill-active transition'
+        : 'an-subtab-btn px-3.5 py-2 rounded-xl text-xs font-medium text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] transition';
+    });
+    $('#an-panel-overview')?.classList.toggle('hidden', activeSub !== 'overview');
+    $('#an-panel-spending')?.classList.toggle('hidden', activeSub !== 'spending');
+    $('#an-panel-wealth')?.classList.toggle('hidden', activeSub !== 'wealth');
 
     // Module F: Smart Computed Insights Strip
     const toneBorder = {
@@ -5036,7 +5183,7 @@
       <div class="flex items-center justify-between gap-2">
         <div>
           <h4 class="text-sm font-bold">Savings &amp; Reserves Snapshot</h4>
-          <span class="inline-block mt-0.5 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-400/30">Excluded from Net Worth &amp; Spend Capacity</span>
+          <span class="inline-flex items-center gap-1 mt-1 text-[10px] font-semibold px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-400/30">Locked — Never Used for Debt</span>
         </div>
         <button type="button" data-an-go="reserves" class="text-xs font-semibold text-sky-600 dark:text-[#38BDF8] hover:underline shrink-0">Open Reserves →</button>
       </div>
@@ -5075,6 +5222,12 @@
     const tfBtn = e.target.closest('[data-an-timeframe]');
     if (tfBtn) {
       loadAnalyticsScreen(tfBtn.dataset.anTimeframe);
+      return;
+    }
+    const stBtn = e.target.closest('[data-an-subtab]');
+    if (stBtn) {
+      state.analyticsSubTab = stBtn.dataset.anSubtab;
+      renderAnalyticsScreen();
       return;
     }
     const rBtn = e.target.closest('[data-an-rhythm]');

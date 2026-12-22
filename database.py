@@ -2301,7 +2301,7 @@ def get_analytics(
         bills_due_this_month = round2(bills_due_this_month)
         bills_due_next_month = round2(bills_due_next_month)
 
-        # Spend Capacity & Safe-to-Spend Gauge (Overall vs Current-Month isolated by payable due date)
+        # Spend Capacity & Safe-to-Spend Gauge (Overall vs Current-Month + Two-Cycle Cash Flow Waterfall)
         upcoming_commitments = round2(billed_card_due + recurring_commitments + i_owe)
         spend_capacity = round2(bank_cash_total - upcoming_commitments)
         current_month_commitments = round2(cc_billed_due_this_month + bills_due_this_month + i_owe)
@@ -2321,6 +2321,20 @@ def get_analytics(
             if bank_cash_total > 0
             else (100.0 if current_month_commitments > 0 else 0.0)
         )
+
+        # Cycle 1 — Current Obligations (Priority 1, Reserves strictly excluded)
+        cycle1_commitments = round2(billed_card_due + bills_due_now + i_owe)
+        cycle1_raw_net = round2(bank_cash_total - cycle1_commitments)
+        cycle1_safe_to_spend = round2(max(0.0, cycle1_raw_net))
+        cycle1_shortfall = round2(max(0.0, -cycle1_raw_net))
+        cycle1_receivables_to_collect = round2(min(owed_to_me, cycle1_shortfall))
+        cycle1_uncovered_shortfall = round2(max(0.0, cycle1_shortfall - owed_to_me))
+        cycle1_covered_pct = (
+            round(min(100.0, (bank_cash_total / cycle1_commitments) * 100.0), 1)
+            if cycle1_commitments > 0 and bank_cash_total > 0
+            else (100.0 if cycle1_commitments <= 0 else 0.0)
+        )
+        cycle1_daily_limit = round2(cycle1_safe_to_spend / days_remaining_month)
 
         # Fetch strictly operational Income & Expense rows (transfers, CC repayments, invest, reserve entries excluded)
         tx_rows = conn.execute(
@@ -2597,13 +2611,124 @@ def get_analytics(
             {"label": "Friend Receivables", "value": owed_to_me},
         ]
 
-        # Friends Exposure
+        # Friends Exposure (computed before Smart Spend Advisor so collection priority names top receivables)
         open_friends = []
         for p in people_rows:
             bal = round2(people_balances.get(p["id"], 0.0))
             if abs(bal) >= 0.01:
                 open_friends.append({"id": p["id"], "name": p["name"], "balance": bal})
         open_friends.sort(key=lambda x: (-abs(x["balance"]), x["name"]))
+        top_receivables = [f for f in open_friends if f["balance"] > 0][:3]
+
+        # Cycle 2 — Next-Cycle Waterfall & Smart Spend Advisor
+        carry_forward_surplus = cycle1_safe_to_spend
+        carry_forward_deficit = cycle1_shortfall
+        carry_forward_net = cycle1_raw_net
+        cycle2_income = expected_income_this_month
+        cycle2_commitments = round2(unbilled_card_amount + bills_upcoming)
+        cycle2_pool_net = round2(carry_forward_net + cycle2_income)
+        cycle2_projected_balance = round2(cycle2_pool_net - cycle2_commitments)
+        cycle2_post_income_safe_daily = round2(max(0.0, cycle2_projected_balance) / days_remaining_month)
+
+        # Smart Spend Advisor recommendations (plain-English, backed by cash/income, never reserves)
+        if cycle1_safe_to_spend > 0:
+            adv_daily_text = f"₹{cycle1_daily_limit:,.2f}/day right now ({days_remaining_month}d left in cycle)."
+            adv_daily_tone = "emerald"
+        elif cycle2_projected_balance > 0:
+            adv_daily_text = f"₹0/day until Cycle 1 clears (post-salary buffer projects ₹{cycle2_projected_balance:,.2f})."
+            adv_daily_tone = "amber"
+        else:
+            adv_daily_text = "₹0/day — pause discretionary spend until dues & shortfall clear."
+            adv_daily_tone = "rose"
+
+        if credit_utilization_pct > 60 or cycle2_projected_balance < 0:
+            adv_pay_label = "Bank / Cash Only — Pause Card Swipes"
+            adv_pay_text = (
+                f"Card utilization is {credit_utilization_pct:.1f}% and unbilled + upcoming bills (₹{cycle2_commitments:,.2f}) "
+                f"stretch upcoming income. Pay via Bank/Cash."
+            )
+            adv_pay_tone = "rose"
+        elif credit_utilization_pct >= 30:
+            adv_pay_label = "Prefer Bank / UPI — Keep Card Light"
+            adv_pay_text = f"Utilization at {credit_utilization_pct:.1f}%. Use Bank/Cash for everyday expenses to keep utilization under 30%."
+            adv_pay_tone = "amber"
+        elif cycle1_shortfall > 0:
+            adv_pay_label = "Preserve Cash for Cycle 1 Bills"
+            adv_pay_text = f"Hold liquid cash (₹{bank_cash_total:,.2f}) for current billed dues before discretionary spending."
+            adv_pay_tone = "amber"
+        else:
+            adv_pay_label = "Pay From Bank / Cash Safely"
+            adv_pay_text = f"Liquid cash covers current dues with ₹{cycle1_safe_to_spend:,.2f} free buffer; credit card utilization healthy at {credit_utilization_pct:.1f}%."
+            adv_pay_tone = "emerald"
+
+        if cycle1_shortfall > 0 and owed_to_me > 0:
+            rec_names = ", ".join(f"{r['name']} (₹{r['balance']:,.0f})" for r in top_receivables)
+            if owed_to_me >= cycle1_shortfall:
+                adv_collect_text = f"Collect ₹{cycle1_receivables_to_collect:,.2f} from {rec_names} to close your ₹{cycle1_shortfall:,.2f} Cycle 1 shortfall."
+            else:
+                adv_collect_text = f"Collect all ₹{owed_to_me:,.2f} ({rec_names}); ₹{cycle1_uncovered_shortfall:,.2f} gap still needs salary."
+            adv_collect_tone = "rose"
+        elif owed_to_me > 0:
+            rec_names = ", ".join(f"{r['name']} (₹{r['balance']:,.0f})" for r in top_receivables)
+            adv_collect_text = f"Current dues covered. Collect ₹{owed_to_me:,.2f} owed by {rec_names} to strengthen your buffer."
+            adv_collect_tone = "cyan"
+        else:
+            adv_collect_text = "No pending friend receivables to collect."
+            adv_collect_tone = "emerald"
+
+        if cycle2_projected_balance >= 0:
+            adv_unbilled_text = (
+                f"Upcoming income (₹{cycle2_income:,.2f}) + carry-forward clears Unbilled CC (₹{unbilled_card_amount:,.2f}) & "
+                f"Next Bills (₹{bills_upcoming:,.2f}) with +₹{cycle2_projected_balance:,.2f} surplus."
+            )
+            adv_unbilled_tone = "emerald"
+        else:
+            adv_unbilled_text = (
+                f"Projected deficit of -₹{abs(cycle2_projected_balance):,.2f} after Unbilled CC (₹{unbilled_card_amount:,.2f}) & "
+                f"Next Bills (₹{bills_upcoming:,.2f}); collect receivables or trim spend."
+            )
+            adv_unbilled_tone = "rose"
+
+        waterfall_payload = {
+            "cycle1": {
+                "current_liquid_cash": bank_cash_total,
+                "collectible_receivables": owed_to_me,
+                "cc_billed_due": billed_card_due,
+                "current_due_bills": bills_due_now,
+                "friend_payables": i_owe,
+                "total_commitments": cycle1_commitments,
+                "raw_net": cycle1_raw_net,
+                "safe_to_spend": cycle1_safe_to_spend,
+                "shortfall": cycle1_shortfall,
+                "receivables_needed_to_cover": cycle1_receivables_to_collect,
+                "uncovered_after_receivables": cycle1_uncovered_shortfall,
+                "covered_pct": cycle1_covered_pct,
+                "daily_safe_limit": cycle1_daily_limit,
+            },
+            "cycle2": {
+                "carry_forward_surplus": carry_forward_surplus,
+                "carry_forward_deficit": carry_forward_deficit,
+                "carry_forward_net": carry_forward_net,
+                "upcoming_recurring_income": cycle2_income,
+                "cc_unbilled_amount": unbilled_card_amount,
+                "next_cycle_bills": bills_upcoming,
+                "total_commitments": cycle2_commitments,
+                "projected_balance": cycle2_projected_balance,
+                "post_income_daily_limit": cycle2_post_income_safe_daily,
+            },
+            "advisor": {
+                "daily_limit": cycle1_daily_limit,
+                "daily_text": adv_daily_text,
+                "daily_tone": adv_daily_tone,
+                "pay_label": adv_pay_label,
+                "pay_text": adv_pay_text,
+                "pay_tone": adv_pay_tone,
+                "collect_text": adv_collect_text,
+                "collect_tone": adv_collect_tone,
+                "unbilled_text": adv_unbilled_text,
+                "unbilled_tone": adv_unbilled_tone,
+            },
+        }
 
         # Isolated Savings & Reserves Snapshot
         reserves_list = _list_reserves_summary(conn)
@@ -2751,6 +2876,7 @@ def get_analytics(
                 "projected_liquid_with_expected_income": projected_liquid_with_expected_income,
                 "net_overall_with_expected_income": net_overall_with_expected_income,
                 "upcoming_incomes": upcoming_incomes[:6],
+                "waterfall": waterfall_payload,
             },
             "kpis": {
                 "true_net_worth": true_net_worth,
