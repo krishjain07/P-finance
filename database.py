@@ -713,6 +713,7 @@ def _init_db_internal(db_path: str | Path | None = None) -> None:
             note TEXT NOT NULL DEFAULT '',
             is_archived INTEGER NOT NULL DEFAULT 0,
             receivable_status TEXT NOT NULL DEFAULT 'potential',
+            payable_status TEXT NOT NULL DEFAULT 'current_cycle',
             created_at TEXT NOT NULL
         )
         """,
@@ -1024,6 +1025,8 @@ def _init_db_internal(db_path: str | Path | None = None) -> None:
             ppl_cols = {r["name"] for r in conn.execute("PRAGMA table_info(people)").fetchall()}
         if "receivable_status" not in ppl_cols:
             conn.execute("ALTER TABLE people ADD COLUMN receivable_status TEXT NOT NULL DEFAULT 'potential'")
+        if "payable_status" not in ppl_cols:
+            conn.execute("ALTER TABLE people ADD COLUMN payable_status TEXT NOT NULL DEFAULT 'current_cycle'")
         _seed_defaults(conn)
 
 
@@ -1831,8 +1834,11 @@ def get_people(include_archived: bool = False, db_path: str | Path | None = None
         result = []
         for r in rows:
             bal = balances.get(r["id"], 0.0)
-            raw_status = str(r["receivable_status"] or "potential").strip().lower() if "receivable_status" in r.keys() else "potential"
-            rec_status = raw_status if raw_status in ("confirmed", "potential") else "potential"
+            keys = set(r.keys())
+            raw_rec = str(r["receivable_status"] or "potential").strip().lower() if "receivable_status" in keys else "potential"
+            rec_status = raw_rec if raw_rec in ("confirmed", "potential") else "potential"
+            raw_pay = str(r["payable_status"] or "current_cycle").strip().lower() if "payable_status" in keys else "current_cycle"
+            pay_status = raw_pay if raw_pay in ("current_cycle", "deferred") else "current_cycle"
             result.append(
                 {
                     "id": r["id"],
@@ -1841,6 +1847,7 @@ def get_people(include_archived: bool = False, db_path: str | Path | None = None
                     "balance": bal,
                     "is_archived": bool(r["is_archived"]),
                     "receivable_status": rec_status,
+                    "payable_status": pay_status,
                 }
             )
         # Sort by largest open balance descending (abs), settled at bottom alphabetically
@@ -2243,13 +2250,22 @@ def get_analytics(
         holdings = _compute_investments(conn)
         all_wallet_rows = conn.execute("SELECT * FROM wallets ORDER BY sort_order ASC, id ASC").fetchall()
         wallet_name_map = {r["id"]: r["name"] for r in all_wallet_rows}
-        people_rows = conn.execute("SELECT id, name, is_archived, receivable_status FROM people ORDER BY name ASC").fetchall()
+        people_rows = conn.execute("SELECT id, name, is_archived, receivable_status, payable_status FROM people ORDER BY name ASC").fetchall()
         people_name_map = {r["id"]: r["name"] for r in people_rows}
         people_status_map = {
             r["id"]: (
                 str(r["receivable_status"] or "potential").strip().lower()
                 if str(r["receivable_status"] or "potential").strip().lower() in ("confirmed", "potential")
                 else "potential"
+            )
+            for r in people_rows
+        }
+        people_payable_status_map = {
+            r["id"]: (
+                str(r["payable_status"] or "current_cycle").strip().lower()
+                if "payable_status" in r.keys()
+                and str(r["payable_status"] or "current_cycle").strip().lower() in ("current_cycle", "deferred")
+                else "current_cycle"
             )
             for r in people_rows
         }
@@ -2304,6 +2320,10 @@ def get_analytics(
         )
         potential_receivables = round2(max(0.0, owed_to_me - confirmed_receivables))
         i_owe = round2(sum(-v for v in people_balances.values() if v < 0))
+        current_cycle_payables = round2(
+            sum(-v for pid, v in people_balances.items() if v < 0 and people_payable_status_map.get(pid) == "current_cycle")
+        )
+        deferred_payables = round2(max(0.0, i_owe - current_cycle_payables))
         net_friend_dues = round2(owed_to_me - i_owe)
 
         total_investment_value = round2(sum(h["current_value"] for h in holdings))
@@ -2349,8 +2369,8 @@ def get_analytics(
             else (100.0 if current_month_commitments > 0 else 0.0)
         )
 
-        # Cycle 1 — Current Obligations (Priority 1, Reserves & Potential Red receivables strictly excluded)
-        cycle1_commitments = round2(billed_card_due + bills_due_now + i_owe)
+        # Cycle 1 — Current Obligations (Priority 1, Reserves, Potential Red receivables, & Deferred Red payables excluded)
+        cycle1_commitments = round2(billed_card_due + bills_due_now + current_cycle_payables)
         cycle1_repayment_capacity = round2(bank_cash_total + confirmed_receivables)
         cycle1_cash_before_receivables = round2(bank_cash_total - cycle1_commitments)
         cycle1_cash_shortfall = round2(max(0.0, cycle1_commitments - bank_cash_total))
@@ -2647,7 +2667,7 @@ def get_analytics(
             {"label": "Friend Receivables", "value": owed_to_me},
         ]
 
-        # Friends Exposure (split into Confirmed Green vs Potential Red before Smart Spend Advisor)
+        # Friends Exposure (split into Confirmed Green vs Potential Red and This Cycle Green vs Deferred Red)
         open_friends = []
         for p in people_rows:
             bal = round2(people_balances.get(p["id"], 0.0))
@@ -2658,6 +2678,7 @@ def get_analytics(
                         "name": p["name"],
                         "balance": bal,
                         "receivable_status": people_status_map.get(p["id"], "potential"),
+                        "payable_status": people_payable_status_map.get(p["id"], "current_cycle"),
                     }
                 )
         open_friends.sort(key=lambda x: (-abs(x["balance"]), x["name"]))
@@ -2669,7 +2690,12 @@ def get_analytics(
             [f for f in open_friends if f["balance"] > 0 and f["receivable_status"] != "confirmed"],
             key=lambda x: (-x["balance"], x["name"]),
         )
+        deferred_payable_list = sorted(
+            [f for f in open_friends if f["balance"] < 0 and f["payable_status"] == "deferred"],
+            key=lambda x: (x["balance"], x["name"]),
+        )
         top_confirmed_receivables = confirmed_receivable_list[:2]
+        top_deferred_payables = deferred_payable_list[:2]
 
         # Cycle 2 — Next-Cycle Waterfall & Habit-Based Smart Spend Advisor
         # Carries forward Cycle 1 Net Position (Confirmed Green receivables included, Potential Red excluded)
@@ -2751,21 +2777,27 @@ def get_analytics(
             adv_util_tone = "emerald"
             adv_util_text = "No credit limit utilization active; route everyday purchases through Debit/UPI."
 
-        # 3. Receivable Collection Playbook
+        # 3. Receivable Collection & Deferred Liability Playbook
+        top_deferred_names = ", ".join(f"{r['name']} (₹{abs(r['balance']):,.0f})" for r in top_deferred_payables)
+        deferred_note = (
+            f" Deferred liabilities (Red): ₹{deferred_payables:,.2f} ({top_deferred_names}) excluded from Cycle 1 — plan payoff after Cycle 2 salary."
+            if deferred_payables > 0
+            else ""
+        )
         if cycle1_cash_shortfall > 0 and confirmed_receivables > 0:
             red_note = f" Never budget Potential (Red) ₹{potential_receivables:,.2f} for fixed bills." if potential_receivables > 0 else ""
             adv_collect_label = "Collect Confirmed First"
             adv_collect_tone = "amber" if cycle1_uncovered_deficit <= 0 else "rose"
             adv_collect_text = (
                 f"Ask {top_green_names} first to collect ₹{cycle1_receivables_to_collect:,.2f} (Confirmed) against your "
-                f"₹{cycle1_cash_shortfall:,.2f} cash gap.{red_note}"
+                f"₹{cycle1_cash_shortfall:,.2f} cash gap.{red_note}{deferred_note}"
             )
         elif cycle1_cash_shortfall > 0 and potential_receivables > 0:
             adv_collect_label = "Do Not Rely on Potential Dues"
             adv_collect_tone = "rose"
             adv_collect_text = (
                 f"₹{cycle1_cash_shortfall:,.2f} cash gap with ₹0.00 Confirmed receivables. Do not budget ₹{potential_receivables:,.2f} "
-                f"Potential (Red) receivables for fixed bills — only mark reliable repayments Green."
+                f"Potential (Red) receivables for fixed bills — only mark reliable repayments Green.{deferred_note}"
             )
         elif confirmed_receivables > 0 or potential_receivables > 0:
             parts = []
@@ -2773,13 +2805,17 @@ def get_analytics(
                 parts.append(f"Confirmed ask: {top_green_names} (₹{confirmed_receivables:,.2f} total)")
             if potential_receivables > 0:
                 parts.append(f"keep ₹{potential_receivables:,.2f} Potential (Red) off bill budgets")
-            adv_collect_label = "Receivable Discipline"
-            adv_collect_tone = "cyan" if potential_receivables == 0 else "amber"
-            adv_collect_text = f"Cash covers Cycle 1 dues. {'; '.join(parts)}."
+            adv_collect_label = "Receivable & Deferred Playbook"
+            adv_collect_tone = "cyan" if potential_receivables == 0 and deferred_payables == 0 else "amber"
+            adv_collect_text = f"Cash covers Cycle 1 dues. {'; '.join(parts)}.{deferred_note}"
+        elif deferred_payables > 0:
+            adv_collect_label = "Deferred Liabilities Reminder"
+            adv_collect_tone = "amber"
+            adv_collect_text = f"No open receivables.{deferred_note}"
         else:
-            adv_collect_label = "Receivables Settled"
+            adv_collect_label = "Receivables & Payables Clear"
             adv_collect_tone = "emerald"
-            adv_collect_text = "No open friend receivables pending collection."
+            adv_collect_text = "No open friend receivables or deferred liabilities pending."
 
         # 4. Income-Backed Daily Spending Guardrail
         if cycle2_projected_balance < 0:
@@ -2821,7 +2857,10 @@ def get_analytics(
                 "repayment_capacity": cycle1_repayment_capacity,
                 "cc_billed_due": billed_card_due,
                 "current_due_bills": bills_due_now,
-                "friend_payables": i_owe,
+                "current_cycle_payables": current_cycle_payables,
+                "deferred_payables": deferred_payables,
+                "friend_payables": current_cycle_payables,
+                "total_friend_payables": i_owe,
                 "total_commitments": cycle1_commitments,
                 "cash_before_receivables": cycle1_cash_before_receivables,
                 "raw_net": cycle1_net_position,
@@ -3054,6 +3093,8 @@ def get_analytics(
                 "confirmed_receivables": confirmed_receivables,
                 "potential_receivables": potential_receivables,
                 "i_owe": i_owe,
+                "current_cycle_payables": current_cycle_payables,
+                "deferred_payables": deferred_payables,
                 "net_position": net_friend_dues,
                 "open_balances": open_friends[:8],
                 "open_count": len(open_friends),
@@ -3833,6 +3874,7 @@ def update_person(
     note: str | None = None,
     is_archived: bool | None = None,
     receivable_status: str | None = None,
+    payable_status: str | None = None,
     db_path: str | Path | None = None,
 ) -> dict[str, Any]:
     with atomic_tx(db_path) as conn:
@@ -3844,7 +3886,8 @@ def update_person(
             raise ValueError("Person name cannot be empty")
         new_note = note.strip() if note is not None else row["note"]
         new_arch = (1 if is_archived else 0) if is_archived is not None else row["is_archived"]
-        cur_status = str(row["receivable_status"] or "potential").strip().lower() if "receivable_status" in row.keys() else "potential"
+        keys = set(row.keys())
+        cur_status = str(row["receivable_status"] or "potential").strip().lower() if "receivable_status" in keys else "potential"
         if cur_status not in ("confirmed", "potential"):
             cur_status = "potential"
         if receivable_status is not None:
@@ -3854,6 +3897,16 @@ def update_person(
             new_status = cand
         else:
             new_status = cur_status
+        cur_pay_status = str(row["payable_status"] or "current_cycle").strip().lower() if "payable_status" in keys else "current_cycle"
+        if cur_pay_status not in ("current_cycle", "deferred"):
+            cur_pay_status = "current_cycle"
+        if payable_status is not None:
+            cand_pay = str(payable_status).strip().lower()
+            if cand_pay not in ("current_cycle", "deferred"):
+                raise ValueError("payable_status must be 'current_cycle' or 'deferred'")
+            new_pay_status = cand_pay
+        else:
+            new_pay_status = cur_pay_status
         if new_arch == 1 and row["is_archived"] == 0:
             cur_bal = _compute_people_balances(conn).get(person_id, 0.0)
             if abs(cur_bal) >= 0.01:
@@ -3861,8 +3914,8 @@ def update_person(
                     f"Cannot archive '{new_name}' with open balance (₹{cur_bal:.2f}). Settle up to ₹0.00 first."
                 )
         conn.execute(
-            "UPDATE people SET name = ?, note = ?, is_archived = ?, receivable_status = ? WHERE id = ?",
-            (new_name, new_note, new_arch, new_status, person_id),
+            "UPDATE people SET name = ?, note = ?, is_archived = ?, receivable_status = ?, payable_status = ? WHERE id = ?",
+            (new_name, new_note, new_arch, new_status, new_pay_status, person_id),
         )
     return next(p for p in get_people(include_archived=True, db_path=db_path) if p["id"] == person_id)
 

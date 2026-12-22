@@ -744,12 +744,21 @@ class FinanceAppTestSuite(unittest.TestCase):
             "Bill Paid by Friend",
             "Liability Only",
             "data-set-receivable-status",
+            "data-set-payable-status",
+            "status-pill-inactive",
+            "This Cycle",
+            "Deferred",
             "Confirmed Receivables",
             "Potential Receivables",
+            "Current-Cycle Payables",
+            "Deferred Liabilities",
             "Covered by Cash",
             "Uncovered Deficit",
         ):
             self.assertIn(marker, js, f"Missing UI marker in app.js: {marker}")
+
+        for css_marker in ("status-pill-emerald-active", "status-pill-rose-active", "status-pill-inactive", "blur(0.6px)", "This Cycle"):
+            self.assertIn(css_marker, html, f"Missing UI marker in index.html: {css_marker}")
 
         # Verify every static #id referenced via $('#...') in app.js exists in index.html or app.js
         html_ids = set(re.findall(r'id="([^"]+)"', html))
@@ -2938,7 +2947,43 @@ class FinanceAppTestSuite(unittest.TestCase):
         self.assertEqual(self.client.patch(f"/api/people/{anubhav_id}", json={"receivable_status": "potential"}).status_code, 200)
         an_b2 = self.client.get("/api/analytics?timeframe=this_month&as_of=2026-12-22").json()
         self.assertAlmostEqual(an_b2["spend_capacity"]["waterfall"]["cycle1"]["uncovered_after_receivables"], 9492.54)
-        self._assert_accounting_conservation("after confirmed/potential receivable toggles and waterfall checks")
+
+        # Case D: Payables This Cycle vs Deferred via POST /api/people/{id}/status + invalid guard
+        self.assertEqual(
+            self.client.post(f"/api/people/{garv_id}/status", json={"payable_status": "bad_pay_status"}).status_code,
+            400,
+        )
+        self.assertEqual(an_b2["spend_capacity"]["waterfall"]["cycle1"]["current_cycle_payables"], 3500.0)
+        self.assertEqual(an_b2["spend_capacity"]["waterfall"]["cycle1"]["deferred_payables"], 0.0)
+        self.assertEqual(
+            self.client.post(f"/api/people/{garv_id}/status", json={"payable_status": "deferred"}).status_code,
+            200,
+        )
+        ppl_d = {p["id"]: p for p in self.client.get("/api/people").json()}
+        self.assertEqual(ppl_d[garv_id]["payable_status"], "deferred")
+        an_d = self.client.get("/api/analytics?timeframe=this_month&as_of=2026-12-22").json()
+        c1_d = an_d["spend_capacity"]["waterfall"]["cycle1"]
+        c2_d = an_d["spend_capacity"]["waterfall"]["cycle2"]
+        adv_d = an_d["spend_capacity"]["waterfall"]["advisor"]
+        # Deferred ₹3,500 removed from Cycle 1 commitments: 28,670.17 - 3,500.00 = 25,170.17
+        # Uncovered deficit drops from 9,492.54 -> 5,992.54; current_cycle_payables + deferred_payables == i_owe (3,500.0)
+        self.assertAlmostEqual(c1_d["current_cycle_payables"], 0.0)
+        self.assertAlmostEqual(c1_d["deferred_payables"], 3500.0)
+        self.assertAlmostEqual(c1_d["current_cycle_payables"] + c1_d["deferred_payables"], 3500.0)
+        self.assertAlmostEqual(c1_d["total_commitments"], 25170.17)
+        self.assertAlmostEqual(c1_d["uncovered_after_receivables"], 5992.54)
+        self.assertAlmostEqual(c2_d["carry_forward_net"], -5992.54)
+        self.assertIn("Deferred liabilities", adv_d["collect_text"])
+        self.assertIn("Garvit", adv_d["collect_text"])
+        # Toggle Garvit back to 'current_cycle' -> reverts cleanly
+        self.assertEqual(
+            self.client.post(f"/api/people/{garv_id}/status", json={"payable_status": "current_cycle"}).status_code,
+            200,
+        )
+        an_d2 = self.client.get("/api/analytics?timeframe=this_month&as_of=2026-12-22").json()
+        self.assertAlmostEqual(an_d2["spend_capacity"]["waterfall"]["cycle1"]["current_cycle_payables"], 3500.0)
+        self.assertAlmostEqual(an_d2["spend_capacity"]["waterfall"]["cycle1"]["uncovered_after_receivables"], 9492.54)
+        self._assert_accounting_conservation("after confirmed/potential & this-cycle/deferred toggles and waterfall checks")
 
 
 if __name__ == "__main__":

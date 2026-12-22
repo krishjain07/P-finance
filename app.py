@@ -54,9 +54,10 @@ async def _no_cache_static(request: Request, call_next):
     path = request.url.path
     if not path.startswith("/static/") and path not in ("/favicon.ico", "/favicon.png"):
         _ensure_db_ready()
-        db.sync_blob_for_request(force_head=(request.method not in ("GET", "HEAD")))
+        sync_fresh = request.headers.get("x-sync-fresh") == "1" or request.method not in ("GET", "HEAD")
+        db.sync_blob_for_request(force_head=sync_fresh)
     response = await call_next(request)
-    if path == "/" or path.startswith("/static/"):
+    if path == "/" or path.startswith("/static/") or path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
     return response
 
@@ -173,6 +174,7 @@ class PersonUpdatePayload(BaseModel):
     note: str | None = None
     is_archived: bool | None = None
     receivable_status: str | None = None
+    payable_status: str | None = None
 
 
 class GroupPayload(BaseModel):
@@ -738,6 +740,19 @@ def api_update_person(person_id: int, payload: PersonUpdatePayload):
             note=payload.note,
             is_archived=payload.is_archived,
             receivable_status=payload.receivable_status,
+            payable_status=payload.payable_status,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/people/{person_id}/status", dependencies=[Depends(require_auth)])
+def api_update_person_status(person_id: int, payload: PersonUpdatePayload):
+    try:
+        return db.update_person(
+            person_id,
+            receivable_status=payload.receivable_status,
+            payable_status=payload.payable_status,
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

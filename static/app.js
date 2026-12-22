@@ -366,30 +366,31 @@
   // -------------------------------------------------------------------------
   // Data Refresh
   // -------------------------------------------------------------------------
-  async function refreshAll() {
+  async function refreshAll(opts = {}) {
+    const reqOpts = opts.fresh ? { headers: { 'X-Sync-Fresh': '1' } } : {};
     const [meta, dashboard, investments, people, reserves, bills, autopays, recIncomes, notifications] = await Promise.all([
-      api('/api/meta'),
-      api('/api/dashboard'),
-      api('/api/investments'),
-      api('/api/people'),
-      api('/api/reserves').catch((err) => {
+      api('/api/meta', reqOpts),
+      api('/api/dashboard', reqOpts),
+      api('/api/investments', reqOpts),
+      api('/api/people', reqOpts),
+      api('/api/reserves', reqOpts).catch((err) => {
         if (err && err.message === 'Authentication required') throw err;
         showToast('Restart app server (start_app.bat) to enable Savings & Reserves backend', 'info');
         return { summary: { total_reserved: 0, total_target: 0, overall_pct: 0, goal_count: 0 }, reserves: [], entries: [] };
       }),
-      api('/api/bills').catch((err) => {
+      api('/api/bills', reqOpts).catch((err) => {
         if (err && err.message === 'Authentication required') throw err;
         return { summary: { active_count: 0, paused_count: 0, overdue_count: 0, due_count: 0, pending_count: 0, upcoming_count: 0, paid_count: 0, total_due_now: 0, upcoming_total: 0, total_monthly_commitment: 0 }, bills: [], recent_payments: [] };
       }),
-      api('/api/autopays').catch((err) => {
+      api('/api/autopays', reqOpts).catch((err) => {
         if (err && err.message === 'Authentication required') throw err;
         return { summary: { now_ist: '', active_count: 0, paused_count: 0, cancelled_count: 0, completed_count: 0, monthly_autopay_total: 0 }, autopays: [], recent_executions: [] };
       }),
-      api('/api/recurring-incomes').catch((err) => {
+      api('/api/recurring-incomes', reqOpts).catch((err) => {
         if (err && err.message === 'Authentication required') throw err;
         return { summary: { now_ist: '', active_count: 0, paused_count: 0, cancelled_count: 0, completed_count: 0, monthly_recurring_income_total: 0 }, recurring_incomes: [], recent_executions: [] };
       }),
-      api('/api/notifications').catch((err) => {
+      api('/api/notifications', reqOpts).catch((err) => {
         if (err && err.message === 'Authentication required') throw err;
         return { now_ist: '', unread_count: 0, notifications: [] };
       }),
@@ -2158,23 +2159,38 @@
       const quickBtnCls = isReceivable ? 'glass-btn-emerald' : 'glass-btn-rose';
       const quickLabel = isReceivable ? 'Settle' : 'Pay';
       const recStatus = (p.receivable_status || 'potential') === 'confirmed' ? 'confirmed' : 'potential';
-      const statusControls = isReceivable ? `
-        <div class="flex items-center gap-1.5 mt-1.5" role="group" aria-label="Receivable certainty for ${esc(p.name)}">
-          <button type="button" data-set-receivable-status="confirmed" data-person-id="${p.id}"
+      const payStatus = (p.payable_status || 'current_cycle') === 'deferred' ? 'deferred' : 'current_cycle';
+      const statusControls = isReceivable
+        ? `
+        <div class="flex items-center gap-1.5 mt-2" role="group" aria-label="Receivable certainty for ${esc(p.name)}">
+          <button type="button" data-set-receivable-status="confirmed" data-person-id="${p.id}" aria-pressed="${recStatus === 'confirmed'}"
             title="Will be received as and when asked (counted for Cycle 1 bills)"
-            style="${recStatus === 'confirmed' ? 'background: rgba(16, 185, 129, 0.22); border: 1px solid #10B981; color: #10B981;' : ''}"
-            class="px-2 py-0.5 rounded-lg text-[10px] font-semibold inline-flex items-center gap-1 transition ${recStatus === 'confirmed' ? '' : 'bg-slate-900/[0.04] dark:bg-white/[0.04] border border-slate-900/10 dark:border-white/10 text-slate-500 dark:text-[#94A3B8] hover:text-emerald-600 dark:hover:text-[#10B981]'}">
-            <span class="w-1.5 h-1.5 rounded-full ${recStatus === 'confirmed' ? 'bg-[#10B981]' : 'bg-slate-400 dark:bg-slate-500'}"></span>
+            class="status-pill-btn ${recStatus === 'confirmed' ? 'status-pill-emerald-active' : 'status-pill-inactive'}">
+            <span class="w-1.5 h-1.5 rounded-full ${recStatus === 'confirmed' ? 'bg-current' : 'bg-slate-400 dark:bg-slate-500'}"></span>
             <span>Confirmed</span>
           </button>
-          <button type="button" data-set-receivable-status="potential" data-person-id="${p.id}"
+          <button type="button" data-set-receivable-status="potential" data-person-id="${p.id}" aria-pressed="${recStatus === 'potential'}"
             title="Potential receivable — excluded from Cycle 1 bill coverage"
-            style="${recStatus === 'potential' ? 'background: rgba(244, 63, 94, 0.22); border: 1px solid #F43F5E; color: #F43F5E;' : ''}"
-            class="px-2 py-0.5 rounded-lg text-[10px] font-semibold inline-flex items-center gap-1 transition ${recStatus === 'potential' ? '' : 'bg-slate-900/[0.04] dark:bg-white/[0.04] border border-slate-900/10 dark:border-white/10 text-slate-500 dark:text-[#94A3B8] hover:text-rose-600 dark:hover:text-[#F43F5E]'}">
-            <span class="w-1.5 h-1.5 rounded-full ${recStatus === 'potential' ? 'bg-[#F43F5E]' : 'bg-slate-400 dark:bg-slate-500'}"></span>
+            class="status-pill-btn ${recStatus === 'potential' ? 'status-pill-rose-active' : 'status-pill-inactive'}">
+            <span class="w-1.5 h-1.5 rounded-full ${recStatus === 'potential' ? 'bg-current' : 'bg-slate-400 dark:bg-slate-500'}"></span>
             <span>Potential</span>
           </button>
-        </div>` : '';
+        </div>`
+        : `
+        <div class="flex items-center gap-1.5 mt-2" role="group" aria-label="Payable timing for ${esc(p.name)}">
+          <button type="button" data-set-payable-status="current_cycle" data-person-id="${p.id}" aria-pressed="${payStatus === 'current_cycle'}"
+            title="Payable in the current billing cycle (counted in Cycle 1 dues)"
+            class="status-pill-btn ${payStatus === 'current_cycle' ? 'status-pill-emerald-active' : 'status-pill-inactive'}">
+            <span class="w-1.5 h-1.5 rounded-full ${payStatus === 'current_cycle' ? 'bg-current' : 'bg-slate-400 dark:bg-slate-500'}"></span>
+            <span>This Cycle</span>
+          </button>
+          <button type="button" data-set-payable-status="deferred" data-person-id="${p.id}" aria-pressed="${payStatus === 'deferred'}"
+            title="Deferred — payable later, excluded from Cycle 1 dues"
+            class="status-pill-btn ${payStatus === 'deferred' ? 'status-pill-rose-active' : 'status-pill-inactive'}">
+            <span class="w-1.5 h-1.5 rounded-full ${payStatus === 'deferred' ? 'bg-current' : 'bg-slate-400 dark:bg-slate-500'}"></span>
+            <span>Deferred</span>
+          </button>
+        </div>`;
       return `
         <div data-person-id="${p.id}" role="button" tabindex="0"
           class="person-card glass-subcard cursor-pointer rounded-xl p-3 ${borderAccent} hover:border-[#38BDF8]/50 transition flex items-center justify-between gap-3">
@@ -2247,35 +2263,59 @@
     }
   });
 
+  async function _savePersonCycleStatus(pid, field, nextVal, label) {
+    const idx = state.people.findIndex((p) => Number(p.id) === pid);
+    if (idx === -1) return;
+    const person = state.people[idx];
+    const defaultVal = field === 'receivable_status' ? 'potential' : 'current_cycle';
+    const prevVal = person[field] || defaultVal;
+    if (prevVal === nextVal) return;
+
+    state.people = state.people.map((p, i) => (i === idx ? { ...p, [field]: nextVal } : p));
+    renderPeopleScreen();
+    try {
+      const updated = await api(`/api/people/${pid}/status`, {
+        method: 'POST',
+        body: { [field]: nextVal },
+      });
+      state.people = state.people.map((p) => (Number(p.id) === pid && updated ? { ...p, ...updated } : p));
+      state.analyticsCache = {};
+      await refreshAll({ fresh: true });
+      if (state.currentScreen === 'analytics') {
+        await loadAnalyticsScreen(state.analyticsTimeframe, { force: true });
+      }
+      showToast(`${person.name} marked as ${label}`);
+    } catch (err) {
+      state.people = state.people.map((p) => (Number(p.id) === pid ? { ...p, [field]: prevVal } : p));
+      renderPeopleScreen();
+      showToast(err.message, 'error');
+    }
+  }
+
   document.addEventListener('click', async (e) => {
     const recToggle = e.target.closest('[data-set-receivable-status]');
     if (recToggle) {
+      e.preventDefault();
       e.stopPropagation();
       const pid = Number(recToggle.dataset.personId);
       const nextStatus = recToggle.dataset.setReceivableStatus === 'confirmed' ? 'confirmed' : 'potential';
-      const person = state.people.find((p) => p.id === pid);
-      if (!person || (person.receivable_status || 'potential') === nextStatus) return;
-      const prevStatus = person.receivable_status || 'potential';
-      person.receivable_status = nextStatus;
-      renderPeopleScreen();
-      try {
-        await api(`/api/people/${pid}`, { method: 'PATCH', body: { receivable_status: nextStatus } });
-        state.analyticsCache = {};
-        await refreshAll();
-        if (state.currentScreen === 'analytics') {
-          await loadAnalyticsScreen(state.analyticsTimeframe, { force: true });
-        }
-        showToast(`${person.name} marked as ${nextStatus === 'confirmed' ? 'Confirmed' : 'Potential'}`);
-      } catch (err) {
-        person.receivable_status = prevStatus;
-        renderPeopleScreen();
-        showToast(err.message, 'error');
-      }
+      await _savePersonCycleStatus(pid, 'receivable_status', nextStatus, nextStatus === 'confirmed' ? 'Confirmed' : 'Potential');
+      return;
+    }
+
+    const payToggle = e.target.closest('[data-set-payable-status]');
+    if (payToggle) {
+      e.preventDefault();
+      e.stopPropagation();
+      const pid = Number(payToggle.dataset.personId);
+      const nextStatus = payToggle.dataset.setPayableStatus === 'deferred' ? 'deferred' : 'current_cycle';
+      await _savePersonCycleStatus(pid, 'payable_status', nextStatus, nextStatus === 'deferred' ? 'Deferred' : 'This Cycle');
       return;
     }
 
     const settleQuick = e.target.closest('[data-quick-settle]');
     if (settleQuick) {
+      e.preventDefault();
       e.stopPropagation();
       const pid = Number(settleQuick.dataset.quickSettle);
       const person = state.people.find((p) => p.id === pid);
@@ -2283,6 +2323,7 @@
       return;
     }
 
+    if (e.target.closest('[data-set-receivable-status], [data-set-payable-status], [data-quick-settle]')) return;
     const card = e.target.closest('.person-card');
     if (!card) return;
     if (e.target.closest('.money-val') && state.privacyBlur) return;
@@ -4471,8 +4512,10 @@
     const openFr = people.filter((p) => Math.abs(Number(p.balance || 0)) >= 0.01).sort((a, b) => Math.abs(b.balance) - Math.abs(a.balance)).slice(0, 8);
     const confirmedRec = round2(people.filter((p) => Number(p.balance || 0) > 0 && (p.receivable_status || 'potential') === 'confirmed').reduce((s, p) => s + Number(p.balance || 0), 0));
     const potentialRec = round2(Math.max(0, owedToMe - confirmedRec));
+    const curCyclePay = round2(people.filter((p) => Number(p.balance || 0) < 0 && (p.payable_status || 'current_cycle') !== 'deferred').reduce((s, p) => s + (-Number(p.balance || 0)), 0));
+    const deferredPay = round2(Math.max(0, iOwe - curCyclePay));
     const wdLabels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-    const c1Commit = round2(ccBilled + billsDue + iOwe);
+    const c1Commit = round2(ccBilled + billsDue + curCyclePay);
     const c1RepayCap = round2(bankCash + confirmedRec);
     const c1CashBefore = round2(bankCash - c1Commit);
     const c1CashShort = round2(Math.max(0, c1Commit - bankCash));
@@ -4488,6 +4531,7 @@
     const utilPct = totalLimit > 0 ? Math.round((ccOutstanding / totalLimit) * 1000) / 10 : 0;
     const healthyCap = totalLimit > 0 ? round2(totalLimit * 0.30) : 0;
     const utilPaydown = totalLimit > 0 ? round2(Math.max(0, ccOutstanding - healthyCap)) : 0;
+    const defNote = deferredPay > 0 ? ` Deferred liabilities (Red): ${fmtINR(deferredPay)} excluded from Cycle 1 — plan payoff after Cycle 2 salary.` : '';
     const waterfall = {
       cycle1: {
         current_liquid_cash: bankCash,
@@ -4497,7 +4541,10 @@
         repayment_capacity: c1RepayCap,
         cc_billed_due: ccBilled,
         current_due_bills: billsDue,
-        friend_payables: iOwe,
+        current_cycle_payables: curCyclePay,
+        deferred_payables: deferredPay,
+        friend_payables: curCyclePay,
+        total_friend_payables: iOwe,
         total_commitments: c1Commit,
         cash_before_receivables: c1CashBefore,
         raw_net: c1Raw,
@@ -4538,11 +4585,11 @@
           ? `Pay ${fmtINR(utilPaydown)} to drop card utilization under 30% (${fmtINR(healthyCap)} cap); pause new card swipes.`
           : 'Card utilization is below the 30% guideline.',
         util_tone: utilPct > 60 ? 'rose' : (utilPct > 30 ? 'amber' : 'emerald'),
-        collect_label: c1CashShort > 0 && confirmedRec > 0 ? 'Collect Confirmed First' : 'Receivable Playbook',
+        collect_label: c1CashShort > 0 && confirmedRec > 0 ? 'Collect Confirmed First' : (deferredPay > 0 ? 'Receivable & Deferred Playbook' : 'Receivable Playbook'),
         collect_text: c1CashShort > 0 && confirmedRec > 0
-          ? `Collect ${fmtINR(c1RecNeed)} from Confirmed (Green) contacts first. Never budget Potential (Red) ${fmtINR(potentialRec)} for bills.`
-          : (potentialRec > 0 ? `Keep Potential (Red) ${fmtINR(potentialRec)} off fixed bill budgets.` : 'No pending friend receivables.'),
-        collect_tone: c1CashShort > 0 ? 'rose' : (potentialRec > 0 ? 'amber' : 'emerald'),
+          ? `Collect ${fmtINR(c1RecNeed)} from Confirmed (Green) contacts first. Never budget Potential (Red) ${fmtINR(potentialRec)} for bills.${defNote}`
+          : (potentialRec > 0 ? `Keep Potential (Red) ${fmtINR(potentialRec)} off fixed bill budgets.${defNote}` : (deferredPay > 0 ? `No open receivables.${defNote}` : 'No pending friend receivables.')),
+        collect_tone: c1CashShort > 0 ? 'rose' : ((potentialRec > 0 || deferredPay > 0) ? 'amber' : 'emerald'),
         unbilled_text: c2Proj >= 0 ? `Post-bill balance projects +${fmtINR(c2Proj)}.` : `Projected deficit of -${fmtINR(Math.abs(c2Proj))}.`,
         unbilled_tone: c2Proj >= 0 ? 'emerald' : 'rose',
       },
@@ -4566,7 +4613,7 @@
       top_expenses: topEx.slice(0, 5),
       spending_rhythm: { by_weekday: wdLabels.map((l, i) => ({ label: l, amount: round2(wd[i]) })), by_month_day: md.map((amt, i) => ({ day: i + 1, label: String(i + 1), amount: round2(amt) })) },
       portfolio: { wealth_allocation: [{ label: 'Bank & Cash', value: round2(Math.max(0, bankCash)) }, { label: 'Silver', value: byType[0].current_value }, { label: 'MF & Stocks', value: round2(byType[1].current_value + byType[2].current_value) }, { label: 'Friend Receivables', value: owedToMe }], by_asset_type: byType, holdings },
-      friends_exposure: { owed_to_me: owedToMe, confirmed_receivables: confirmedRec, potential_receivables: potentialRec, i_owe: iOwe, net_position: round2(owedToMe - iOwe), open_balances: openFr, open_count: openFr.length },
+      friends_exposure: { owed_to_me: owedToMe, confirmed_receivables: confirmedRec, potential_receivables: potentialRec, i_owe: iOwe, current_cycle_payables: curCyclePay, deferred_payables: deferredPay, net_position: round2(owedToMe - iOwe), open_balances: openFr, open_count: openFr.length },
       reserves_snapshot: { total_reserved: round2(resvSum.total_reserved || 0), total_target: round2(resvSum.total_target || 0), overall_pct: Number(resvSum.overall_pct || 0), goal_count: Number(resvSum.goal_count || 0), excluded_note: 'Excluded from Net Worth, Income/Expense sums & Spend Capacity.' },
       insights,
     };
@@ -4866,9 +4913,11 @@
     const wf = sc.waterfall || {};
     const rawC1 = wf.cycle1 || {};
     const fbCash = Number(sc.available_liquid_cash || 0);
-    const fbCommit = Number(sc.cc_billed_due || 0) + Number(sc.bills_due_now || 0) + Number(sc.friend_payables || 0);
     const fbConfirmed = Number(rawC1.confirmed_receivables ?? d.friends_exposure?.confirmed_receivables ?? 0);
     const fbPotential = Number(rawC1.potential_receivables ?? d.friends_exposure?.potential_receivables ?? Math.max(0, Number(d.friends_exposure?.owed_to_me || 0) - fbConfirmed));
+    const fbCurCyclePay = Number(rawC1.current_cycle_payables ?? d.friends_exposure?.current_cycle_payables ?? sc.friend_payables ?? 0);
+    const fbDeferredPay = Number(rawC1.deferred_payables ?? d.friends_exposure?.deferred_payables ?? Math.max(0, Number(d.friends_exposure?.i_owe || 0) - fbCurCyclePay));
+    const fbCommit = Number(sc.cc_billed_due || 0) + Number(sc.bills_due_now || 0) + fbCurCyclePay;
     const fbRepayCap = round2(fbCash + fbConfirmed);
     const fbCashShort = round2(Math.max(0, fbCommit - fbCash));
     const fbNetPos = round2(fbRepayCap - fbCommit);
@@ -4881,7 +4930,9 @@
       repayment_capacity: Number(rawC1.repayment_capacity ?? fbRepayCap),
       cc_billed_due: Number(rawC1.cc_billed_due ?? sc.cc_billed_due ?? 0),
       current_due_bills: Number(rawC1.current_due_bills ?? sc.bills_due_now ?? 0),
-      friend_payables: Number(rawC1.friend_payables ?? sc.friend_payables ?? 0),
+      current_cycle_payables: fbCurCyclePay,
+      deferred_payables: fbDeferredPay,
+      friend_payables: fbCurCyclePay,
       total_commitments: Number(rawC1.total_commitments ?? fbCommit),
       cash_before_receivables: Number(rawC1.cash_before_receivables ?? round2(fbCash - fbCommit)),
       raw_net: Number(rawC1.raw_net ?? fbNetPos),
@@ -5021,16 +5072,20 @@
                   <span class="font-medium ${c1.current_due_bills > 0 ? 'text-amber-600 dark:text-amber-300' : ''}">${c1.current_due_bills > 0 ? `-${moneySpan(c1.current_due_bills)}` : moneySpan(0)}</span>
                 </div>
                 <div class="flex items-center justify-between">
-                  <span class="text-slate-500 dark:text-[#94A3B8]">Friend / Family Payables</span>
-                  <span class="font-medium ${c1.friend_payables > 0 ? 'text-rose-600 dark:text-[#F43F5E]' : ''}">${c1.friend_payables > 0 ? `-${moneySpan(c1.friend_payables)}` : moneySpan(0)}</span>
+                  <span class="text-slate-500 dark:text-[#94A3B8]">Current-Cycle Payables <span class="text-[10px] text-emerald-600 dark:text-[#10B981]">(Green &middot; This Cycle)</span></span>
+                  <span class="font-medium ${c1.current_cycle_payables > 0 ? 'text-rose-600 dark:text-[#F43F5E]' : ''}">${c1.current_cycle_payables > 0 ? `-${moneySpan(c1.current_cycle_payables)}` : moneySpan(0)}</span>
                 </div>
               </div>
             </div>
 
             <div class="pt-3 border-t border-slate-900/[0.08] dark:border-white/[0.08] space-y-2 text-xs tabular-nums">
               <div class="flex items-center justify-between">
-                <span class="text-slate-500 dark:text-[#94A3B8]">Potential Receivables <span class="text-[10px] text-rose-500/80 dark:text-[#F43F5E]/80">(Red &middot; Not used for bill repayment)</span></span>
+                <span class="text-slate-500 dark:text-[#94A3B8]">Potential Receivables <span class="text-[10px] text-rose-500/80 dark:text-[#F43F5E]/80">(Red &middot; Not counted in Cycle 1 coverage)</span></span>
                 <span class="font-medium text-rose-500/80 dark:text-[#F43F5E]/80">${moneySpan(c1.potential_receivables)}</span>
+              </div>
+              <div class="flex items-center justify-between">
+                <span class="text-slate-500 dark:text-[#94A3B8]">Deferred Liabilities <span class="text-[10px] text-rose-500/80 dark:text-[#F43F5E]/80">(Red &middot; Payable later, excluded from Cycle 1 dues)</span></span>
+                <span class="font-medium text-rose-500/80 dark:text-[#F43F5E]/80">${moneySpan(c1.deferred_payables)}</span>
               </div>
               ${c1CalloutHtml}
             </div>
