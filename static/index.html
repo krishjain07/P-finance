@@ -346,17 +346,23 @@
     }
 
     /* Status Toggle Pills (Receivables: Confirmed/Potential & Payables: This Cycle/Deferred) */
+    .status-toggle-group {
+      position: relative;
+      z-index: 2;
+    }
     .status-pill-btn {
       display: inline-flex;
       align-items: center;
       gap: 0.3rem;
-      padding: 0.2rem 0.55rem;
+      padding: 0.22rem 0.58rem;
       border-radius: 0.55rem;
       font-size: 10.5px;
       font-weight: 600;
       line-height: 1.25;
       transition: all 0.22s ease;
       cursor: pointer;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
     }
     .status-pill-btn:active:not(:disabled) {
       transform: scale(0.96);
@@ -2090,6 +2096,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=35"></script>
+  <script src="/static/app.js?v=36"></script>
 </body>
 </html>

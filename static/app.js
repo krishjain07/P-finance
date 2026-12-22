@@ -366,6 +366,59 @@
   // -------------------------------------------------------------------------
   // Data Refresh
   // -------------------------------------------------------------------------
+  // LocalStorage + In-Flight Race Guard for People Cycle Statuses (Confirmed/Potential & This Cycle/Deferred)
+  const _pendingCycleWrites = {};
+  let _cycleWriteSeq = 0;
+  let _cycleRefreshTimer = null;
+
+  function _cyclePrefsKey() {
+    return `pf_person_cycle_prefs_v1_${state.userId || 'admin'}`;
+  }
+
+  function _readLocalCyclePrefs() {
+    try {
+      const raw = localStorage.getItem(_cyclePrefsKey());
+      const parsed = raw ? JSON.parse(raw) : {};
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function _writeLocalCyclePref(pid, field, val) {
+    try {
+      const prefs = _readLocalCyclePrefs();
+      const k = String(pid);
+      prefs[k] = { ...(prefs[k] || {}), [field]: val, updatedAt: Date.now() };
+      localStorage.setItem(_cyclePrefsKey(), JSON.stringify(prefs));
+    } catch (_) {}
+  }
+
+  function _mergePeopleWithCycleState(serverPeople) {
+    const localPrefs = _readLocalCyclePrefs();
+    const isVolatileCloud = state.storage?.mode === 'blob_suspended';
+    const now = Date.now();
+    return (Array.isArray(serverPeople) ? serverPeople : []).map((p) => {
+      const pid = String(p.id);
+      const pending = _pendingCycleWrites[pid] || {};
+      const pref = localPrefs[pid] || {};
+      const freshLocal = Number(pref.updatedAt || 0) > 0 && (now - Number(pref.updatedAt || 0)) < 15000;
+      let rec = (p.receivable_status || 'potential') === 'confirmed' ? 'confirmed' : 'potential';
+      let pay = (p.payable_status || 'current_cycle') === 'deferred' ? 'deferred' : 'current_cycle';
+      if (pending.receivable_status) {
+        rec = pending.receivable_status.val;
+      } else if ((isVolatileCloud || freshLocal) && (pref.receivable_status === 'confirmed' || pref.receivable_status === 'potential')) {
+        rec = pref.receivable_status;
+      }
+      if (pending.payable_status) {
+        pay = pending.payable_status.val;
+      } else if ((isVolatileCloud || freshLocal) && (pref.payable_status === 'current_cycle' || pref.payable_status === 'deferred')) {
+        pay = pref.payable_status;
+      }
+      return { ...p, receivable_status: rec, payable_status: pay };
+    });
+  }
+
   async function refreshAll(opts = {}) {
     const reqOpts = opts.fresh ? { headers: { 'X-Sync-Fresh': '1' } } : {};
     const [meta, dashboard, investments, people, reserves, bills, autopays, recIncomes, notifications] = await Promise.all([
@@ -398,7 +451,10 @@
     state.meta = meta;
     state.dashboard = dashboard;
     state.investments = investments;
-    state.people = people;
+    const prefs = meta.preferences || {};
+    if (meta.storage) state.storage = meta.storage;
+    state.userId = prefs.user_id || state.userId || 'admin';
+    state.people = _mergePeopleWithCycleState(people);
     state.reserves = reserves;
     state.bills = bills;
     state.autopays = autopays;
@@ -413,8 +469,6 @@
       hdrBadge.classList.toggle('hidden', unread <= 0);
     }
 
-    const prefs = meta.preferences || {};
-    state.userId = prefs.user_id || state.userId || 'admin';
     state.lockEnabled = Boolean(prefs.lock_enabled);
     state.defaultPinChanged = Boolean(prefs.default_pin_changed);
     applyTheme(prefs.theme || 'dark');
@@ -2162,37 +2216,37 @@
       const payStatus = (p.payable_status || 'current_cycle') === 'deferred' ? 'deferred' : 'current_cycle';
       const statusControls = isReceivable
         ? `
-        <div class="flex items-center gap-1.5 mt-2" role="group" aria-label="Receivable certainty for ${esc(p.name)}">
+        <div class="status-toggle-group flex items-center gap-1.5 mt-2" data-status-group="1" role="group" aria-label="Receivable certainty for ${esc(p.name)}">
           <button type="button" data-set-receivable-status="confirmed" data-person-id="${p.id}" aria-pressed="${recStatus === 'confirmed'}"
             title="Will be received as and when asked (counted for Cycle 1 bills)"
             class="status-pill-btn ${recStatus === 'confirmed' ? 'status-pill-emerald-active' : 'status-pill-inactive'}">
-            <span class="w-1.5 h-1.5 rounded-full ${recStatus === 'confirmed' ? 'bg-current' : 'bg-slate-400 dark:bg-slate-500'}"></span>
-            <span>Confirmed</span>
+            <span class="w-1.5 h-1.5 rounded-full pointer-events-none ${recStatus === 'confirmed' ? 'bg-current' : 'bg-slate-400 dark:bg-slate-500'}"></span>
+            <span class="pointer-events-none">Confirmed</span>
           </button>
           <button type="button" data-set-receivable-status="potential" data-person-id="${p.id}" aria-pressed="${recStatus === 'potential'}"
             title="Potential receivable — excluded from Cycle 1 bill coverage"
             class="status-pill-btn ${recStatus === 'potential' ? 'status-pill-rose-active' : 'status-pill-inactive'}">
-            <span class="w-1.5 h-1.5 rounded-full ${recStatus === 'potential' ? 'bg-current' : 'bg-slate-400 dark:bg-slate-500'}"></span>
-            <span>Potential</span>
+            <span class="w-1.5 h-1.5 rounded-full pointer-events-none ${recStatus === 'potential' ? 'bg-current' : 'bg-slate-400 dark:bg-slate-500'}"></span>
+            <span class="pointer-events-none">Potential</span>
           </button>
         </div>`
         : `
-        <div class="flex items-center gap-1.5 mt-2" role="group" aria-label="Payable timing for ${esc(p.name)}">
+        <div class="status-toggle-group flex items-center gap-1.5 mt-2" data-status-group="1" role="group" aria-label="Payable timing for ${esc(p.name)}">
           <button type="button" data-set-payable-status="current_cycle" data-person-id="${p.id}" aria-pressed="${payStatus === 'current_cycle'}"
             title="Payable in the current billing cycle (counted in Cycle 1 dues)"
             class="status-pill-btn ${payStatus === 'current_cycle' ? 'status-pill-emerald-active' : 'status-pill-inactive'}">
-            <span class="w-1.5 h-1.5 rounded-full ${payStatus === 'current_cycle' ? 'bg-current' : 'bg-slate-400 dark:bg-slate-500'}"></span>
-            <span>This Cycle</span>
+            <span class="w-1.5 h-1.5 rounded-full pointer-events-none ${payStatus === 'current_cycle' ? 'bg-current' : 'bg-slate-400 dark:bg-slate-500'}"></span>
+            <span class="pointer-events-none">This Cycle</span>
           </button>
           <button type="button" data-set-payable-status="deferred" data-person-id="${p.id}" aria-pressed="${payStatus === 'deferred'}"
             title="Deferred — payable later, excluded from Cycle 1 dues"
             class="status-pill-btn ${payStatus === 'deferred' ? 'status-pill-rose-active' : 'status-pill-inactive'}">
-            <span class="w-1.5 h-1.5 rounded-full ${payStatus === 'deferred' ? 'bg-current' : 'bg-slate-400 dark:bg-slate-500'}"></span>
-            <span>Deferred</span>
+            <span class="w-1.5 h-1.5 rounded-full pointer-events-none ${payStatus === 'deferred' ? 'bg-current' : 'bg-slate-400 dark:bg-slate-500'}"></span>
+            <span class="pointer-events-none">Deferred</span>
           </button>
         </div>`;
       return `
-        <div data-person-id="${p.id}" role="button" tabindex="0"
+        <div data-person-id="${p.id}"
           class="person-card glass-subcard cursor-pointer rounded-xl p-3 ${borderAccent} hover:border-[#38BDF8]/50 transition flex items-center justify-between gap-3">
           <div class="flex items-start gap-3 min-w-0">
             <div class="w-9 h-9 rounded-full ${avatarCls} flex items-center justify-center font-bold text-xs shrink-0 mt-0.5">${initial}</div>
@@ -2263,6 +2317,17 @@
     }
   });
 
+  async function _persistPersonCycleStatusRequest(pid, field, nextVal) {
+    try {
+      return await api(`/api/people/${pid}/status`, { method: 'POST', body: { [field]: nextVal } });
+    } catch (err) {
+      if (err && /404|405|Not Found|Method Not Allowed/i.test(String(err.message || ''))) {
+        return await api(`/api/people/${pid}`, { method: 'PATCH', body: { [field]: nextVal } });
+      }
+      throw err;
+    }
+  }
+
   async function _savePersonCycleStatus(pid, field, nextVal, label) {
     const idx = state.people.findIndex((p) => Number(p.id) === pid);
     if (idx === -1) return;
@@ -2271,45 +2336,90 @@
     const prevVal = person[field] || defaultVal;
     if (prevVal === nextVal) return;
 
-    state.people = state.people.map((p, i) => (i === idx ? { ...p, [field]: nextVal } : p));
+    const seq = ++_cycleWriteSeq;
+    const pKey = String(pid);
+    _pendingCycleWrites[pKey] = { ...(_pendingCycleWrites[pKey] || {}), [field]: { val: nextVal, seq } };
+    _writeLocalCyclePref(pid, field, nextVal);
+
+    state.people = state.people.map((p) => (Number(p.id) === pid ? { ...p, [field]: nextVal } : p));
+    state.analyticsCache = {};
     renderPeopleScreen();
+    if (state.analyticsData) {
+      state.analyticsData = _reconcileAnalyticsWithPeople(state.analyticsData, state.people);
+      if (state.currentScreen === 'analytics') renderAnalyticsScreen();
+    }
+
     try {
-      const updated = await api(`/api/people/${pid}/status`, {
-        method: 'POST',
-        body: { [field]: nextVal },
-      });
-      state.people = state.people.map((p) => (Number(p.id) === pid && updated ? { ...p, ...updated } : p));
-      state.analyticsCache = {};
-      await refreshAll({ fresh: true });
-      if (state.currentScreen === 'analytics') {
-        await loadAnalyticsScreen(state.analyticsTimeframe, { force: true });
+      const updated = await _persistPersonCycleStatusRequest(pid, field, nextVal);
+      if (_pendingCycleWrites[pKey]?.[field]?.seq === seq) {
+        delete _pendingCycleWrites[pKey][field];
+        if (Object.keys(_pendingCycleWrites[pKey]).length === 0) delete _pendingCycleWrites[pKey];
       }
+      if (updated && updated.id !== undefined) {
+        _writeLocalCyclePref(pid, 'receivable_status', updated.receivable_status || 'potential');
+        _writeLocalCyclePref(pid, 'payable_status', updated.payable_status || 'current_cycle');
+        state.people = state.people.map((p) =>
+          Number(p.id) === pid ? { ...p, ...updated, ...(_pendingCycleWrites[pKey] ? { [field]: _pendingCycleWrites[pKey][field]?.val || updated[field] } : {}) } : p
+        );
+      }
+      state.analyticsCache = {};
+      renderPeopleScreen();
+      if (_cycleRefreshTimer) clearTimeout(_cycleRefreshTimer);
+      _cycleRefreshTimer = setTimeout(async () => {
+        if (Object.keys(_pendingCycleWrites).length === 0) {
+          try {
+            await refreshAll({ fresh: true });
+          } catch (_) {}
+        }
+      }, 350);
       showToast(`${person.name} marked as ${label}`);
     } catch (err) {
+      if (_pendingCycleWrites[pKey]?.[field]?.seq === seq) {
+        delete _pendingCycleWrites[pKey][field];
+        if (Object.keys(_pendingCycleWrites[pKey]).length === 0) delete _pendingCycleWrites[pKey];
+      }
+      _writeLocalCyclePref(pid, field, prevVal);
       state.people = state.people.map((p) => (Number(p.id) === pid ? { ...p, [field]: prevVal } : p));
+      state.analyticsCache = {};
       renderPeopleScreen();
-      showToast(err.message, 'error');
+      if (state.analyticsData) {
+        state.analyticsData = _reconcileAnalyticsWithPeople(state.analyticsData, state.people);
+        if (state.currentScreen === 'analytics') renderAnalyticsScreen();
+      }
+      showToast(err.message || 'Could not update status', 'error');
     }
   }
 
-  document.addEventListener('click', async (e) => {
+  async function _handleStatusToggleClick(e) {
     const recToggle = e.target.closest('[data-set-receivable-status]');
     if (recToggle) {
       e.preventDefault();
       e.stopPropagation();
+      if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
       const pid = Number(recToggle.dataset.personId);
       const nextStatus = recToggle.dataset.setReceivableStatus === 'confirmed' ? 'confirmed' : 'potential';
       await _savePersonCycleStatus(pid, 'receivable_status', nextStatus, nextStatus === 'confirmed' ? 'Confirmed' : 'Potential');
-      return;
+      return true;
     }
 
     const payToggle = e.target.closest('[data-set-payable-status]');
     if (payToggle) {
       e.preventDefault();
       e.stopPropagation();
+      if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
       const pid = Number(payToggle.dataset.personId);
       const nextStatus = payToggle.dataset.setPayableStatus === 'deferred' ? 'deferred' : 'current_cycle';
       await _savePersonCycleStatus(pid, 'payable_status', nextStatus, nextStatus === 'deferred' ? 'Deferred' : 'This Cycle');
+      return true;
+    }
+    return false;
+  }
+
+  $('#people-receivables-list')?.addEventListener('click', _handleStatusToggleClick);
+  $('#people-payables-list')?.addEventListener('click', _handleStatusToggleClick);
+
+  document.addEventListener('click', async (e) => {
+    if (e.target.closest('.status-toggle-group, [data-set-receivable-status], [data-set-payable-status]')) {
       return;
     }
 
@@ -2323,7 +2433,7 @@
       return;
     }
 
-    if (e.target.closest('[data-set-receivable-status], [data-set-payable-status], [data-quick-settle]')) return;
+    if (e.target.closest('.status-toggle-group, [data-set-receivable-status], [data-set-payable-status], [data-quick-settle]')) return;
     const card = e.target.closest('.person-card');
     if (!card) return;
     if (e.target.closest('.money-val') && state.privacyBlur) return;
@@ -4619,6 +4729,193 @@
     };
   }
 
+  function _reconcileAnalyticsWithPeople(data, peopleList) {
+    if (!data || !Array.isArray(peopleList) || peopleList.length === 0) return data;
+    const sc = data.spend_capacity || {};
+    const wf = sc.waterfall || {};
+    const c1 = wf.cycle1 || {};
+    const c2 = wf.cycle2 || {};
+    const fe = data.friends_exposure || {};
+    const k = data.kpis || {};
+
+    const owedToMe = round2(peopleList.filter((p) => Number(p.balance || 0) >= 0.01).reduce((s, p) => s + Number(p.balance || 0), 0));
+    const confirmedRec = round2(peopleList.filter((p) => Number(p.balance || 0) >= 0.01 && (p.receivable_status || 'potential') === 'confirmed').reduce((s, p) => s + Number(p.balance || 0), 0));
+    const potentialRec = round2(Math.max(0, owedToMe - confirmedRec));
+    const iOwe = round2(peopleList.filter((p) => Number(p.balance || 0) <= -0.01).reduce((s, p) => s + (-Number(p.balance || 0)), 0));
+    const curCyclePay = round2(peopleList.filter((p) => Number(p.balance || 0) <= -0.01 && (p.payable_status || 'current_cycle') !== 'deferred').reduce((s, p) => s + (-Number(p.balance || 0)), 0));
+    const deferredPay = round2(Math.max(0, iOwe - curCyclePay));
+
+    if (
+      Math.abs(confirmedRec - Number(c1.confirmed_receivables ?? -1)) < 0.01 &&
+      Math.abs(potentialRec - Number(c1.potential_receivables ?? -1)) < 0.01 &&
+      Math.abs(curCyclePay - Number(c1.current_cycle_payables ?? -1)) < 0.01 &&
+      Math.abs(deferredPay - Number(c1.deferred_payables ?? -1)) < 0.01
+    ) {
+      return data;
+    }
+
+    const bankCash = round2(Number(c1.current_liquid_cash ?? sc.available_liquid_cash ?? 0));
+    const ccBilled = round2(Number(c1.cc_billed_due ?? sc.cc_billed_due ?? 0));
+    const billsDue = round2(Number(c1.current_due_bills ?? sc.bills_due_now ?? 0));
+    const daysRem = Math.max(1, Number(sc.days_remaining_in_month || 1));
+
+    const c1Commit = round2(ccBilled + billsDue + curCyclePay);
+    const c1RepayCap = round2(bankCash + confirmedRec);
+    const c1CashBefore = round2(bankCash - c1Commit);
+    const c1CashShort = round2(Math.max(0, c1Commit - bankCash));
+    const c1Raw = round2(c1RepayCap - c1Commit);
+    const c1Safe = round2(Math.max(0, c1Raw));
+    const c1Uncov = round2(Math.max(0, -c1Raw));
+    const c1RecNeed = round2(Math.min(confirmedRec, c1CashShort));
+    const c1CovStatus = bankCash >= c1Commit ? 'covered_by_cash' : (c1RepayCap >= c1Commit ? 'collect_confirmed' : 'uncovered_deficit');
+    const c1CovPct = c1Commit <= 0 ? 100 : (c1RepayCap <= 0 ? 0 : Math.round(Math.min(100, (c1RepayCap / c1Commit) * 100) * 10) / 10);
+    const c1Daily = round2(c1Safe / daysRem);
+
+    const c2Income = round2(Number(c2.upcoming_recurring_income ?? sc.expected_income_this_month ?? 0));
+    const c2Commit = round2(Number(c2.total_commitments ?? (Number(sc.cc_unbilled_amount || 0) + Number(sc.bills_upcoming || 0))));
+    const c2Proj = round2(c1Raw + c2Income - c2Commit);
+    const c2PostDaily = round2(Math.max(0, c2Proj) / daysRem);
+
+    const topGreen = peopleList
+      .filter((p) => Number(p.balance || 0) >= 0.01 && (p.receivable_status || 'potential') === 'confirmed')
+      .sort((a, b) => Number(b.balance) - Number(a.balance))
+      .slice(0, 2);
+    const topGreenNames = topGreen.map((r) => `${r.name} (₹${Math.round(Number(r.balance)).toLocaleString('en-IN')})`).join(', ');
+    const topDef = peopleList
+      .filter((p) => Number(p.balance || 0) <= -0.01 && (p.payable_status || 'current_cycle') === 'deferred')
+      .sort((a, b) => Number(a.balance) - Number(b.balance))
+      .slice(0, 2);
+    const topDefNames = topDef.map((r) => `${r.name} (₹${Math.round(Math.abs(Number(r.balance))).toLocaleString('en-IN')})`).join(', ');
+    const defNote = deferredPay > 0
+      ? ` Deferred liabilities (Red): ${fmtINR(deferredPay)}${topDefNames ? ` (${topDefNames})` : ''} excluded from Cycle 1 — plan payoff after Cycle 2 salary.`
+      : '';
+
+    const prevAdv = wf.advisor || {};
+    let collectLabel = 'Receivables & Payables Clear';
+    let collectTone = 'emerald';
+    let collectText = 'No open friend receivables or deferred liabilities pending.';
+    if (c1CashShort > 0 && confirmedRec > 0) {
+      collectLabel = 'Collect Confirmed First';
+      collectTone = c1Uncov <= 0 ? 'amber' : 'rose';
+      collectText = `Ask ${topGreenNames || 'Confirmed contacts'} first to collect ${fmtINR(c1RecNeed)} (Confirmed) against your ${fmtINR(c1CashShort)} cash gap.${potentialRec > 0 ? ` Never budget Potential (Red) ${fmtINR(potentialRec)} for fixed bills.` : ''}${defNote}`;
+    } else if (c1CashShort > 0 && potentialRec > 0) {
+      collectLabel = 'Do Not Rely on Potential Dues';
+      collectTone = 'rose';
+      collectText = `${fmtINR(c1CashShort)} cash gap with ₹0.00 Confirmed receivables. Do not budget ${fmtINR(potentialRec)} Potential (Red) receivables for fixed bills — only mark reliable repayments Green.${defNote}`;
+    } else if (confirmedRec > 0 || potentialRec > 0) {
+      const parts = [];
+      if (confirmedRec > 0) parts.push(`Confirmed ask: ${topGreenNames} (${fmtINR(confirmedRec)} total)`);
+      if (potentialRec > 0) parts.push(`keep ${fmtINR(potentialRec)} Potential (Red) off bill budgets`);
+      collectLabel = 'Receivable & Deferred Playbook';
+      collectTone = potentialRec === 0 && deferredPay === 0 ? 'cyan' : 'amber';
+      collectText = `Cash covers Cycle 1 dues. ${parts.join('; ')}.${defNote}`;
+    } else if (deferredPay > 0) {
+      collectLabel = 'Deferred Liabilities Reminder';
+      collectTone = 'amber';
+      collectText = `No open receivables.${defNote}`;
+    }
+
+    let dailyLabel = prevAdv.daily_label || 'Income-Backed Daily Cap';
+    let dailyTone = prevAdv.daily_tone || 'emerald';
+    let dailyText = prevAdv.daily_text || '';
+    if (c2Proj < 0) {
+      dailyLabel = 'Essential-Only Spend Mode';
+      dailyTone = 'rose';
+      dailyText = `Cycle 2 projects -${fmtINR(Math.abs(c2Proj))} after Unbilled CC & Next Bills. Hold discretionary spend at ₹0/day until salary credits and billed dues clear.`;
+    } else if (c1Uncov > 0) {
+      dailyLabel = 'Essential-Only Until Salary';
+      dailyTone = 'amber';
+      dailyText = `Cycle 1 carries -${fmtINR(c1Uncov)} deficit now; post-salary surplus (${fmtINR(c2Proj)}) resets safe cap to ${fmtINR(c2PostDaily)}/day. Never tap Reserves.`;
+    } else {
+      const cap = round2(Math.max(0, Math.min(c1Safe, c2Proj)) / daysRem);
+      dailyLabel = 'Income-Backed Daily Cap';
+      dailyTone = c1CashShort > 0 ? 'amber' : 'emerald';
+      dailyText = `${c1CashShort > 0 ? `Once ${fmtINR(c1CashShort)} Confirmed is collected, ` : ''}cap spend at ${fmtINR(cap)}/day (${daysRem}d left), preserving +${fmtINR(c2Proj)} after Unbilled CC & Next Bills.`;
+    }
+
+    let payLabel = prevAdv.pay_label || 'Liquidity Ready for All Dues';
+    let payTone = prevAdv.pay_tone || 'emerald';
+    let payText = prevAdv.pay_text || '';
+    if (ccBilled > 0) {
+      if (c1CashShort <= 0) {
+        payLabel = 'Bank / Cash Routing — Clear Card First';
+        payTone = 'emerald';
+        payText = `Use ${fmtINR(ccBilled)} from Bank/Cash (${fmtINR(bankCash)} ready) to clear Credit Card billed due first — avoiding 36%–42% APR interest charges and late fees.`;
+      } else if (c1Uncov <= 0) {
+        payLabel = 'Cash + Confirmed Ask -> Clear Card';
+        payTone = 'amber';
+        payText = `Use ${fmtINR(bankCash)} from Bank/Cash + collect ${fmtINR(c1CashShort)} from ${topGreenNames} to clear Credit Card billed due (${fmtINR(ccBilled)}) first, avoiding 36%–42% APR charges.`;
+      } else {
+        payLabel = 'Prioritize Billed Card Over Extras';
+        payTone = 'rose';
+        payText = `Route ${fmtINR(bankCash)} Bank/Cash${confirmedRec > 0 ? ` + ${fmtINR(confirmedRec)} Confirmed (${topGreenNames})` : ''} toward Credit Card billed due (${fmtINR(ccBilled)}) first (avoids 36%–42% APR); ${fmtINR(c1Uncov)} uncovered deficit must come from next salary or expense cuts.`;
+      }
+    }
+
+    return {
+      ...data,
+      spend_capacity: {
+        ...sc,
+        waterfall: {
+          ...wf,
+          cycle1: {
+            ...c1,
+            confirmed_receivables: confirmedRec,
+            potential_receivables: potentialRec,
+            collectible_receivables: owedToMe,
+            repayment_capacity: c1RepayCap,
+            current_cycle_payables: curCyclePay,
+            deferred_payables: deferredPay,
+            friend_payables: curCyclePay,
+            total_friend_payables: iOwe,
+            total_commitments: c1Commit,
+            cash_before_receivables: c1CashBefore,
+            raw_net: c1Raw,
+            safe_to_spend: c1Safe,
+            cash_shortfall: c1CashShort,
+            shortfall: c1CashShort,
+            receivables_needed_to_cover: c1RecNeed,
+            uncovered_after_receivables: c1Uncov,
+            coverage_status: c1CovStatus,
+            covered_pct: c1CovPct,
+            daily_safe_limit: c1Daily,
+          },
+          cycle2: {
+            ...c2,
+            carry_forward_surplus: c1Safe,
+            carry_forward_deficit: c1Uncov,
+            carry_forward_net: c1Raw,
+            projected_balance: c2Proj,
+            post_income_daily_limit: c2PostDaily,
+          },
+          advisor: {
+            ...prevAdv,
+            daily_limit: c1Uncov <= 0 && c2Proj > 0 ? round2(Math.min(c1Safe, c2Proj) / daysRem) : 0,
+            daily_label: dailyLabel,
+            daily_tone: dailyTone,
+            daily_text: dailyText,
+            pay_label: payLabel,
+            pay_tone: payTone,
+            pay_text: payText,
+            collect_label: collectLabel,
+            collect_tone: collectTone,
+            collect_text: collectText,
+          },
+        },
+      },
+      friends_exposure: {
+        ...fe,
+        owed_to_me: owedToMe,
+        confirmed_receivables: confirmedRec,
+        potential_receivables: potentialRec,
+        i_owe: iOwe,
+        current_cycle_payables: curCyclePay,
+        deferred_payables: deferredPay,
+      },
+      kpis,
+    };
+  }
+
   async function loadAnalyticsScreen(timeframe = state.analyticsTimeframe, opts = {}) {
     const tf = timeframe || 'this_month';
     state.analyticsTimeframe = tf;
@@ -4629,7 +4926,7 @@
         : 'an-tf-btn px-3 py-1.5 rounded-xl text-xs font-medium text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] border border-transparent transition';
     });
     if (!opts.force && state.analyticsCache[tf]) {
-      state.analyticsData = state.analyticsCache[tf];
+      state.analyticsData = _reconcileAnalyticsWithPeople(state.analyticsCache[tf], state.people);
       renderAnalyticsScreen();
       return;
     }
@@ -4640,11 +4937,12 @@
     try {
       let data;
       try {
-        data = await api(`/api/analytics?timeframe=${encodeURIComponent(tf)}`);
+        data = await api(`/api/analytics?timeframe=${encodeURIComponent(tf)}`, opts.fresh ? { headers: { 'X-Sync-Fresh': '1' } } : {});
       } catch (apiErr) {
         if (apiErr && apiErr.message === 'Authentication required') throw apiErr;
         data = await _buildClientAnalyticsFallback(tf);
       }
+      data = _reconcileAnalyticsWithPeople(data, state.people);
       state.analyticsCache[tf] = data;
       state.analyticsData = data;
       renderAnalyticsScreen();
