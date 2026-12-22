@@ -172,6 +172,7 @@ class PersonUpdatePayload(BaseModel):
     name: str | None = None
     note: str | None = None
     is_archived: bool | None = None
+    receivable_status: str | None = None
 
 
 class GroupPayload(BaseModel):
@@ -736,6 +737,7 @@ def api_update_person(person_id: int, payload: PersonUpdatePayload):
             name=payload.name,
             note=payload.note,
             is_archived=payload.is_archived,
+            receivable_status=payload.receivable_status,
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

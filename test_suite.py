@@ -743,8 +743,13 @@ class FinanceAppTestSuite(unittest.TestCase):
             "No bank account will be credited",
             "Bill Paid by Friend",
             "Liability Only",
+            "data-set-receivable-status",
+            "Confirmed Receivables",
+            "Potential Receivables",
+            "Covered by Cash",
+            "Uncovered Deficit",
         ):
-            self.assertIn(marker, js, f"Missing Borrow liability-only UI marker in app.js: {marker}")
+            self.assertIn(marker, js, f"Missing UI marker in app.js: {marker}")
 
         # Verify every static #id referenced via $('#...') in app.js exists in index.html or app.js
         html_ids = set(re.findall(r'id="([^"]+)"', html))
@@ -2513,19 +2518,36 @@ class FinanceAppTestSuite(unittest.TestCase):
         self.assertTrue(adv["unbilled_text"])
 
         # Simulate Cycle 1 Shortfall (remove cash via Silver investment ₹78,000 -> Liquid Cash = 8,000 < Commitments 8,700 -> Shortfall ₹700)
-        # Verify Reserves (₹15,000) is NEVER used to cover shortfall, and Friend Receivables (₹2,000) closes the ₹700 gap!
+        # First with friend receivables still Potential (Red): Uncovered deficit ₹700 and Potential ₹2,000 excluded!
         self.client.post(
             "/api/transactions",
             json={"date": "2026-12-20", "action_type": "invest_buy", "asset_type": "Silver", "asset_name": "Silver", "wallet_id": icici_id, "amount": 78000.0, "quantity": 780.0},
         )
+        an_short_red = self.client.get("/api/analytics?timeframe=this_month&as_of=2026-12-20").json()
+        wf_red = an_short_red["spend_capacity"]["waterfall"]
+        self.assertAlmostEqual(wf_red["cycle1"]["current_liquid_cash"], round(expected_cash - 78000.0, 2))
+        self.assertAlmostEqual(wf_red["cycle1"]["confirmed_receivables"], 0.0)
+        self.assertAlmostEqual(wf_red["cycle1"]["potential_receivables"], 2000.0)
+        self.assertEqual(wf_red["cycle1"]["coverage_status"], "uncovered_deficit")
+        self.assertAlmostEqual(wf_red["cycle1"]["safe_to_spend"], 0.0)
+        self.assertAlmostEqual(wf_red["cycle1"]["cash_shortfall"], 700.0)
+        self.assertAlmostEqual(wf_red["cycle1"]["uncovered_after_receivables"], 700.0)
+        self.assertAlmostEqual(wf_red["cycle2"]["carry_forward_deficit"], 700.0)
+        self.assertAlmostEqual(wf_red["cycle2"]["carry_forward_net"], -700.0)
+
+        # Now toggle Lovepreet (₹2,000 receivable) to Confirmed (Green): shortfall ₹700 is closed by Confirmed receivables (and Reserves stay excluded)!
+        self.assertEqual(self.client.patch(f"/api/people/{people['Lovepreet']}", json={"receivable_status": "confirmed"}).status_code, 200)
         an_short = self.client.get("/api/analytics?timeframe=this_month&as_of=2026-12-20").json()
         wf_s = an_short["spend_capacity"]["waterfall"]
-        self.assertAlmostEqual(wf_s["cycle1"]["current_liquid_cash"], round(expected_cash - 78000.0, 2))
-        self.assertAlmostEqual(wf_s["cycle1"]["safe_to_spend"], 0.0)
-        self.assertAlmostEqual(wf_s["cycle1"]["shortfall"], 700.0)
+        self.assertAlmostEqual(wf_s["cycle1"]["confirmed_receivables"], 2000.0)
+        self.assertAlmostEqual(wf_s["cycle1"]["potential_receivables"], 0.0)
+        self.assertEqual(wf_s["cycle1"]["coverage_status"], "collect_confirmed")
+        self.assertAlmostEqual(wf_s["cycle1"]["cash_shortfall"], 700.0)
         self.assertAlmostEqual(wf_s["cycle1"]["receivables_needed_to_cover"], 700.0)
-        self.assertAlmostEqual(wf_s["cycle2"]["carry_forward_deficit"], 700.0)
-        self.assertAlmostEqual(wf_s["cycle2"]["carry_forward_net"], -700.0)
+        self.assertAlmostEqual(wf_s["cycle1"]["uncovered_after_receivables"], 0.0)
+        self.assertAlmostEqual(wf_s["cycle1"]["safe_to_spend"], 1300.0)
+        self.assertAlmostEqual(wf_s["cycle2"]["carry_forward_deficit"], 0.0)
+        self.assertAlmostEqual(wf_s["cycle2"]["carry_forward_net"], 1300.0)
         self.assertIn("700.00", wf_s["advisor"]["collect_text"])
 
         # Final dashboard balances unchanged after analytics reads
@@ -2819,6 +2841,104 @@ class FinanceAppTestSuite(unittest.TestCase):
         clr = self.client.delete("/api/notifications/clear-read").json()
         self.assertGreater(clr["deleted"], 0)
         self.assertEqual(len(self.client.get("/api/notifications?as_of_dt=2027-01-31T09:00").json()["notifications"]), 0)
+
+    # ------------------------------------------------------------------
+    # 19. Confirmed vs Potential Receivables, Waterfall Coverage & Advisor
+    # ------------------------------------------------------------------
+    def test_19_confirmed_potential_receivables_waterfall_and_advisor(self) -> None:
+        self._login()
+        _, wallets, people = self._meta_maps()
+        icici_id = wallets["ICICI"]
+        cc_id = wallets["Axis Bank Credit Card"]
+        love_id = people["Lovepreet"]
+        papa_id = people["Papa"]
+        anubhav_id = people["Anubhav"]
+        garv_id = people["Garvit"]
+
+        # Reject invalid receivable_status cleanly
+        self.assertEqual(
+            self.client.patch(f"/api/people/{love_id}", json={"receivable_status": "invalid_val"}).status_code,
+            400,
+        )
+
+        # Setup:
+        # - Liquid Cash: ₹5,737.63 (after seeding opening balance to cover the ₹26,513.97 lent out)
+        # - CC Billed Due (before Dec 16): ₹25,170.17; CC Unbilled (after Dec 16): ₹3,543.08 -> Utilization = 28713.25 / 42000 = 68.4%
+        # - Payables: Garvit ₹3,500.00
+        # - Receivables: Lovepreet ₹6,935.00, Papa ₹6,505.00, Anubhav ₹13,073.97 -> Total owed_to_me = ₹26,513.97
+        # - Locked Reserve: ₹8,000.00 (excluded completely from Cycle 1, Cycle 2, Advisor!)
+        self.client.patch(f"/api/wallets/{icici_id}", json={"opening_balance": round(5737.63 + 6935.0 + 6505.0 + 13073.97, 2)})
+        self.client.patch(f"/api/wallets/{cc_id}", json={"opening_balance": -25170.17, "prev_billed_due": 25170.17, "prev_unbilled": 0.0, "credit_limit": 42000.0})
+        self.assertEqual(self.client.post("/api/transactions", json={"date": "2026-12-18", "action_type": "expense", "paid_by_type": "wallet", "wallet_id": cc_id, "amount": 3543.08, "category_name": "Shopping", "is_split": False}).status_code, 201)
+        self.assertEqual(self.client.post("/api/transactions", json={"date": "2026-12-18", "action_type": "expense", "paid_by_type": "person", "paid_by_person_id": garv_id, "amount": 3500.0, "category_name": "Food", "is_split": False, "borrow_mode": "liability_only", "note": "Paid share"}).status_code, 201)
+        self.assertEqual(self.client.post("/api/transactions", json={"date": "2026-12-18", "action_type": "transfer", "from_type": "wallet", "from_id": icici_id, "to_type": "person", "to_id": love_id, "amount": 6935.0, "category_name": "Lend"}).status_code, 201)
+        self.assertEqual(self.client.post("/api/transactions", json={"date": "2026-12-18", "action_type": "transfer", "from_type": "wallet", "from_id": icici_id, "to_type": "person", "to_id": papa_id, "amount": 6505.0, "category_name": "Lend"}).status_code, 201)
+        self.assertEqual(self.client.post("/api/transactions", json={"date": "2026-12-18", "action_type": "transfer", "from_type": "wallet", "from_id": icici_id, "to_type": "person", "to_id": anubhav_id, "amount": 13073.97, "category_name": "Lend"}).status_code, 201)
+        self.assertEqual(self.client.post("/api/reserves", json={"name": "Emergency Reserve", "target_amount": 20000.0, "initial_amount": 8000.0}).status_code, 201)
+        self.assertEqual(self.client.post("/api/recurring-incomes?as_of_dt=2026-12-22T10:00", json={"name": "Salary", "income_type": "salary", "amount": 28333.0, "start_date": "2026-12-26", "credit_day": 26, "credit_time": "04:30", "duration_months": 0, "wallet_id": icici_id}).status_code, 201)
+        self.assertEqual(self.client.post("/api/bills?as_of=2026-12-22", json={"name": "Rent + Cook", "amount": 12834.0, "gen_day": 26, "due_day": 2, "due_next_month": True, "default_wallet_id": icici_id}).status_code, 201)
+
+        # Case A: All receivables default to 'potential' (Red) -> Confirmed = 0, Uncovered Deficit = 28670.17 - 5737.63 = 22932.54
+        an_a = self.client.get("/api/analytics?timeframe=this_month&as_of=2026-12-22").json()
+        fe_a = an_a["friends_exposure"]
+        c1_a = an_a["spend_capacity"]["waterfall"]["cycle1"]
+        c2_a = an_a["spend_capacity"]["waterfall"]["cycle2"]
+        adv_a = an_a["spend_capacity"]["waterfall"]["advisor"]
+        self.assertAlmostEqual(fe_a["confirmed_receivables"], 0.0)
+        self.assertAlmostEqual(fe_a["potential_receivables"], 26513.97)
+        self.assertAlmostEqual(c1_a["confirmed_receivables"] + c1_a["potential_receivables"], fe_a["owed_to_me"])
+        self.assertEqual(c1_a["coverage_status"], "uncovered_deficit")
+        self.assertAlmostEqual(c1_a["cash_shortfall"], 22932.54)
+        self.assertAlmostEqual(c1_a["uncovered_after_receivables"], 22932.54)
+        self.assertAlmostEqual(c1_a["covered_pct"], round((5737.63 / 28670.17) * 100.0, 1))
+        self.assertLess(c1_a["covered_pct"], 100.0)
+        self.assertAlmostEqual(c2_a["carry_forward_net"], -22932.54)
+        self.assertAlmostEqual(c2_a["projected_balance"], round(-22932.54 + 28333.0 - (3543.08 + 12834.0), 2))
+        self.assertIn("Essential-Only", adv_a["daily_label"])
+        # Exact <30% utilization paydown check: 28713.25 - (0.30 * 42000 = 12600) = 16113.25
+        self.assertAlmostEqual(adv_a["util_paydown_for_30pct"], 16113.25)
+        self.assertIn("16,113.25", adv_a["util_text"])
+
+        # Case B: Toggle Papa & Lovepreet to 'confirmed' (Green) -> Confirmed = 13,440.00; Potential = 13,073.97
+        # Verify persistence across subsequent GET /api/people
+        self.assertEqual(self.client.patch(f"/api/people/{papa_id}", json={"receivable_status": "confirmed"}).status_code, 200)
+        self.assertEqual(self.client.patch(f"/api/people/{love_id}", json={"receivable_status": "confirmed"}).status_code, 200)
+        ppl = {p["id"]: p for p in self.client.get("/api/people").json()}
+        self.assertEqual(ppl[papa_id]["receivable_status"], "confirmed")
+        self.assertEqual(ppl[love_id]["receivable_status"], "confirmed")
+        self.assertEqual(ppl[anubhav_id]["receivable_status"], "potential")
+
+        an_b = self.client.get("/api/analytics?timeframe=this_month&as_of=2026-12-22").json()
+        c1_b = an_b["spend_capacity"]["waterfall"]["cycle1"]
+        c2_b = an_b["spend_capacity"]["waterfall"]["cycle2"]
+        adv_b = an_b["spend_capacity"]["waterfall"]["advisor"]
+        self.assertAlmostEqual(c1_b["confirmed_receivables"], 13440.0)
+        self.assertAlmostEqual(c1_b["potential_receivables"], 13073.97)
+        self.assertAlmostEqual(c1_b["confirmed_receivables"] + c1_b["potential_receivables"], 26513.97)
+        # Repayment capacity = 5737.63 + 13440.0 = 19177.63 < 28670.17 -> Uncovered deficit = 9492.54
+        self.assertEqual(c1_b["coverage_status"], "uncovered_deficit")
+        self.assertAlmostEqual(c1_b["receivables_needed_to_cover"], 13440.0)
+        self.assertAlmostEqual(c1_b["uncovered_after_receivables"], 9492.54)
+        self.assertAlmostEqual(c2_b["carry_forward_net"], -9492.54)
+        self.assertAlmostEqual(c2_b["projected_balance"], round(-9492.54 + 28333.0 - (3543.08 + 12834.0), 2))
+        self.assertIn("Lovepreet", adv_b["collect_text"])
+        self.assertIn("Papa", adv_b["collect_text"])
+
+        # Case C: Mark Anubhav 'confirmed' as well -> Confirmed = 26,513.97; Liquid + Confirmed = 32,251.60 >= 28,670.17 -> 'collect_confirmed'!
+        self.assertEqual(self.client.patch(f"/api/people/{anubhav_id}", json={"receivable_status": "confirmed"}).status_code, 200)
+        an_c = self.client.get("/api/analytics?timeframe=this_month&as_of=2026-12-22").json()
+        c1_c = an_c["spend_capacity"]["waterfall"]["cycle1"]
+        self.assertEqual(c1_c["coverage_status"], "collect_confirmed")
+        self.assertAlmostEqual(c1_c["cash_shortfall"], 22932.54)
+        self.assertAlmostEqual(c1_c["receivables_needed_to_cover"], 22932.54)
+        self.assertAlmostEqual(c1_c["uncovered_after_receivables"], 0.0)
+        self.assertAlmostEqual(c1_c["covered_pct"], 100.0)
+        self.assertAlmostEqual(c1_c["safe_to_spend"], round(32251.60 - 28670.17, 2))
+        # Toggle Anubhav back to 'potential' (Red) -> immediately reverts to Case B
+        self.assertEqual(self.client.patch(f"/api/people/{anubhav_id}", json={"receivable_status": "potential"}).status_code, 200)
+        an_b2 = self.client.get("/api/analytics?timeframe=this_month&as_of=2026-12-22").json()
+        self.assertAlmostEqual(an_b2["spend_capacity"]["waterfall"]["cycle1"]["uncovered_after_receivables"], 9492.54)
+        self._assert_accounting_conservation("after confirmed/potential receivable toggles and waterfall checks")
 
 
 if __name__ == "__main__":

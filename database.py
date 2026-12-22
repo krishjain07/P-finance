@@ -712,6 +712,7 @@ def _init_db_internal(db_path: str | Path | None = None) -> None:
             name TEXT NOT NULL UNIQUE,
             note TEXT NOT NULL DEFAULT '',
             is_archived INTEGER NOT NULL DEFAULT 0,
+            receivable_status TEXT NOT NULL DEFAULT 'potential',
             created_at TEXT NOT NULL
         )
         """,
@@ -1012,6 +1013,17 @@ def _init_db_internal(db_path: str | Path | None = None) -> None:
             re_cols = {r["name"] for r in conn.execute("PRAGMA table_info(reserve_entries)").fetchall()}
         if "wallet_id" not in re_cols:
             conn.execute("ALTER TABLE reserve_entries ADD COLUMN wallet_id INTEGER")
+        if is_pg:
+            ppl_cols = {
+                r["name"]
+                for r in conn.execute(
+                    "SELECT column_name AS name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'people'"
+                ).fetchall()
+            }
+        else:
+            ppl_cols = {r["name"] for r in conn.execute("PRAGMA table_info(people)").fetchall()}
+        if "receivable_status" not in ppl_cols:
+            conn.execute("ALTER TABLE people ADD COLUMN receivable_status TEXT NOT NULL DEFAULT 'potential'")
         _seed_defaults(conn)
 
 
@@ -1819,6 +1831,8 @@ def get_people(include_archived: bool = False, db_path: str | Path | None = None
         result = []
         for r in rows:
             bal = balances.get(r["id"], 0.0)
+            raw_status = str(r["receivable_status"] or "potential").strip().lower() if "receivable_status" in r.keys() else "potential"
+            rec_status = raw_status if raw_status in ("confirmed", "potential") else "potential"
             result.append(
                 {
                     "id": r["id"],
@@ -1826,6 +1840,7 @@ def get_people(include_archived: bool = False, db_path: str | Path | None = None
                     "note": r["note"],
                     "balance": bal,
                     "is_archived": bool(r["is_archived"]),
+                    "receivable_status": rec_status,
                 }
             )
         # Sort by largest open balance descending (abs), settled at bottom alphabetically
@@ -2228,8 +2243,16 @@ def get_analytics(
         holdings = _compute_investments(conn)
         all_wallet_rows = conn.execute("SELECT * FROM wallets ORDER BY sort_order ASC, id ASC").fetchall()
         wallet_name_map = {r["id"]: r["name"] for r in all_wallet_rows}
-        people_rows = conn.execute("SELECT id, name, is_archived FROM people ORDER BY name ASC").fetchall()
+        people_rows = conn.execute("SELECT id, name, is_archived, receivable_status FROM people ORDER BY name ASC").fetchall()
         people_name_map = {r["id"]: r["name"] for r in people_rows}
+        people_status_map = {
+            r["id"]: (
+                str(r["receivable_status"] or "potential").strip().lower()
+                if str(r["receivable_status"] or "potential").strip().lower() in ("confirmed", "potential")
+                else "potential"
+            )
+            for r in people_rows
+        }
 
         bank_cash_total = 0.0
         credit_card_net = 0.0
@@ -2276,6 +2299,10 @@ def get_analytics(
         )
 
         owed_to_me = round2(sum(v for v in people_balances.values() if v > 0))
+        confirmed_receivables = round2(
+            sum(v for pid, v in people_balances.items() if v > 0 and people_status_map.get(pid) == "confirmed")
+        )
+        potential_receivables = round2(max(0.0, owed_to_me - confirmed_receivables))
         i_owe = round2(sum(-v for v in people_balances.values() if v < 0))
         net_friend_dues = round2(owed_to_me - i_owe)
 
@@ -2322,18 +2349,27 @@ def get_analytics(
             else (100.0 if current_month_commitments > 0 else 0.0)
         )
 
-        # Cycle 1 — Current Obligations (Priority 1, Reserves strictly excluded)
+        # Cycle 1 — Current Obligations (Priority 1, Reserves & Potential Red receivables strictly excluded)
         cycle1_commitments = round2(billed_card_due + bills_due_now + i_owe)
-        cycle1_raw_net = round2(bank_cash_total - cycle1_commitments)
-        cycle1_safe_to_spend = round2(max(0.0, cycle1_raw_net))
-        cycle1_shortfall = round2(max(0.0, -cycle1_raw_net))
-        cycle1_receivables_to_collect = round2(min(owed_to_me, cycle1_shortfall))
-        cycle1_uncovered_shortfall = round2(max(0.0, cycle1_shortfall - owed_to_me))
-        cycle1_covered_pct = (
-            round(min(100.0, (bank_cash_total / cycle1_commitments) * 100.0), 1)
-            if cycle1_commitments > 0 and bank_cash_total > 0
-            else (100.0 if cycle1_commitments <= 0 else 0.0)
-        )
+        cycle1_repayment_capacity = round2(bank_cash_total + confirmed_receivables)
+        cycle1_cash_before_receivables = round2(bank_cash_total - cycle1_commitments)
+        cycle1_cash_shortfall = round2(max(0.0, cycle1_commitments - bank_cash_total))
+        cycle1_net_position = round2(cycle1_repayment_capacity - cycle1_commitments)
+        cycle1_safe_to_spend = round2(max(0.0, cycle1_net_position))
+        cycle1_uncovered_deficit = round2(max(0.0, -cycle1_net_position))
+        cycle1_receivables_to_collect = round2(min(confirmed_receivables, cycle1_cash_shortfall))
+        if bank_cash_total >= cycle1_commitments:
+            cycle1_coverage_status = "covered_by_cash"
+        elif cycle1_repayment_capacity >= cycle1_commitments:
+            cycle1_coverage_status = "collect_confirmed"
+        else:
+            cycle1_coverage_status = "uncovered_deficit"
+        if cycle1_commitments <= 0:
+            cycle1_covered_pct = 100.0
+        elif cycle1_repayment_capacity <= 0:
+            cycle1_covered_pct = 0.0
+        else:
+            cycle1_covered_pct = round(min(100.0, (cycle1_repayment_capacity / cycle1_commitments) * 100.0), 1)
         cycle1_daily_limit = round2(cycle1_safe_to_spend / days_remaining_month)
 
         # Fetch strictly operational Income & Expense rows (transfers, CC repayments, invest, reserve entries excluded)
@@ -2611,97 +2647,190 @@ def get_analytics(
             {"label": "Friend Receivables", "value": owed_to_me},
         ]
 
-        # Friends Exposure (computed before Smart Spend Advisor so collection priority names top receivables)
+        # Friends Exposure (split into Confirmed Green vs Potential Red before Smart Spend Advisor)
         open_friends = []
         for p in people_rows:
             bal = round2(people_balances.get(p["id"], 0.0))
             if abs(bal) >= 0.01:
-                open_friends.append({"id": p["id"], "name": p["name"], "balance": bal})
+                open_friends.append(
+                    {
+                        "id": p["id"],
+                        "name": p["name"],
+                        "balance": bal,
+                        "receivable_status": people_status_map.get(p["id"], "potential"),
+                    }
+                )
         open_friends.sort(key=lambda x: (-abs(x["balance"]), x["name"]))
-        top_receivables = [f for f in open_friends if f["balance"] > 0][:3]
+        confirmed_receivable_list = sorted(
+            [f for f in open_friends if f["balance"] > 0 and f["receivable_status"] == "confirmed"],
+            key=lambda x: (-x["balance"], x["name"]),
+        )
+        potential_receivable_list = sorted(
+            [f for f in open_friends if f["balance"] > 0 and f["receivable_status"] != "confirmed"],
+            key=lambda x: (-x["balance"], x["name"]),
+        )
+        top_confirmed_receivables = confirmed_receivable_list[:2]
 
-        # Cycle 2 — Next-Cycle Waterfall & Smart Spend Advisor
+        # Cycle 2 — Next-Cycle Waterfall & Habit-Based Smart Spend Advisor
+        # Carries forward Cycle 1 Net Position (Confirmed Green receivables included, Potential Red excluded)
         carry_forward_surplus = cycle1_safe_to_spend
-        carry_forward_deficit = cycle1_shortfall
-        carry_forward_net = cycle1_raw_net
+        carry_forward_deficit = cycle1_uncovered_deficit
+        carry_forward_net = cycle1_net_position
         cycle2_income = expected_income_this_month
         cycle2_commitments = round2(unbilled_card_amount + bills_upcoming)
         cycle2_pool_net = round2(carry_forward_net + cycle2_income)
         cycle2_projected_balance = round2(cycle2_pool_net - cycle2_commitments)
         cycle2_post_income_safe_daily = round2(max(0.0, cycle2_projected_balance) / days_remaining_month)
 
-        # Smart Spend Advisor recommendations (plain-English, backed by cash/income, never reserves)
-        if cycle1_safe_to_spend > 0:
-            adv_daily_text = f"₹{cycle1_daily_limit:,.2f}/day right now ({days_remaining_month}d left in cycle)."
-            adv_daily_tone = "emerald"
-        elif cycle2_projected_balance > 0:
-            adv_daily_text = f"₹0/day until Cycle 1 clears (post-salary buffer projects ₹{cycle2_projected_balance:,.2f})."
-            adv_daily_tone = "amber"
-        else:
-            adv_daily_text = "₹0/day — pause discretionary spend until dues & shortfall clear."
-            adv_daily_tone = "rose"
+        primary_cc_name = card_reminders[0]["name"] if card_reminders else "Axis Bank Credit Card"
+        healthy_util_cap = round2(total_credit_limit * 0.30) if total_credit_limit > 0 else 0.0
+        util_paydown_for_30pct = round2(max(0.0, credit_card_outstanding - healthy_util_cap)) if total_credit_limit > 0 else 0.0
+        top_green_names = ", ".join(f"{r['name']} (₹{r['balance']:,.0f})" for r in top_confirmed_receivables)
 
-        if credit_utilization_pct > 60 or cycle2_projected_balance < 0:
-            adv_pay_label = "Bank / Cash Only — Pause Card Swipes"
-            adv_pay_text = (
-                f"Card utilization is {credit_utilization_pct:.1f}% and unbilled + upcoming bills (₹{cycle2_commitments:,.2f}) "
-                f"stretch upcoming income. Pay via Bank/Cash."
-            )
-            adv_pay_tone = "rose"
-        elif credit_utilization_pct >= 30:
-            adv_pay_label = "Prefer Bank / UPI — Keep Card Light"
-            adv_pay_text = f"Utilization at {credit_utilization_pct:.1f}%. Use Bank/Cash for everyday expenses to keep utilization under 30%."
-            adv_pay_tone = "amber"
-        elif cycle1_shortfall > 0:
-            adv_pay_label = "Preserve Cash for Cycle 1 Bills"
-            adv_pay_text = f"Hold liquid cash (₹{bank_cash_total:,.2f}) for current billed dues before discretionary spending."
-            adv_pay_tone = "amber"
+        # 1. Liquidity & Bill-Payment Routing (Credit card APR avalanche first)
+        if billed_card_due > 0:
+            if cycle1_cash_shortfall <= 0:
+                adv_pay_label = "Bank / Cash Routing — Clear Card First"
+                adv_pay_text = (
+                    f"Use ₹{billed_card_due:,.2f} from Bank/Cash (₹{bank_cash_total:,.2f} ready) to clear {primary_cc_name} "
+                    f"billed due first — avoiding 36%–42% APR interest charges and late fees."
+                )
+                adv_pay_tone = "emerald"
+            elif cycle1_uncovered_deficit <= 0:
+                adv_pay_label = "Cash + Confirmed Ask -> Clear Card"
+                adv_pay_text = (
+                    f"Use ₹{bank_cash_total:,.2f} from Bank/Cash + collect ₹{cycle1_cash_shortfall:,.2f} from {top_green_names} "
+                    f"to clear {primary_cc_name} billed due (₹{billed_card_due:,.2f}) first, avoiding 36%–42% APR charges."
+                )
+                adv_pay_tone = "amber"
+            else:
+                green_part = f" + ₹{confirmed_receivables:,.2f} Confirmed ({top_green_names})" if confirmed_receivables > 0 else ""
+                adv_pay_label = "Prioritize Billed Card Over Extras"
+                adv_pay_text = (
+                    f"Route ₹{bank_cash_total:,.2f} Bank/Cash{green_part} toward {primary_cc_name} billed due (₹{billed_card_due:,.2f}) first "
+                    f"(avoids 36%–42% APR); ₹{cycle1_uncovered_deficit:,.2f} uncovered deficit must come from next salary or expense cuts."
+                )
+                adv_pay_tone = "rose"
+        elif cycle1_cash_shortfall > 0:
+            adv_pay_label = "Fund Current Bills & Payables First"
+            if cycle1_uncovered_deficit <= 0:
+                adv_pay_text = (
+                    f"Pay current due bills & payables (₹{cycle1_commitments:,.2f}) using ₹{bank_cash_total:,.2f} Bank/Cash + "
+                    f"₹{cycle1_cash_shortfall:,.2f} collected from {top_green_names}."
+                )
+                adv_pay_tone = "amber"
+            else:
+                adv_pay_text = (
+                    f"Cycle 1 dues (₹{cycle1_commitments:,.2f}) leave an uncovered deficit of ₹{cycle1_uncovered_deficit:,.2f}; "
+                    f"route liquid cash to fixed bills only and hold Reserves untouched."
+                )
+                adv_pay_tone = "rose"
         else:
-            adv_pay_label = "Pay From Bank / Cash Safely"
-            adv_pay_text = f"Liquid cash covers current dues with ₹{cycle1_safe_to_spend:,.2f} free buffer; credit card utilization healthy at {credit_utilization_pct:.1f}%."
+            adv_pay_label = "Liquidity Ready for All Dues"
+            adv_pay_text = (
+                f"Bank/Cash (₹{bank_cash_total:,.2f}) covers all current commitments cleanly with +₹{cycle1_cash_before_receivables:,.2f} cash buffer."
+            )
             adv_pay_tone = "emerald"
 
-        if cycle1_shortfall > 0 and owed_to_me > 0:
-            rec_names = ", ".join(f"{r['name']} (₹{r['balance']:,.0f})" for r in top_receivables)
-            if owed_to_me >= cycle1_shortfall:
-                adv_collect_text = f"Collect ₹{cycle1_receivables_to_collect:,.2f} from {rec_names} to close your ₹{cycle1_shortfall:,.2f} Cycle 1 shortfall."
-            else:
-                adv_collect_text = f"Collect all ₹{owed_to_me:,.2f} ({rec_names}); ₹{cycle1_uncovered_shortfall:,.2f} gap still needs salary."
-            adv_collect_tone = "rose"
-        elif owed_to_me > 0:
-            rec_names = ", ".join(f"{r['name']} (₹{r['balance']:,.0f})" for r in top_receivables)
-            adv_collect_text = f"Current dues covered. Collect ₹{owed_to_me:,.2f} owed by {rec_names} to strengthen your buffer."
-            adv_collect_tone = "cyan"
+        # 2. Credit Card Utilization Discipline (<30% Rule)
+        if total_credit_limit > 0 and credit_utilization_pct > 30:
+            adv_util_label = f"Cut Utilization Under 30% ({credit_utilization_pct:.1f}%)"
+            adv_util_tone = "rose" if credit_utilization_pct > 60 else "amber"
+            adv_util_text = (
+                f"Pay ₹{util_paydown_for_30pct:,.2f} on {primary_cc_name} to drop below 30% (₹{healthy_util_cap:,.2f} cap). "
+                f"Pause new card swipes and route daily spends via Debit/UPI until billed due clears."
+            )
+        elif total_credit_limit > 0:
+            adv_util_label = f"Utilization Healthy ({credit_utilization_pct:.1f}%)"
+            adv_util_tone = "emerald"
+            adv_util_text = (
+                f"Below the 30% threshold (₹{healthy_util_cap:,.2f} cap). Pay card bills in full monthly to keep interest at ₹0."
+            )
         else:
-            adv_collect_text = "No pending friend receivables to collect."
-            adv_collect_tone = "emerald"
+            adv_util_label = "Credit Discipline"
+            adv_util_tone = "emerald"
+            adv_util_text = "No credit limit utilization active; route everyday purchases through Debit/UPI."
 
-        if cycle2_projected_balance >= 0:
-            adv_unbilled_text = (
-                f"Upcoming income (₹{cycle2_income:,.2f}) + carry-forward clears Unbilled CC (₹{unbilled_card_amount:,.2f}) & "
-                f"Next Bills (₹{bills_upcoming:,.2f}) with +₹{cycle2_projected_balance:,.2f} surplus."
+        # 3. Receivable Collection Playbook
+        if cycle1_cash_shortfall > 0 and confirmed_receivables > 0:
+            red_note = f" Never budget Potential (Red) ₹{potential_receivables:,.2f} for fixed bills." if potential_receivables > 0 else ""
+            adv_collect_label = "Collect Confirmed First"
+            adv_collect_tone = "amber" if cycle1_uncovered_deficit <= 0 else "rose"
+            adv_collect_text = (
+                f"Ask {top_green_names} first to collect ₹{cycle1_receivables_to_collect:,.2f} (Confirmed) against your "
+                f"₹{cycle1_cash_shortfall:,.2f} cash gap.{red_note}"
             )
-            adv_unbilled_tone = "emerald"
+        elif cycle1_cash_shortfall > 0 and potential_receivables > 0:
+            adv_collect_label = "Do Not Rely on Potential Dues"
+            adv_collect_tone = "rose"
+            adv_collect_text = (
+                f"₹{cycle1_cash_shortfall:,.2f} cash gap with ₹0.00 Confirmed receivables. Do not budget ₹{potential_receivables:,.2f} "
+                f"Potential (Red) receivables for fixed bills — only mark reliable repayments Green."
+            )
+        elif confirmed_receivables > 0 or potential_receivables > 0:
+            parts = []
+            if confirmed_receivables > 0:
+                parts.append(f"Confirmed ask: {top_green_names} (₹{confirmed_receivables:,.2f} total)")
+            if potential_receivables > 0:
+                parts.append(f"keep ₹{potential_receivables:,.2f} Potential (Red) off bill budgets")
+            adv_collect_label = "Receivable Discipline"
+            adv_collect_tone = "cyan" if potential_receivables == 0 else "amber"
+            adv_collect_text = f"Cash covers Cycle 1 dues. {'; '.join(parts)}."
         else:
-            adv_unbilled_text = (
-                f"Projected deficit of -₹{abs(cycle2_projected_balance):,.2f} after Unbilled CC (₹{unbilled_card_amount:,.2f}) & "
-                f"Next Bills (₹{bills_upcoming:,.2f}); collect receivables or trim spend."
+            adv_collect_label = "Receivables Settled"
+            adv_collect_tone = "emerald"
+            adv_collect_text = "No open friend receivables pending collection."
+
+        # 4. Income-Backed Daily Spending Guardrail
+        if cycle2_projected_balance < 0:
+            adv_daily_label = "Essential-Only Spend Mode"
+            adv_daily_tone = "rose"
+            adv_daily_text = (
+                f"Cycle 2 projects -₹{abs(cycle2_projected_balance):,.2f} after Unbilled CC (₹{unbilled_card_amount:,.2f}) & "
+                f"Next Bills (₹{bills_upcoming:,.2f}). Hold discretionary spend at ₹0/day until salary credits and billed dues clear."
             )
-            adv_unbilled_tone = "rose"
+        elif cycle1_uncovered_deficit > 0:
+            adv_daily_label = "Essential-Only Until Salary"
+            adv_daily_tone = "amber"
+            adv_daily_text = (
+                f"Cycle 1 carries -₹{cycle1_uncovered_deficit:,.2f} deficit now; post-salary surplus (₹{cycle2_projected_balance:,.2f}) "
+                f"resets safe cap to ₹{cycle2_post_income_safe_daily:,.2f}/day. Never tap Reserves."
+            )
+        else:
+            safe_surplus_pool = round2(min(cycle1_safe_to_spend, cycle2_projected_balance))
+            income_backed_daily = round2(max(0.0, safe_surplus_pool) / days_remaining_month)
+            adv_daily_label = "Income-Backed Daily Cap"
+            adv_daily_tone = "amber" if cycle1_cash_shortfall > 0 else "emerald"
+            prefix = f"Once ₹{cycle1_cash_shortfall:,.2f} Confirmed is collected, " if cycle1_cash_shortfall > 0 else ""
+            adv_daily_text = (
+                f"{prefix}cap spend at ₹{income_backed_daily:,.2f}/day ({days_remaining_month}d left), preserving +₹{cycle2_projected_balance:,.2f} "
+                f"after Unbilled CC & Next Bills."
+            )
+
+        adv_unbilled_text = (
+            f"Projected post-bill balance: {'+' if cycle2_projected_balance >= 0 else '-'}₹{abs(cycle2_projected_balance):,.2f}."
+        )
+        adv_unbilled_tone = "emerald" if cycle2_projected_balance >= 0 else "rose"
 
         waterfall_payload = {
             "cycle1": {
                 "current_liquid_cash": bank_cash_total,
+                "confirmed_receivables": confirmed_receivables,
+                "potential_receivables": potential_receivables,
                 "collectible_receivables": owed_to_me,
+                "repayment_capacity": cycle1_repayment_capacity,
                 "cc_billed_due": billed_card_due,
                 "current_due_bills": bills_due_now,
                 "friend_payables": i_owe,
                 "total_commitments": cycle1_commitments,
-                "raw_net": cycle1_raw_net,
+                "cash_before_receivables": cycle1_cash_before_receivables,
+                "raw_net": cycle1_net_position,
                 "safe_to_spend": cycle1_safe_to_spend,
-                "shortfall": cycle1_shortfall,
+                "cash_shortfall": cycle1_cash_shortfall,
+                "shortfall": cycle1_cash_shortfall,
                 "receivables_needed_to_cover": cycle1_receivables_to_collect,
-                "uncovered_after_receivables": cycle1_uncovered_shortfall,
+                "uncovered_after_receivables": cycle1_uncovered_deficit,
+                "coverage_status": cycle1_coverage_status,
                 "covered_pct": cycle1_covered_pct,
                 "daily_safe_limit": cycle1_daily_limit,
             },
@@ -2717,12 +2846,20 @@ def get_analytics(
                 "post_income_daily_limit": cycle2_post_income_safe_daily,
             },
             "advisor": {
-                "daily_limit": cycle1_daily_limit,
+                "daily_limit": round2(max(0.0, min(cycle1_safe_to_spend, cycle2_projected_balance)) / days_remaining_month)
+                if cycle1_uncovered_deficit <= 0 and cycle2_projected_balance > 0
+                else 0.0,
+                "daily_label": adv_daily_label,
                 "daily_text": adv_daily_text,
                 "daily_tone": adv_daily_tone,
                 "pay_label": adv_pay_label,
                 "pay_text": adv_pay_text,
                 "pay_tone": adv_pay_tone,
+                "util_label": adv_util_label,
+                "util_text": adv_util_text,
+                "util_tone": adv_util_tone,
+                "util_paydown_for_30pct": util_paydown_for_30pct,
+                "collect_label": adv_collect_label,
                 "collect_text": adv_collect_text,
                 "collect_tone": adv_collect_tone,
                 "unbilled_text": adv_unbilled_text,
@@ -2914,6 +3051,8 @@ def get_analytics(
             },
             "friends_exposure": {
                 "owed_to_me": owed_to_me,
+                "confirmed_receivables": confirmed_receivables,
+                "potential_receivables": potential_receivables,
                 "i_owe": i_owe,
                 "net_position": net_friend_dues,
                 "open_balances": open_friends[:8],
@@ -3693,6 +3832,7 @@ def update_person(
     name: str | None = None,
     note: str | None = None,
     is_archived: bool | None = None,
+    receivable_status: str | None = None,
     db_path: str | Path | None = None,
 ) -> dict[str, Any]:
     with atomic_tx(db_path) as conn:
@@ -3704,6 +3844,16 @@ def update_person(
             raise ValueError("Person name cannot be empty")
         new_note = note.strip() if note is not None else row["note"]
         new_arch = (1 if is_archived else 0) if is_archived is not None else row["is_archived"]
+        cur_status = str(row["receivable_status"] or "potential").strip().lower() if "receivable_status" in row.keys() else "potential"
+        if cur_status not in ("confirmed", "potential"):
+            cur_status = "potential"
+        if receivable_status is not None:
+            cand = str(receivable_status).strip().lower()
+            if cand not in ("confirmed", "potential"):
+                raise ValueError("receivable_status must be 'confirmed' or 'potential'")
+            new_status = cand
+        else:
+            new_status = cur_status
         if new_arch == 1 and row["is_archived"] == 0:
             cur_bal = _compute_people_balances(conn).get(person_id, 0.0)
             if abs(cur_bal) >= 0.01:
@@ -3711,8 +3861,8 @@ def update_person(
                     f"Cannot archive '{new_name}' with open balance (₹{cur_bal:.2f}). Settle up to ₹0.00 first."
                 )
         conn.execute(
-            "UPDATE people SET name = ?, note = ?, is_archived = ? WHERE id = ?",
-            (new_name, new_note, new_arch, person_id),
+            "UPDATE people SET name = ?, note = ?, is_archived = ?, receivable_status = ? WHERE id = ?",
+            (new_name, new_note, new_arch, new_status, person_id),
         )
     return next(p for p in get_people(include_archived=True, db_path=db_path) if p["id"] == person_id)
 

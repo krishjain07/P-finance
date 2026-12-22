@@ -2157,19 +2157,38 @@
       const valCls = isReceivable ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]';
       const quickBtnCls = isReceivable ? 'glass-btn-emerald' : 'glass-btn-rose';
       const quickLabel = isReceivable ? 'Settle' : 'Pay';
+      const recStatus = (p.receivable_status || 'potential') === 'confirmed' ? 'confirmed' : 'potential';
+      const statusControls = isReceivable ? `
+        <div class="flex items-center gap-1.5 mt-1.5" role="group" aria-label="Receivable certainty for ${esc(p.name)}">
+          <button type="button" data-set-receivable-status="confirmed" data-person-id="${p.id}"
+            title="Will be received as and when asked (counted for Cycle 1 bills)"
+            style="${recStatus === 'confirmed' ? 'background: rgba(16, 185, 129, 0.22); border: 1px solid #10B981; color: #10B981;' : ''}"
+            class="px-2 py-0.5 rounded-lg text-[10px] font-semibold inline-flex items-center gap-1 transition ${recStatus === 'confirmed' ? '' : 'bg-slate-900/[0.04] dark:bg-white/[0.04] border border-slate-900/10 dark:border-white/10 text-slate-500 dark:text-[#94A3B8] hover:text-emerald-600 dark:hover:text-[#10B981]'}">
+            <span class="w-1.5 h-1.5 rounded-full ${recStatus === 'confirmed' ? 'bg-[#10B981]' : 'bg-slate-400 dark:bg-slate-500'}"></span>
+            <span>Confirmed</span>
+          </button>
+          <button type="button" data-set-receivable-status="potential" data-person-id="${p.id}"
+            title="Potential receivable — excluded from Cycle 1 bill coverage"
+            style="${recStatus === 'potential' ? 'background: rgba(244, 63, 94, 0.22); border: 1px solid #F43F5E; color: #F43F5E;' : ''}"
+            class="px-2 py-0.5 rounded-lg text-[10px] font-semibold inline-flex items-center gap-1 transition ${recStatus === 'potential' ? '' : 'bg-slate-900/[0.04] dark:bg-white/[0.04] border border-slate-900/10 dark:border-white/10 text-slate-500 dark:text-[#94A3B8] hover:text-rose-600 dark:hover:text-[#F43F5E]'}">
+            <span class="w-1.5 h-1.5 rounded-full ${recStatus === 'potential' ? 'bg-[#F43F5E]' : 'bg-slate-400 dark:bg-slate-500'}"></span>
+            <span>Potential</span>
+          </button>
+        </div>` : '';
       return `
         <div data-person-id="${p.id}" role="button" tabindex="0"
           class="person-card glass-subcard cursor-pointer rounded-xl p-3 ${borderAccent} hover:border-[#38BDF8]/50 transition flex items-center justify-between gap-3">
-          <div class="flex items-center gap-3 min-w-0">
-            <div class="w-9 h-9 rounded-full ${avatarCls} flex items-center justify-center font-bold text-xs shrink-0">${initial}</div>
+          <div class="flex items-start gap-3 min-w-0">
+            <div class="w-9 h-9 rounded-full ${avatarCls} flex items-center justify-center font-bold text-xs shrink-0 mt-0.5">${initial}</div>
             <div class="min-w-0">
               <div class="font-bold text-sm truncate">${esc(p.name)}</div>
               <div class="text-[11px] text-slate-400 dark:text-[#94A3B8]">Tap for ledger →</div>
+              ${statusControls}
             </div>
           </div>
           <div class="flex items-center gap-2.5 shrink-0">
             <div class="text-right">
-              <div class="text-sm sm:text-base font-bold">${moneySpan(p.balance, valCls, true)}</div>
+              <div class="text-sm sm:text-base font-bold tabular-nums">${moneySpan(p.balance, valCls, true)}</div>
             </div>
             <button type="button" data-quick-settle="${p.id}" class="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold ${quickBtnCls} transition">
               ${quickLabel}
@@ -2229,6 +2248,32 @@
   });
 
   document.addEventListener('click', async (e) => {
+    const recToggle = e.target.closest('[data-set-receivable-status]');
+    if (recToggle) {
+      e.stopPropagation();
+      const pid = Number(recToggle.dataset.personId);
+      const nextStatus = recToggle.dataset.setReceivableStatus === 'confirmed' ? 'confirmed' : 'potential';
+      const person = state.people.find((p) => p.id === pid);
+      if (!person || (person.receivable_status || 'potential') === nextStatus) return;
+      const prevStatus = person.receivable_status || 'potential';
+      person.receivable_status = nextStatus;
+      renderPeopleScreen();
+      try {
+        await api(`/api/people/${pid}`, { method: 'PATCH', body: { receivable_status: nextStatus } });
+        state.analyticsCache = {};
+        await refreshAll();
+        if (state.currentScreen === 'analytics') {
+          await loadAnalyticsScreen(state.analyticsTimeframe, { force: true });
+        }
+        showToast(`${person.name} marked as ${nextStatus === 'confirmed' ? 'Confirmed' : 'Potential'}`);
+      } catch (err) {
+        person.receivable_status = prevStatus;
+        renderPeopleScreen();
+        showToast(err.message, 'error');
+      }
+      return;
+    }
+
     const settleQuick = e.target.closest('[data-quick-settle]');
     if (settleQuick) {
       e.stopPropagation();
@@ -4424,31 +4469,81 @@
     const invCost = round2(kpis.total_investment_cost || 0);
     const invPnl = round2(invVal - invCost);
     const openFr = people.filter((p) => Math.abs(Number(p.balance || 0)) >= 0.01).sort((a, b) => Math.abs(b.balance) - Math.abs(a.balance)).slice(0, 8);
+    const confirmedRec = round2(people.filter((p) => Number(p.balance || 0) > 0 && (p.receivable_status || 'potential') === 'confirmed').reduce((s, p) => s + Number(p.balance || 0), 0));
+    const potentialRec = round2(Math.max(0, owedToMe - confirmedRec));
     const wdLabels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
     const c1Commit = round2(ccBilled + billsDue + iOwe);
-    const c1Raw = round2(bankCash - c1Commit);
+    const c1RepayCap = round2(bankCash + confirmedRec);
+    const c1CashBefore = round2(bankCash - c1Commit);
+    const c1CashShort = round2(Math.max(0, c1Commit - bankCash));
+    const c1Raw = round2(c1RepayCap - c1Commit);
     const c1Safe = round2(Math.max(0, c1Raw));
-    const c1Short = round2(Math.max(0, -c1Raw));
-    const c1RecNeed = round2(Math.min(owedToMe, c1Short));
-    const c1Uncov = round2(Math.max(0, c1Short - owedToMe));
-    const c1CovPct = c1Commit > 0 && bankCash > 0 ? Math.round(Math.min(100, (bankCash / c1Commit) * 100) * 10) / 10 : (c1Commit <= 0 ? 100 : 0);
+    const c1Uncov = round2(Math.max(0, -c1Raw));
+    const c1RecNeed = round2(Math.min(confirmedRec, c1CashShort));
+    const c1CovStatus = bankCash >= c1Commit ? 'covered_by_cash' : (c1RepayCap >= c1Commit ? 'collect_confirmed' : 'uncovered_deficit');
+    const c1CovPct = c1Commit <= 0 ? 100 : (c1RepayCap <= 0 ? 0 : Math.round(Math.min(100, (c1RepayCap / c1Commit) * 100) * 10) / 10);
     const c1Daily = round2(c1Safe / daysRem);
     const c2Commit = round2(ccUnbilled + billsUp);
     const c2Proj = round2(c1Raw - c2Commit);
     const utilPct = totalLimit > 0 ? Math.round((ccOutstanding / totalLimit) * 1000) / 10 : 0;
+    const healthyCap = totalLimit > 0 ? round2(totalLimit * 0.30) : 0;
+    const utilPaydown = totalLimit > 0 ? round2(Math.max(0, ccOutstanding - healthyCap)) : 0;
     const waterfall = {
-      cycle1: { current_liquid_cash: bankCash, collectible_receivables: owedToMe, cc_billed_due: ccBilled, current_due_bills: billsDue, friend_payables: iOwe, total_commitments: c1Commit, raw_net: c1Raw, safe_to_spend: c1Safe, shortfall: c1Short, receivables_needed_to_cover: c1RecNeed, uncovered_after_receivables: c1Uncov, covered_pct: c1CovPct, daily_safe_limit: c1Daily },
-      cycle2: { carry_forward_surplus: c1Safe, carry_forward_deficit: c1Short, carry_forward_net: c1Raw, upcoming_recurring_income: 0, cc_unbilled_amount: ccUnbilled, next_cycle_bills: billsUp, total_commitments: c2Commit, projected_balance: c2Proj, post_income_daily_limit: round2(Math.max(0, c2Proj) / daysRem) },
+      cycle1: {
+        current_liquid_cash: bankCash,
+        confirmed_receivables: confirmedRec,
+        potential_receivables: potentialRec,
+        collectible_receivables: owedToMe,
+        repayment_capacity: c1RepayCap,
+        cc_billed_due: ccBilled,
+        current_due_bills: billsDue,
+        friend_payables: iOwe,
+        total_commitments: c1Commit,
+        cash_before_receivables: c1CashBefore,
+        raw_net: c1Raw,
+        safe_to_spend: c1Safe,
+        cash_shortfall: c1CashShort,
+        shortfall: c1CashShort,
+        receivables_needed_to_cover: c1RecNeed,
+        uncovered_after_receivables: c1Uncov,
+        coverage_status: c1CovStatus,
+        covered_pct: c1CovPct,
+        daily_safe_limit: c1Daily,
+      },
+      cycle2: {
+        carry_forward_surplus: c1Safe,
+        carry_forward_deficit: c1Uncov,
+        carry_forward_net: c1Raw,
+        upcoming_recurring_income: 0,
+        cc_unbilled_amount: ccUnbilled,
+        next_cycle_bills: billsUp,
+        total_commitments: c2Commit,
+        projected_balance: c2Proj,
+        post_income_daily_limit: round2(Math.max(0, c2Proj) / daysRem),
+      },
       advisor: {
-        daily_limit: c1Daily,
-        daily_text: c1Safe > 0 ? `${fmtINR(c1Daily)}/day right now (${daysRem}d left in cycle).` : '₹0/day until Cycle 1 dues clear.',
-        daily_tone: c1Safe > 0 ? 'emerald' : 'rose',
-        pay_label: utilPct > 60 ? 'Bank / Cash Only — Pause Card Swipes' : (c1Safe > 0 ? 'Pay From Bank / Cash Safely' : 'Preserve Cash for Cycle 1 Bills'),
-        pay_text: utilPct > 60 ? `Card utilization is ${utilPct.toFixed(1)}%. Avoid new card swipes.` : 'Keep Savings & Reserves locked; pay from Bank / Cash.',
-        pay_tone: utilPct > 60 ? 'rose' : (c1Safe > 0 ? 'emerald' : 'amber'),
-        collect_text: c1Short > 0 && owedToMe > 0 ? `Collect ${fmtINR(c1RecNeed)} from friends to cover current shortfall.` : (owedToMe > 0 ? `Collect ${fmtINR(owedToMe)} pending from friends.` : 'No pending friend receivables.'),
-        collect_tone: c1Short > 0 && owedToMe > 0 ? 'rose' : 'emerald',
-        unbilled_text: c2Proj >= 0 ? `Post-bill balance projects +${fmtINR(c2Proj)} surplus.` : `Projected deficit of -${fmtINR(Math.abs(c2Proj))} after Unbilled CC & Next Bills.`,
+        daily_limit: c1Uncov <= 0 && c2Proj > 0 ? round2(Math.min(c1Safe, c2Proj) / daysRem) : 0,
+        daily_label: c2Proj < 0 ? 'Essential-Only Spend Mode' : (c1Uncov > 0 ? 'Essential-Only Until Salary' : 'Income-Backed Daily Cap'),
+        daily_text: c2Proj < 0
+          ? `Cycle 2 projects -${fmtINR(Math.abs(c2Proj))} after Unbilled CC & Next Bills. Hold discretionary spend at ₹0/day until dues clear.`
+          : `${fmtINR(round2(Math.max(0, Math.min(c1Safe, c2Proj)) / daysRem))}/day (${daysRem}d left), preserving +${fmtINR(c2Proj)} post-bill buffer.`,
+        daily_tone: c2Proj < 0 ? 'rose' : (c1CashShort > 0 ? 'amber' : 'emerald'),
+        pay_label: c1CashShort <= 0 ? 'Bank / Cash Routing — Clear Card First' : (c1Uncov <= 0 ? 'Cash + Confirmed Ask -> Clear Card' : 'Prioritize Billed Card Over Extras'),
+        pay_text: ccBilled > 0
+          ? `Route liquid cash toward Credit Card billed due (${fmtINR(ccBilled)}) first to avoid 36%–42% APR charges and late fees.`
+          : 'Keep Savings & Reserves locked; fund fixed dues from Bank / Cash.',
+        pay_tone: c1CashShort <= 0 ? 'emerald' : (c1Uncov <= 0 ? 'amber' : 'rose'),
+        util_label: utilPct > 30 ? `Cut Utilization Under 30% (${utilPct.toFixed(1)}%)` : `Utilization Healthy (${utilPct.toFixed(1)}%)`,
+        util_text: utilPct > 30
+          ? `Pay ${fmtINR(utilPaydown)} to drop card utilization under 30% (${fmtINR(healthyCap)} cap); pause new card swipes.`
+          : 'Card utilization is below the 30% guideline.',
+        util_tone: utilPct > 60 ? 'rose' : (utilPct > 30 ? 'amber' : 'emerald'),
+        collect_label: c1CashShort > 0 && confirmedRec > 0 ? 'Collect Confirmed First' : 'Receivable Playbook',
+        collect_text: c1CashShort > 0 && confirmedRec > 0
+          ? `Collect ${fmtINR(c1RecNeed)} from Confirmed (Green) contacts first. Never budget Potential (Red) ${fmtINR(potentialRec)} for bills.`
+          : (potentialRec > 0 ? `Keep Potential (Red) ${fmtINR(potentialRec)} off fixed bill budgets.` : 'No pending friend receivables.'),
+        collect_tone: c1CashShort > 0 ? 'rose' : (potentialRec > 0 ? 'amber' : 'emerald'),
+        unbilled_text: c2Proj >= 0 ? `Post-bill balance projects +${fmtINR(c2Proj)}.` : `Projected deficit of -${fmtINR(Math.abs(c2Proj))}.`,
         unbilled_tone: c2Proj >= 0 ? 'emerald' : 'rose',
       },
     };
@@ -4471,7 +4566,7 @@
       top_expenses: topEx.slice(0, 5),
       spending_rhythm: { by_weekday: wdLabels.map((l, i) => ({ label: l, amount: round2(wd[i]) })), by_month_day: md.map((amt, i) => ({ day: i + 1, label: String(i + 1), amount: round2(amt) })) },
       portfolio: { wealth_allocation: [{ label: 'Bank & Cash', value: round2(Math.max(0, bankCash)) }, { label: 'Silver', value: byType[0].current_value }, { label: 'MF & Stocks', value: round2(byType[1].current_value + byType[2].current_value) }, { label: 'Friend Receivables', value: owedToMe }], by_asset_type: byType, holdings },
-      friends_exposure: { owed_to_me: owedToMe, i_owe: iOwe, net_position: round2(owedToMe - iOwe), open_balances: openFr, open_count: openFr.length },
+      friends_exposure: { owed_to_me: owedToMe, confirmed_receivables: confirmedRec, potential_receivables: potentialRec, i_owe: iOwe, net_position: round2(owedToMe - iOwe), open_balances: openFr, open_count: openFr.length },
       reserves_snapshot: { total_reserved: round2(resvSum.total_reserved || 0), total_target: round2(resvSum.total_target || 0), overall_pct: Number(resvSum.overall_pct || 0), goal_count: Number(resvSum.goal_count || 0), excluded_note: 'Excluded from Net Worth, Income/Expense sums & Spend Capacity.' },
       insights,
     };
@@ -4769,38 +4864,93 @@
     // Module A: Two-Cycle Cash Flow Waterfall & Smart Spend Advisor
     const sc = d.spend_capacity || {};
     const wf = sc.waterfall || {};
-    const c1 = wf.cycle1 || {
-      current_liquid_cash: Number(sc.available_liquid_cash || 0),
-      collectible_receivables: Number(d.friends_exposure?.owed_to_me || 0),
-      cc_billed_due: Number(sc.cc_billed_due || 0),
-      current_due_bills: Number(sc.bills_due_now || 0),
-      friend_payables: Number(sc.friend_payables || 0),
-      total_commitments: Number(sc.cc_billed_due || 0) + Number(sc.bills_due_now || 0) + Number(sc.friend_payables || 0),
-      raw_net: Number(sc.available_liquid_cash || 0) - (Number(sc.cc_billed_due || 0) + Number(sc.bills_due_now || 0) + Number(sc.friend_payables || 0)),
-      safe_to_spend: Math.max(0, Number(sc.available_liquid_cash || 0) - (Number(sc.cc_billed_due || 0) + Number(sc.bills_due_now || 0) + Number(sc.friend_payables || 0))),
-      shortfall: Math.max(0, (Number(sc.cc_billed_due || 0) + Number(sc.bills_due_now || 0) + Number(sc.friend_payables || 0)) - Number(sc.available_liquid_cash || 0)),
-      receivables_needed_to_cover: 0,
-      covered_pct: 100,
-      daily_safe_limit: Number(sc.daily_spend_allowance || 0),
+    const rawC1 = wf.cycle1 || {};
+    const fbCash = Number(sc.available_liquid_cash || 0);
+    const fbCommit = Number(sc.cc_billed_due || 0) + Number(sc.bills_due_now || 0) + Number(sc.friend_payables || 0);
+    const fbConfirmed = Number(rawC1.confirmed_receivables ?? d.friends_exposure?.confirmed_receivables ?? 0);
+    const fbPotential = Number(rawC1.potential_receivables ?? d.friends_exposure?.potential_receivables ?? Math.max(0, Number(d.friends_exposure?.owed_to_me || 0) - fbConfirmed));
+    const fbRepayCap = round2(fbCash + fbConfirmed);
+    const fbCashShort = round2(Math.max(0, fbCommit - fbCash));
+    const fbNetPos = round2(fbRepayCap - fbCommit);
+    const fbUncov = round2(Math.max(0, -fbNetPos));
+    const c1 = {
+      current_liquid_cash: Number(rawC1.current_liquid_cash ?? fbCash),
+      confirmed_receivables: fbConfirmed,
+      potential_receivables: fbPotential,
+      collectible_receivables: Number(rawC1.collectible_receivables ?? d.friends_exposure?.owed_to_me ?? 0),
+      repayment_capacity: Number(rawC1.repayment_capacity ?? fbRepayCap),
+      cc_billed_due: Number(rawC1.cc_billed_due ?? sc.cc_billed_due ?? 0),
+      current_due_bills: Number(rawC1.current_due_bills ?? sc.bills_due_now ?? 0),
+      friend_payables: Number(rawC1.friend_payables ?? sc.friend_payables ?? 0),
+      total_commitments: Number(rawC1.total_commitments ?? fbCommit),
+      cash_before_receivables: Number(rawC1.cash_before_receivables ?? round2(fbCash - fbCommit)),
+      raw_net: Number(rawC1.raw_net ?? fbNetPos),
+      safe_to_spend: Number(rawC1.safe_to_spend ?? Math.max(0, fbNetPos)),
+      cash_shortfall: Number(rawC1.cash_shortfall ?? rawC1.shortfall ?? fbCashShort),
+      shortfall: Number(rawC1.cash_shortfall ?? rawC1.shortfall ?? fbCashShort),
+      receivables_needed_to_cover: Number(rawC1.receivables_needed_to_cover ?? round2(Math.min(fbConfirmed, fbCashShort))),
+      uncovered_after_receivables: Number(rawC1.uncovered_after_receivables ?? fbUncov),
+      coverage_status: rawC1.coverage_status || (fbCash >= fbCommit ? 'covered_by_cash' : (fbRepayCap >= fbCommit ? 'collect_confirmed' : 'uncovered_deficit')),
+      covered_pct: Number(
+        rawC1.covered_pct !== undefined
+          ? rawC1.covered_pct
+          : (fbCommit <= 0 ? 100 : (fbRepayCap <= 0 ? 0 : Math.min(100, Math.round((fbRepayCap / fbCommit) * 1000) / 10)))
+      ),
+      daily_safe_limit: Number(rawC1.daily_safe_limit ?? sc.daily_spend_allowance ?? 0),
     };
-    const c2 = wf.cycle2 || {
-      carry_forward_surplus: Number(c1.safe_to_spend || 0),
-      carry_forward_deficit: Number(c1.shortfall || 0),
-      carry_forward_net: Number(c1.raw_net || 0),
-      upcoming_recurring_income: Number(sc.expected_income_this_month || 0),
-      cc_unbilled_amount: Number(sc.cc_unbilled_amount || 0),
-      next_cycle_bills: Number(sc.bills_upcoming || 0),
-      total_commitments: Number(sc.cc_unbilled_amount || 0) + Number(sc.bills_upcoming || 0),
-      projected_balance: Number(c1.raw_net || 0) + Number(sc.expected_income_this_month || 0) - (Number(sc.cc_unbilled_amount || 0) + Number(sc.bills_upcoming || 0)),
+    const rawC2 = wf.cycle2 || {};
+    const fbC2Commit = Number(sc.cc_unbilled_amount || 0) + Number(sc.bills_upcoming || 0);
+    const c2 = {
+      carry_forward_surplus: Number(rawC2.carry_forward_surplus ?? c1.safe_to_spend),
+      carry_forward_deficit: Number(rawC2.carry_forward_deficit ?? c1.uncovered_after_receivables),
+      carry_forward_net: Number(rawC2.carry_forward_net ?? c1.raw_net),
+      upcoming_recurring_income: Number(rawC2.upcoming_recurring_income ?? sc.expected_income_this_month ?? 0),
+      cc_unbilled_amount: Number(rawC2.cc_unbilled_amount ?? sc.cc_unbilled_amount ?? 0),
+      next_cycle_bills: Number(rawC2.next_cycle_bills ?? sc.bills_upcoming ?? 0),
+      total_commitments: Number(rawC2.total_commitments ?? fbC2Commit),
+      projected_balance: Number(rawC2.projected_balance ?? round2(c1.raw_net + Number(sc.expected_income_this_month || 0) - fbC2Commit)),
     };
     const adv = wf.advisor || {};
-    const c1Short = Number(c1.shortfall || 0) > 0.005;
-    const c1CovPct = Math.max(0, Math.min(100, Number(c1.covered_pct ?? 100)));
+    const c1Status = c1.coverage_status;
+    const c1CashShort = Number(c1.cash_shortfall || 0);
+    const c1Uncov = Number(c1.uncovered_after_receivables || 0);
+    const c1HasCashShortfall = c1CashShort > 0.005;
+    const c1IsUncovered = c1Status === 'uncovered_deficit' && c1Uncov > 0.005;
+    const c1CovPct = Math.max(0, Math.min(100, Number(c1.covered_pct ?? 0)));
     const c2Pos = Number(c2.projected_balance || 0) >= 0;
     const c2Pool = Number(c2.carry_forward_net || 0) + Number(c2.upcoming_recurring_income || 0);
     const c2CovPct = Number(c2.total_commitments || 0) > 0
       ? Math.max(0, Math.min(100, c2Pool > 0 ? Math.round((c2Pool / Number(c2.total_commitments)) * 1000) / 10 : 0))
       : 100;
+
+    const c1BadgeHtml = c1Status === 'covered_by_cash'
+      ? `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/30">Covered by Cash</span>`
+      : c1Status === 'collect_confirmed'
+        ? `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-sky-500/15 text-sky-700 dark:text-[#38BDF8] border border-sky-500/30 tabular-nums">Collect ${fmtINR(c1CashShort)} (Confirmed)</span>`
+        : `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-rose-500/15 text-rose-600 dark:text-[#F43F5E] border border-rose-500/30 tabular-nums">Uncovered Deficit &middot; ${c1CovPct.toFixed(0)}%</span>`;
+
+    const c1HeroLabel = c1Status === 'covered_by_cash'
+      ? 'Current Safe-to-Spend (Cash + Confirmed)'
+      : c1Status === 'collect_confirmed'
+        ? 'Cycle 1 Net Position (With Confirmed)'
+        : 'Uncovered Deficit (After Confirmed)';
+    const c1HeroVal = c1IsUncovered ? -c1Uncov : c1.safe_to_spend;
+    const c1HeroCls = c1IsUncovered
+      ? 'text-rose-600 dark:text-[#F43F5E]'
+      : c1Status === 'collect_confirmed'
+        ? 'text-sky-600 dark:text-[#38BDF8]'
+        : 'text-emerald-700 dark:text-[#10B981]';
+    const c1BarCls = c1IsUncovered ? 'bg-[#F43F5E]' : (c1Status === 'collect_confirmed' ? 'bg-[#38BDF8]' : 'bg-[#10B981]');
+
+    const c1CalloutHtml = c1Status === 'collect_confirmed' && c1HasCashShortfall
+      ? `<div class="text-[11px] font-medium text-sky-700 dark:text-[#38BDF8] bg-sky-500/10 border border-sky-500/25 rounded-xl px-3 py-2">
+           Shortfall of ${moneySpan(c1CashShort)} in bank cash — collect ${moneySpan(c1CashShort)} from Confirmed (Green) friends/family to clear billed dues without touching reserves.
+         </div>`
+      : c1IsUncovered
+        ? `<div class="text-[11px] font-medium text-rose-600 dark:text-[#F43F5E] bg-rose-500/10 border border-rose-500/25 rounded-xl px-3 py-2">
+             Uncovered deficit of ${moneySpan(c1Uncov)} after Liquid Cash${c1.confirmed_receivables > 0 ? ` + ${moneySpan(c1.confirmed_receivables)} Confirmed (Green)` : ''} — cover ${moneySpan(c1Uncov)} from next salary or expense cuts (never Reserves).
+           </div>`
+        : '';
 
     const advBadgeCls = {
       emerald: 'text-emerald-700 dark:text-[#10B981]',
@@ -4831,20 +4981,16 @@
               <div class="flex items-start justify-between gap-3">
                 <div>
                   <div class="text-xs font-semibold text-slate-500 dark:text-[#94A3B8]">Due Now — Cycle 1</div>
-                  <div class="text-[11px] text-slate-400 dark:text-[#94A3B8]/80 mt-0.5">Covered first by Liquid Cash (before next salary)</div>
+                  <div class="text-[11px] text-slate-400 dark:text-[#94A3B8]/80 mt-0.5">Liquid Cash + Confirmed (Green) before next salary</div>
                 </div>
-                <span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${c1Short ? 'bg-rose-500/15 text-rose-600 dark:text-[#F43F5E] border border-rose-500/30' : 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/30'}">
-                  ${c1Short ? `${c1CovPct.toFixed(0)}% Covered` : '100% Covered'}
-                </span>
+                ${c1BadgeHtml}
               </div>
 
               <div class="flex items-baseline justify-between gap-3">
                 <div>
-                  <div class="text-[11px] font-medium text-slate-500 dark:text-[#94A3B8]">
-                    ${c1Short ? 'Cash Deficit (Shortfall)' : 'Current Safe-to-Spend'}
-                  </div>
+                  <div class="text-[11px] font-medium text-slate-500 dark:text-[#94A3B8]">${c1HeroLabel}</div>
                   <div class="text-2xl sm:text-3xl font-bold tabular-nums mt-0.5">
-                    ${moneySpan(c1Short ? -c1.shortfall : c1.safe_to_spend, c1Short ? 'text-rose-600 dark:text-[#F43F5E]' : 'text-emerald-700 dark:text-[#10B981]', true)}
+                    ${moneySpan(c1HeroVal, c1HeroCls, true)}
                   </div>
                 </div>
                 <div class="text-right text-xs tabular-nums">
@@ -4854,13 +5000,17 @@
               </div>
 
               <div class="w-full h-2 rounded-full bg-slate-900/10 dark:bg-white/10 overflow-hidden">
-                <div class="h-full rounded-full ${c1Short ? 'bg-[#F43F5E]' : 'bg-[#10B981]'} transition-all duration-300" style="width:${c1CovPct}%"></div>
+                <div class="h-full rounded-full ${c1BarCls} transition-all duration-300" style="width:${c1CovPct}%"></div>
               </div>
 
               <div class="space-y-2 pt-1 text-xs tabular-nums">
                 <div class="flex items-center justify-between py-1 border-b border-slate-900/[0.06] dark:border-white/[0.06]">
                   <span class="text-slate-600 dark:text-[#CBD5E1]">Current Liquid Cash (Banks + Cash)</span>
                   <span class="font-semibold text-sky-600 dark:text-[#38BDF8]">${moneySpan(c1.current_liquid_cash)}</span>
+                </div>
+                <div class="flex items-center justify-between">
+                  <span class="text-emerald-700 dark:text-[#10B981]">Confirmed Receivables <span class="text-[10px] opacity-80">(Green &middot; Available on Ask)</span></span>
+                  <span class="font-semibold text-emerald-600 dark:text-[#10B981]">+${moneySpan(c1.confirmed_receivables)}</span>
                 </div>
                 <div class="flex items-center justify-between">
                   <span class="text-slate-500 dark:text-[#94A3B8]">Credit Card Billed Due</span>
@@ -4877,15 +5027,12 @@
               </div>
             </div>
 
-            <div class="pt-3 border-t border-slate-900/[0.08] dark:border-white/[0.08] space-y-1.5 text-xs tabular-nums">
+            <div class="pt-3 border-t border-slate-900/[0.08] dark:border-white/[0.08] space-y-2 text-xs tabular-nums">
               <div class="flex items-center justify-between">
-                <span class="text-slate-600 dark:text-[#CBD5E1]">Collectible Receivables <span class="text-[10px] text-slate-400">(Potential Cash)</span></span>
-                <span class="font-semibold text-emerald-600 dark:text-[#10B981]">+${moneySpan(c1.collectible_receivables)}</span>
+                <span class="text-slate-500 dark:text-[#94A3B8]">Potential Receivables <span class="text-[10px] text-rose-500/80 dark:text-[#F43F5E]/80">(Red &middot; Not used for bill repayment)</span></span>
+                <span class="font-medium text-rose-500/80 dark:text-[#F43F5E]/80">${moneySpan(c1.potential_receivables)}</span>
               </div>
-              ${c1Short && Number(c1.collectible_receivables || 0) > 0 ? `
-              <div class="text-[11px] font-medium text-rose-600 dark:text-[#F43F5E] bg-rose-500/10 border border-rose-500/25 rounded-xl px-3 py-2">
-                Shortfall ${moneySpan(c1.shortfall)} — Collect ${moneySpan(c1.receivables_needed_to_cover)} from Friends/Family to clear billed dues without touching reserves.
-              </div>` : ''}
+              ${c1CalloutHtml}
             </div>
           </div>
 
@@ -4948,38 +5095,38 @@
 
         <!-- Bottom Footer Bar: Smart Spend Advisor -->
         <div class="pt-4 border-t border-slate-900/[0.08] dark:border-white/[0.08] space-y-2.5">
-          <div class="flex items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
             <span class="text-xs font-semibold text-slate-700 dark:text-[#F8FAFC]">Smart Spend Advisor</span>
-            <span class="text-[11px] text-slate-500 dark:text-[#94A3B8]">Backed strictly by liquid cash &amp; recurring income</span>
+            <span class="text-[11px] text-slate-500 dark:text-[#94A3B8]">Zero-based cash flow &middot; &lt;30% utilization &middot; Potential (Red) &amp; Reserves excluded</span>
           </div>
           <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
-            <div class="glass-subcard p-3 rounded-xl space-y-1">
-              <div class="flex items-center gap-1.5 text-[11px] font-semibold ${advBadgeCls[adv.daily_tone] || 'text-sky-600 dark:text-[#38BDF8]'}">
-                <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-                <span>Daily Safe Limit</span>
-              </div>
-              <p class="text-[11px] text-slate-600 dark:text-[#CBD5E1] leading-relaxed">${esc(adv.daily_text || '')}</p>
-            </div>
-            <div class="glass-subcard p-3 rounded-xl space-y-1">
+            <div class="glass-subcard p-3.5 rounded-xl space-y-1.5">
               <div class="flex items-center gap-1.5 text-[11px] font-semibold ${advBadgeCls[adv.pay_tone] || 'text-sky-600 dark:text-[#38BDF8]'}">
                 <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"/></svg>
-                <span>${esc(adv.pay_label || 'Where to Pay From')}</span>
+                <span>${esc(adv.pay_label || 'Liquidity & Bill Routing')}</span>
               </div>
               <p class="text-[11px] text-slate-600 dark:text-[#CBD5E1] leading-relaxed">${esc(adv.pay_text || '')}</p>
             </div>
-            <div class="glass-subcard p-3 rounded-xl space-y-1">
+            <div class="glass-subcard p-3.5 rounded-xl space-y-1.5">
+              <div class="flex items-center gap-1.5 text-[11px] font-semibold ${advBadgeCls[adv.util_tone] || 'text-amber-600 dark:text-amber-300'}">
+                <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
+                <span>${esc(adv.util_label || 'Credit Utilization (<30%)')}</span>
+              </div>
+              <p class="text-[11px] text-slate-600 dark:text-[#CBD5E1] leading-relaxed">${esc(adv.util_text || '')}</p>
+            </div>
+            <div class="glass-subcard p-3.5 rounded-xl space-y-1.5">
               <div class="flex items-center gap-1.5 text-[11px] font-semibold ${advBadgeCls[adv.collect_tone] || 'text-sky-600 dark:text-[#38BDF8]'}">
                 <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
-                <span>Collection Priority</span>
+                <span>${esc(adv.collect_label || 'Receivable Playbook')}</span>
               </div>
               <p class="text-[11px] text-slate-600 dark:text-[#CBD5E1] leading-relaxed">${esc(adv.collect_text || '')}</p>
             </div>
-            <div class="glass-subcard p-3 rounded-xl space-y-1">
-              <div class="flex items-center gap-1.5 text-[11px] font-semibold ${advBadgeCls[adv.unbilled_tone] || 'text-sky-600 dark:text-[#38BDF8]'}">
-                <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-                <span>Unbilled Readiness</span>
+            <div class="glass-subcard p-3.5 rounded-xl space-y-1.5">
+              <div class="flex items-center gap-1.5 text-[11px] font-semibold ${advBadgeCls[adv.daily_tone] || 'text-sky-600 dark:text-[#38BDF8]'}">
+                <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                <span>${esc(adv.daily_label || 'Income-Backed Daily Cap')}</span>
               </div>
-              <p class="text-[11px] text-slate-600 dark:text-[#CBD5E1] leading-relaxed">${esc(adv.unbilled_text || '')}</p>
+              <p class="text-[11px] text-slate-600 dark:text-[#CBD5E1] leading-relaxed">${esc(adv.daily_text || '')}</p>
             </div>
           </div>
         </div>
