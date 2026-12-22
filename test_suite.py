@@ -754,6 +754,7 @@ class FinanceAppTestSuite(unittest.TestCase):
             "Deferred Liabilities",
             "Covered by Cash",
             "Uncovered Deficit",
+            "kpis: k,",
         ):
             self.assertIn(marker, js, f"Missing UI marker in app.js: {marker}")
 

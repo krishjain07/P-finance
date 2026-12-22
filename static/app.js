@@ -203,7 +203,7 @@
         showLockScreen();
       } else {
         showAppShell();
-        await refreshAll();
+        await refreshAll({ fresh: true });
       }
     } catch (err) {
       showLockScreen();
@@ -234,7 +234,7 @@
       if (data.user_id) state.userId = data.user_id;
       state.defaultPinChanged = Boolean(data.default_pin_changed);
       showAppShell();
-      await refreshAll();
+      await refreshAll({ fresh: true });
     } catch (err) {
       errEl.textContent = 'Connection failed';
       errEl.classList.remove('hidden');
@@ -396,13 +396,16 @@
 
   function _mergePeopleWithCycleState(serverPeople) {
     const localPrefs = _readLocalCyclePrefs();
-    const isVolatileCloud = state.storage?.mode === 'blob_suspended';
+    const isVolatileCloud =
+      state.storage?.persistent === '0' ||
+      state.storage?.mode === 'blob_suspended' ||
+      state.storage?.mode === 'ephemeral_sqlite';
     const now = Date.now();
     return (Array.isArray(serverPeople) ? serverPeople : []).map((p) => {
       const pid = String(p.id);
       const pending = _pendingCycleWrites[pid] || {};
       const pref = localPrefs[pid] || {};
-      const freshLocal = Number(pref.updatedAt || 0) > 0 && (now - Number(pref.updatedAt || 0)) < 15000;
+      const freshLocal = Number(pref.updatedAt || 0) > 0 && (now - Number(pref.updatedAt || 0)) < 60000;
       let rec = (p.receivable_status || 'potential') === 'confirmed' ? 'confirmed' : 'potential';
       let pay = (p.payable_status || 'current_cycle') === 'deferred' ? 'deferred' : 'current_cycle';
       if (pending.receivable_status) {
@@ -4912,7 +4915,7 @@
         current_cycle_payables: curCyclePay,
         deferred_payables: deferredPay,
       },
-      kpis,
+      kpis: k,
     };
   }
 
@@ -4937,7 +4940,7 @@
     try {
       let data;
       try {
-        data = await api(`/api/analytics?timeframe=${encodeURIComponent(tf)}`, opts.fresh ? { headers: { 'X-Sync-Fresh': '1' } } : {});
+        data = await api(`/api/analytics?timeframe=${encodeURIComponent(tf)}`, { headers: { 'X-Sync-Fresh': '1' } });
       } catch (apiErr) {
         if (apiErr && apiErr.message === 'Authentication required') throw apiErr;
         data = await _buildClientAnalyticsFallback(tf);
