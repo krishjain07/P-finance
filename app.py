@@ -5,6 +5,7 @@ Serves REST APIs and static SPA files on 0.0.0.0:8000.
 
 from __future__ import annotations
 
+import logging
 import os
 import tempfile
 from contextlib import asynccontextmanager
@@ -14,7 +15,7 @@ from typing import Any
 
 import uvicorn
 from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, Response, UploadFile, status
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -39,7 +40,10 @@ def _ensure_db_ready() -> None:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    _ensure_db_ready()
+    try:
+        _ensure_db_ready()
+    except db.TransientStorageError as exc:
+        logging.getLogger("finledger").warning("Deferred DB init on startup due to transient storage error: %s", exc)
     yield
 
 
@@ -49,13 +53,23 @@ if STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
+@app.exception_handler(db.TransientStorageError)
+async def _transient_storage_handler(_request: Request, exc: db.TransientStorageError):
+    logging.getLogger("finledger").warning("Transient storage error on request: %s", exc)
+    return JSONResponse(status_code=503, content={"detail": "Temporary cloud storage error. Please retry shortly."})
+
+
 @app.middleware("http")
 async def _no_cache_static(request: Request, call_next):
     path = request.url.path
     if not path.startswith("/static/") and path not in ("/favicon.ico", "/favicon.png"):
-        _ensure_db_ready()
-        sync_fresh = request.headers.get("x-sync-fresh") == "1" or request.method not in ("GET", "HEAD")
-        db.sync_blob_for_request(force_head=sync_fresh)
+        try:
+            _ensure_db_ready()
+            sync_fresh = request.headers.get("x-sync-fresh") == "1" or request.method not in ("GET", "HEAD")
+            db.sync_blob_for_request(force_head=sync_fresh)
+        except db.TransientStorageError as exc:
+            logging.getLogger("finledger").warning("Transient storage error in request sync: %s", exc)
+            return JSONResponse(status_code=503, content={"detail": "Temporary cloud storage error. Please retry shortly."})
     response = await call_next(request)
     if path == "/" or path.startswith("/static/") or path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
@@ -332,7 +346,7 @@ def serve_index():
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "storage": db.get_storage_info()}
+    return {"status": "ok"}
 
 
 # ---------------------------------------------------------------------------
@@ -344,6 +358,7 @@ def auth_status(request: Request):
     settings = db.get_settings()
     lock_enabled = settings.get("lock_enabled", "1") == "1"
     authenticated = True if not lock_enabled else db.validate_session(_extract_token(request))
+    storage_info = db.get_storage_info()
     return {
         "authenticated": authenticated,
         "lock_enabled": lock_enabled,
@@ -351,7 +366,7 @@ def auth_status(request: Request):
         "default_pin_changed": settings.get("default_pin_changed", "0") == "1",
         "theme": settings.get("theme", "system"),
         "privacy_blur": settings.get("privacy_blur", "0") == "1",
-        "storage": db.get_storage_info(),
+        "storage": storage_info if authenticated else {"mode": storage_info.get("mode")},
     }
 
 
@@ -417,17 +432,16 @@ def api_meta():
     return db.get_meta()
 
 
+def _parse_as_of_dt_for_get(as_of_dt: str | None) -> datetime | None:
+    """Only allow client-supplied clock overrides on read endpoints when explicitly enabled for testing."""
+    if os.environ.get("FINANCE_ALLOW_CLOCK_OVERRIDE") != "1":
+        return None
+    return _parse_as_of_dt_query(as_of_dt)
+
+
 @app.get("/api/dashboard", dependencies=[Depends(require_auth)])
 def api_dashboard(as_of: str | None = None, as_of_dt: str | None = None):
-    return db.get_dashboard(as_of_date=_parse_as_of_query(as_of), as_of_dt=_parse_as_of_dt_query(as_of_dt))
-
-
-@app.get("/api/analytics", dependencies=[Depends(require_auth)])
-def api_analytics(timeframe: str = "this_month", as_of: str | None = None):
-    try:
-        return db.get_analytics(timeframe=timeframe, as_of_date=_parse_as_of_query(as_of))
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return db.get_dashboard(as_of_date=_parse_as_of_query(as_of), as_of_dt=_parse_as_of_dt_for_get(as_of_dt))
 
 
 @app.get("/api/analytics", dependencies=[Depends(require_auth)])
@@ -489,109 +503,6 @@ def api_update_transaction(tx_id: int, payload: TransactionPayload):
         raise HTTPException(status_code=code, detail=msg) from exc
 
 
-# ---------------------------------------------------------------------------
-# Auto-Pay Mandates & Scheduled IST Debits
-# ---------------------------------------------------------------------------
-
-@app.get("/api/autopays", dependencies=[Depends(require_auth)])
-def api_autopays_overview(as_of_dt: str | None = None):
-    return db.get_autopays_overview(as_of_dt=_parse_as_of_dt_query(as_of_dt))
-
-
-@app.post("/api/autopays", dependencies=[Depends(require_auth)], status_code=201)
-def api_create_autopay(payload: AutoPayCreatePayload, as_of_dt: str | None = None):
-    try:
-        return db.create_autopay(
-            name=payload.name,
-            amount=payload.amount,
-            start_date=payload.start_date,
-            debit_day=payload.debit_day,
-            debit_time=payload.debit_time,
-            duration_months=payload.duration_months,
-            wallet_id=payload.wallet_id,
-            category_name=payload.category_name,
-            note=payload.note,
-            as_of_dt=_parse_as_of_dt_query(as_of_dt),
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-@app.put("/api/autopays/{autopay_id}", dependencies=[Depends(require_auth)])
-def api_update_autopay(autopay_id: int, payload: AutoPayCreatePayload, as_of_dt: str | None = None):
-    try:
-        return db.update_autopay(
-            autopay_id=autopay_id,
-            name=payload.name,
-            amount=payload.amount,
-            start_date=payload.start_date,
-            debit_day=payload.debit_day,
-            debit_time=payload.debit_time,
-            duration_months=payload.duration_months,
-            wallet_id=payload.wallet_id,
-            category_name=payload.category_name,
-            note=payload.note,
-            as_of_dt=_parse_as_of_dt_query(as_of_dt),
-        )
-    except ValueError as exc:
-        msg = str(exc)
-        code = 404 if "not found" in msg.lower() else 400
-        raise HTTPException(status_code=code, detail=msg) from exc
-
-
-@app.patch("/api/autopays/{autopay_id}", dependencies=[Depends(require_auth)])
-def api_patch_autopay(autopay_id: int, payload: AutoPayPatchPayload, as_of_dt: str | None = None):
-    try:
-        return db.update_autopay(
-            autopay_id=autopay_id,
-            name=payload.name,
-            amount=payload.amount,
-            start_date=payload.start_date,
-            debit_day=payload.debit_day,
-            debit_time=payload.debit_time,
-            duration_months=payload.duration_months,
-            wallet_id=payload.wallet_id,
-            category_name=payload.category_name,
-            note=payload.note,
-            status=payload.status,
-            as_of_dt=_parse_as_of_dt_query(as_of_dt),
-        )
-    except ValueError as exc:
-        msg = str(exc)
-        code = 404 if "not found" in msg.lower() else 400
-        raise HTTPException(status_code=code, detail=msg) from exc
-
-
-@app.delete("/api/autopays/{autopay_id}", dependencies=[Depends(require_auth)])
-def api_delete_autopay(autopay_id: int):
-    try:
-        db.delete_autopay(autopay_id)
-        return {"ok": True}
-    except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-
-
-# ---------------------------------------------------------------------------
-# Notifications Center (IST Alerts, Reminders, Debits & Credits)
-# ---------------------------------------------------------------------------
-
-@app.get("/api/notifications", dependencies=[Depends(require_auth)])
-def api_notifications(as_of_dt: str | None = None, limit: int = Query(default=200, ge=1, le=500)):
-    return db.get_notifications(as_of_dt=_parse_as_of_dt_query(as_of_dt), limit=limit)
-
-
-@app.post("/api/notifications/read", dependencies=[Depends(require_auth)])
-def api_notifications_read(payload: NotificationReadPayload):
-    db.mark_notifications_read(notification_id=payload.notification_id, mark_all=payload.mark_all)
-    return {"ok": True}
-
-
-@app.delete("/api/notifications/clear-read", dependencies=[Depends(require_auth)])
-def api_notifications_clear_read():
-    deleted = db.clear_read_notifications()
-    return {"ok": True, "deleted": deleted}
-
-
 @app.delete("/api/transactions/{tx_id}", dependencies=[Depends(require_auth)])
 def api_delete_transaction(tx_id: int):
     try:
@@ -609,7 +520,7 @@ def api_delete_transaction(tx_id: int):
 
 @app.get("/api/autopays", dependencies=[Depends(require_auth)])
 def api_autopays_overview(as_of_dt: str | None = None):
-    return db.get_autopays_overview(as_of_dt=_parse_as_of_dt_query(as_of_dt))
+    return db.get_autopays_overview(as_of_dt=_parse_as_of_dt_for_get(as_of_dt))
 
 
 @app.post("/api/autopays", dependencies=[Depends(require_auth)], status_code=201)
@@ -691,7 +602,7 @@ def api_delete_autopay(autopay_id: int):
 
 @app.get("/api/notifications", dependencies=[Depends(require_auth)])
 def api_notifications(as_of_dt: str | None = None, limit: int = Query(default=200, ge=1, le=500)):
-    return db.get_notifications(as_of_dt=_parse_as_of_dt_query(as_of_dt), limit=limit)
+    return db.get_notifications(as_of_dt=_parse_as_of_dt_for_get(as_of_dt), limit=limit)
 
 
 @app.post("/api/notifications/read", dependencies=[Depends(require_auth)])
@@ -837,109 +748,6 @@ def api_update_reserve(reserve_id: int, payload: ReserveUpdatePayload):
         raise HTTPException(status_code=code, detail=msg) from exc
 
 
-# ---------------------------------------------------------------------------
-# Auto-Pay Mandates & Scheduled IST Debits
-# ---------------------------------------------------------------------------
-
-@app.get("/api/autopays", dependencies=[Depends(require_auth)])
-def api_autopays_overview(as_of_dt: str | None = None):
-    return db.get_autopays_overview(as_of_dt=_parse_as_of_dt_query(as_of_dt))
-
-
-@app.post("/api/autopays", dependencies=[Depends(require_auth)], status_code=201)
-def api_create_autopay(payload: AutoPayCreatePayload, as_of_dt: str | None = None):
-    try:
-        return db.create_autopay(
-            name=payload.name,
-            amount=payload.amount,
-            start_date=payload.start_date,
-            debit_day=payload.debit_day,
-            debit_time=payload.debit_time,
-            duration_months=payload.duration_months,
-            wallet_id=payload.wallet_id,
-            category_name=payload.category_name,
-            note=payload.note,
-            as_of_dt=_parse_as_of_dt_query(as_of_dt),
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-@app.put("/api/autopays/{autopay_id}", dependencies=[Depends(require_auth)])
-def api_update_autopay(autopay_id: int, payload: AutoPayCreatePayload, as_of_dt: str | None = None):
-    try:
-        return db.update_autopay(
-            autopay_id=autopay_id,
-            name=payload.name,
-            amount=payload.amount,
-            start_date=payload.start_date,
-            debit_day=payload.debit_day,
-            debit_time=payload.debit_time,
-            duration_months=payload.duration_months,
-            wallet_id=payload.wallet_id,
-            category_name=payload.category_name,
-            note=payload.note,
-            as_of_dt=_parse_as_of_dt_query(as_of_dt),
-        )
-    except ValueError as exc:
-        msg = str(exc)
-        code = 404 if "not found" in msg.lower() else 400
-        raise HTTPException(status_code=code, detail=msg) from exc
-
-
-@app.patch("/api/autopays/{autopay_id}", dependencies=[Depends(require_auth)])
-def api_patch_autopay(autopay_id: int, payload: AutoPayPatchPayload, as_of_dt: str | None = None):
-    try:
-        return db.update_autopay(
-            autopay_id=autopay_id,
-            name=payload.name,
-            amount=payload.amount,
-            start_date=payload.start_date,
-            debit_day=payload.debit_day,
-            debit_time=payload.debit_time,
-            duration_months=payload.duration_months,
-            wallet_id=payload.wallet_id,
-            category_name=payload.category_name,
-            note=payload.note,
-            status=payload.status,
-            as_of_dt=_parse_as_of_dt_query(as_of_dt),
-        )
-    except ValueError as exc:
-        msg = str(exc)
-        code = 404 if "not found" in msg.lower() else 400
-        raise HTTPException(status_code=code, detail=msg) from exc
-
-
-@app.delete("/api/autopays/{autopay_id}", dependencies=[Depends(require_auth)])
-def api_delete_autopay(autopay_id: int):
-    try:
-        db.delete_autopay(autopay_id)
-        return {"ok": True}
-    except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-
-
-# ---------------------------------------------------------------------------
-# Notifications Center (IST Alerts, Reminders, Debits & Credits)
-# ---------------------------------------------------------------------------
-
-@app.get("/api/notifications", dependencies=[Depends(require_auth)])
-def api_notifications(as_of_dt: str | None = None, limit: int = Query(default=200, ge=1, le=500)):
-    return db.get_notifications(as_of_dt=_parse_as_of_dt_query(as_of_dt), limit=limit)
-
-
-@app.post("/api/notifications/read", dependencies=[Depends(require_auth)])
-def api_notifications_read(payload: NotificationReadPayload):
-    db.mark_notifications_read(notification_id=payload.notification_id, mark_all=payload.mark_all)
-    return {"ok": True}
-
-
-@app.delete("/api/notifications/clear-read", dependencies=[Depends(require_auth)])
-def api_notifications_clear_read():
-    deleted = db.clear_read_notifications()
-    return {"ok": True, "deleted": deleted}
-
-
 @app.delete("/api/reserves/{reserve_id}", dependencies=[Depends(require_auth)])
 def api_delete_reserve(reserve_id: int):
     try:
@@ -976,109 +784,6 @@ def api_update_reserve_entry_wallet(entry_id: int, payload: ReserveEntryWalletPa
         raise HTTPException(status_code=code, detail=msg) from exc
 
 
-# ---------------------------------------------------------------------------
-# Auto-Pay Mandates & Scheduled IST Debits
-# ---------------------------------------------------------------------------
-
-@app.get("/api/autopays", dependencies=[Depends(require_auth)])
-def api_autopays_overview(as_of_dt: str | None = None):
-    return db.get_autopays_overview(as_of_dt=_parse_as_of_dt_query(as_of_dt))
-
-
-@app.post("/api/autopays", dependencies=[Depends(require_auth)], status_code=201)
-def api_create_autopay(payload: AutoPayCreatePayload, as_of_dt: str | None = None):
-    try:
-        return db.create_autopay(
-            name=payload.name,
-            amount=payload.amount,
-            start_date=payload.start_date,
-            debit_day=payload.debit_day,
-            debit_time=payload.debit_time,
-            duration_months=payload.duration_months,
-            wallet_id=payload.wallet_id,
-            category_name=payload.category_name,
-            note=payload.note,
-            as_of_dt=_parse_as_of_dt_query(as_of_dt),
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-@app.put("/api/autopays/{autopay_id}", dependencies=[Depends(require_auth)])
-def api_update_autopay(autopay_id: int, payload: AutoPayCreatePayload, as_of_dt: str | None = None):
-    try:
-        return db.update_autopay(
-            autopay_id=autopay_id,
-            name=payload.name,
-            amount=payload.amount,
-            start_date=payload.start_date,
-            debit_day=payload.debit_day,
-            debit_time=payload.debit_time,
-            duration_months=payload.duration_months,
-            wallet_id=payload.wallet_id,
-            category_name=payload.category_name,
-            note=payload.note,
-            as_of_dt=_parse_as_of_dt_query(as_of_dt),
-        )
-    except ValueError as exc:
-        msg = str(exc)
-        code = 404 if "not found" in msg.lower() else 400
-        raise HTTPException(status_code=code, detail=msg) from exc
-
-
-@app.patch("/api/autopays/{autopay_id}", dependencies=[Depends(require_auth)])
-def api_patch_autopay(autopay_id: int, payload: AutoPayPatchPayload, as_of_dt: str | None = None):
-    try:
-        return db.update_autopay(
-            autopay_id=autopay_id,
-            name=payload.name,
-            amount=payload.amount,
-            start_date=payload.start_date,
-            debit_day=payload.debit_day,
-            debit_time=payload.debit_time,
-            duration_months=payload.duration_months,
-            wallet_id=payload.wallet_id,
-            category_name=payload.category_name,
-            note=payload.note,
-            status=payload.status,
-            as_of_dt=_parse_as_of_dt_query(as_of_dt),
-        )
-    except ValueError as exc:
-        msg = str(exc)
-        code = 404 if "not found" in msg.lower() else 400
-        raise HTTPException(status_code=code, detail=msg) from exc
-
-
-@app.delete("/api/autopays/{autopay_id}", dependencies=[Depends(require_auth)])
-def api_delete_autopay(autopay_id: int):
-    try:
-        db.delete_autopay(autopay_id)
-        return {"ok": True}
-    except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-
-
-# ---------------------------------------------------------------------------
-# Notifications Center (IST Alerts, Reminders, Debits & Credits)
-# ---------------------------------------------------------------------------
-
-@app.get("/api/notifications", dependencies=[Depends(require_auth)])
-def api_notifications(as_of_dt: str | None = None, limit: int = Query(default=200, ge=1, le=500)):
-    return db.get_notifications(as_of_dt=_parse_as_of_dt_query(as_of_dt), limit=limit)
-
-
-@app.post("/api/notifications/read", dependencies=[Depends(require_auth)])
-def api_notifications_read(payload: NotificationReadPayload):
-    db.mark_notifications_read(notification_id=payload.notification_id, mark_all=payload.mark_all)
-    return {"ok": True}
-
-
-@app.delete("/api/notifications/clear-read", dependencies=[Depends(require_auth)])
-def api_notifications_clear_read():
-    deleted = db.clear_read_notifications()
-    return {"ok": True, "deleted": deleted}
-
-
 @app.delete("/api/reserves/entries/{entry_id}", dependencies=[Depends(require_auth)])
 def api_delete_reserve_entry(entry_id: int):
     try:
@@ -1088,109 +793,6 @@ def api_delete_reserve_entry(entry_id: int):
         msg = str(exc)
         code = 404 if "not found" in msg.lower() else 400
         raise HTTPException(status_code=code, detail=msg) from exc
-
-
-# ---------------------------------------------------------------------------
-# Auto-Pay Mandates & Scheduled IST Debits
-# ---------------------------------------------------------------------------
-
-@app.get("/api/autopays", dependencies=[Depends(require_auth)])
-def api_autopays_overview(as_of_dt: str | None = None):
-    return db.get_autopays_overview(as_of_dt=_parse_as_of_dt_query(as_of_dt))
-
-
-@app.post("/api/autopays", dependencies=[Depends(require_auth)], status_code=201)
-def api_create_autopay(payload: AutoPayCreatePayload, as_of_dt: str | None = None):
-    try:
-        return db.create_autopay(
-            name=payload.name,
-            amount=payload.amount,
-            start_date=payload.start_date,
-            debit_day=payload.debit_day,
-            debit_time=payload.debit_time,
-            duration_months=payload.duration_months,
-            wallet_id=payload.wallet_id,
-            category_name=payload.category_name,
-            note=payload.note,
-            as_of_dt=_parse_as_of_dt_query(as_of_dt),
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-@app.put("/api/autopays/{autopay_id}", dependencies=[Depends(require_auth)])
-def api_update_autopay(autopay_id: int, payload: AutoPayCreatePayload, as_of_dt: str | None = None):
-    try:
-        return db.update_autopay(
-            autopay_id=autopay_id,
-            name=payload.name,
-            amount=payload.amount,
-            start_date=payload.start_date,
-            debit_day=payload.debit_day,
-            debit_time=payload.debit_time,
-            duration_months=payload.duration_months,
-            wallet_id=payload.wallet_id,
-            category_name=payload.category_name,
-            note=payload.note,
-            as_of_dt=_parse_as_of_dt_query(as_of_dt),
-        )
-    except ValueError as exc:
-        msg = str(exc)
-        code = 404 if "not found" in msg.lower() else 400
-        raise HTTPException(status_code=code, detail=msg) from exc
-
-
-@app.patch("/api/autopays/{autopay_id}", dependencies=[Depends(require_auth)])
-def api_patch_autopay(autopay_id: int, payload: AutoPayPatchPayload, as_of_dt: str | None = None):
-    try:
-        return db.update_autopay(
-            autopay_id=autopay_id,
-            name=payload.name,
-            amount=payload.amount,
-            start_date=payload.start_date,
-            debit_day=payload.debit_day,
-            debit_time=payload.debit_time,
-            duration_months=payload.duration_months,
-            wallet_id=payload.wallet_id,
-            category_name=payload.category_name,
-            note=payload.note,
-            status=payload.status,
-            as_of_dt=_parse_as_of_dt_query(as_of_dt),
-        )
-    except ValueError as exc:
-        msg = str(exc)
-        code = 404 if "not found" in msg.lower() else 400
-        raise HTTPException(status_code=code, detail=msg) from exc
-
-
-@app.delete("/api/autopays/{autopay_id}", dependencies=[Depends(require_auth)])
-def api_delete_autopay(autopay_id: int):
-    try:
-        db.delete_autopay(autopay_id)
-        return {"ok": True}
-    except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-
-
-# ---------------------------------------------------------------------------
-# Notifications Center (IST Alerts, Reminders, Debits & Credits)
-# ---------------------------------------------------------------------------
-
-@app.get("/api/notifications", dependencies=[Depends(require_auth)])
-def api_notifications(as_of_dt: str | None = None, limit: int = Query(default=200, ge=1, le=500)):
-    return db.get_notifications(as_of_dt=_parse_as_of_dt_query(as_of_dt), limit=limit)
-
-
-@app.post("/api/notifications/read", dependencies=[Depends(require_auth)])
-def api_notifications_read(payload: NotificationReadPayload):
-    db.mark_notifications_read(notification_id=payload.notification_id, mark_all=payload.mark_all)
-    return {"ok": True}
-
-
-@app.delete("/api/notifications/clear-read", dependencies=[Depends(require_auth)])
-def api_notifications_clear_read():
-    deleted = db.clear_read_notifications()
-    return {"ok": True, "deleted": deleted}
 
 
 # ---------------------------------------------------------------------------
@@ -1264,109 +866,6 @@ def api_update_bill(bill_id: int, payload: RecurringBillPayload, as_of: str | No
         raise HTTPException(status_code=code, detail=msg) from exc
 
 
-# ---------------------------------------------------------------------------
-# Auto-Pay Mandates & Scheduled IST Debits
-# ---------------------------------------------------------------------------
-
-@app.get("/api/autopays", dependencies=[Depends(require_auth)])
-def api_autopays_overview(as_of_dt: str | None = None):
-    return db.get_autopays_overview(as_of_dt=_parse_as_of_dt_query(as_of_dt))
-
-
-@app.post("/api/autopays", dependencies=[Depends(require_auth)], status_code=201)
-def api_create_autopay(payload: AutoPayCreatePayload, as_of_dt: str | None = None):
-    try:
-        return db.create_autopay(
-            name=payload.name,
-            amount=payload.amount,
-            start_date=payload.start_date,
-            debit_day=payload.debit_day,
-            debit_time=payload.debit_time,
-            duration_months=payload.duration_months,
-            wallet_id=payload.wallet_id,
-            category_name=payload.category_name,
-            note=payload.note,
-            as_of_dt=_parse_as_of_dt_query(as_of_dt),
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-@app.put("/api/autopays/{autopay_id}", dependencies=[Depends(require_auth)])
-def api_update_autopay(autopay_id: int, payload: AutoPayCreatePayload, as_of_dt: str | None = None):
-    try:
-        return db.update_autopay(
-            autopay_id=autopay_id,
-            name=payload.name,
-            amount=payload.amount,
-            start_date=payload.start_date,
-            debit_day=payload.debit_day,
-            debit_time=payload.debit_time,
-            duration_months=payload.duration_months,
-            wallet_id=payload.wallet_id,
-            category_name=payload.category_name,
-            note=payload.note,
-            as_of_dt=_parse_as_of_dt_query(as_of_dt),
-        )
-    except ValueError as exc:
-        msg = str(exc)
-        code = 404 if "not found" in msg.lower() else 400
-        raise HTTPException(status_code=code, detail=msg) from exc
-
-
-@app.patch("/api/autopays/{autopay_id}", dependencies=[Depends(require_auth)])
-def api_patch_autopay(autopay_id: int, payload: AutoPayPatchPayload, as_of_dt: str | None = None):
-    try:
-        return db.update_autopay(
-            autopay_id=autopay_id,
-            name=payload.name,
-            amount=payload.amount,
-            start_date=payload.start_date,
-            debit_day=payload.debit_day,
-            debit_time=payload.debit_time,
-            duration_months=payload.duration_months,
-            wallet_id=payload.wallet_id,
-            category_name=payload.category_name,
-            note=payload.note,
-            status=payload.status,
-            as_of_dt=_parse_as_of_dt_query(as_of_dt),
-        )
-    except ValueError as exc:
-        msg = str(exc)
-        code = 404 if "not found" in msg.lower() else 400
-        raise HTTPException(status_code=code, detail=msg) from exc
-
-
-@app.delete("/api/autopays/{autopay_id}", dependencies=[Depends(require_auth)])
-def api_delete_autopay(autopay_id: int):
-    try:
-        db.delete_autopay(autopay_id)
-        return {"ok": True}
-    except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-
-
-# ---------------------------------------------------------------------------
-# Notifications Center (IST Alerts, Reminders, Debits & Credits)
-# ---------------------------------------------------------------------------
-
-@app.get("/api/notifications", dependencies=[Depends(require_auth)])
-def api_notifications(as_of_dt: str | None = None, limit: int = Query(default=200, ge=1, le=500)):
-    return db.get_notifications(as_of_dt=_parse_as_of_dt_query(as_of_dt), limit=limit)
-
-
-@app.post("/api/notifications/read", dependencies=[Depends(require_auth)])
-def api_notifications_read(payload: NotificationReadPayload):
-    db.mark_notifications_read(notification_id=payload.notification_id, mark_all=payload.mark_all)
-    return {"ok": True}
-
-
-@app.delete("/api/notifications/clear-read", dependencies=[Depends(require_auth)])
-def api_notifications_clear_read():
-    deleted = db.clear_read_notifications()
-    return {"ok": True, "deleted": deleted}
-
-
 @app.patch("/api/bills/{bill_id}", dependencies=[Depends(require_auth)])
 def api_patch_bill(bill_id: int, payload: RecurringBillPatchPayload, as_of: str | None = None):
     try:
@@ -1388,109 +887,6 @@ def api_patch_bill(bill_id: int, payload: RecurringBillPatchPayload, as_of: str 
         msg = str(exc)
         code = 404 if "not found" in msg.lower() else 400
         raise HTTPException(status_code=code, detail=msg) from exc
-
-
-# ---------------------------------------------------------------------------
-# Auto-Pay Mandates & Scheduled IST Debits
-# ---------------------------------------------------------------------------
-
-@app.get("/api/autopays", dependencies=[Depends(require_auth)])
-def api_autopays_overview(as_of_dt: str | None = None):
-    return db.get_autopays_overview(as_of_dt=_parse_as_of_dt_query(as_of_dt))
-
-
-@app.post("/api/autopays", dependencies=[Depends(require_auth)], status_code=201)
-def api_create_autopay(payload: AutoPayCreatePayload, as_of_dt: str | None = None):
-    try:
-        return db.create_autopay(
-            name=payload.name,
-            amount=payload.amount,
-            start_date=payload.start_date,
-            debit_day=payload.debit_day,
-            debit_time=payload.debit_time,
-            duration_months=payload.duration_months,
-            wallet_id=payload.wallet_id,
-            category_name=payload.category_name,
-            note=payload.note,
-            as_of_dt=_parse_as_of_dt_query(as_of_dt),
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-@app.put("/api/autopays/{autopay_id}", dependencies=[Depends(require_auth)])
-def api_update_autopay(autopay_id: int, payload: AutoPayCreatePayload, as_of_dt: str | None = None):
-    try:
-        return db.update_autopay(
-            autopay_id=autopay_id,
-            name=payload.name,
-            amount=payload.amount,
-            start_date=payload.start_date,
-            debit_day=payload.debit_day,
-            debit_time=payload.debit_time,
-            duration_months=payload.duration_months,
-            wallet_id=payload.wallet_id,
-            category_name=payload.category_name,
-            note=payload.note,
-            as_of_dt=_parse_as_of_dt_query(as_of_dt),
-        )
-    except ValueError as exc:
-        msg = str(exc)
-        code = 404 if "not found" in msg.lower() else 400
-        raise HTTPException(status_code=code, detail=msg) from exc
-
-
-@app.patch("/api/autopays/{autopay_id}", dependencies=[Depends(require_auth)])
-def api_patch_autopay(autopay_id: int, payload: AutoPayPatchPayload, as_of_dt: str | None = None):
-    try:
-        return db.update_autopay(
-            autopay_id=autopay_id,
-            name=payload.name,
-            amount=payload.amount,
-            start_date=payload.start_date,
-            debit_day=payload.debit_day,
-            debit_time=payload.debit_time,
-            duration_months=payload.duration_months,
-            wallet_id=payload.wallet_id,
-            category_name=payload.category_name,
-            note=payload.note,
-            status=payload.status,
-            as_of_dt=_parse_as_of_dt_query(as_of_dt),
-        )
-    except ValueError as exc:
-        msg = str(exc)
-        code = 404 if "not found" in msg.lower() else 400
-        raise HTTPException(status_code=code, detail=msg) from exc
-
-
-@app.delete("/api/autopays/{autopay_id}", dependencies=[Depends(require_auth)])
-def api_delete_autopay(autopay_id: int):
-    try:
-        db.delete_autopay(autopay_id)
-        return {"ok": True}
-    except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-
-
-# ---------------------------------------------------------------------------
-# Notifications Center (IST Alerts, Reminders, Debits & Credits)
-# ---------------------------------------------------------------------------
-
-@app.get("/api/notifications", dependencies=[Depends(require_auth)])
-def api_notifications(as_of_dt: str | None = None, limit: int = Query(default=200, ge=1, le=500)):
-    return db.get_notifications(as_of_dt=_parse_as_of_dt_query(as_of_dt), limit=limit)
-
-
-@app.post("/api/notifications/read", dependencies=[Depends(require_auth)])
-def api_notifications_read(payload: NotificationReadPayload):
-    db.mark_notifications_read(notification_id=payload.notification_id, mark_all=payload.mark_all)
-    return {"ok": True}
-
-
-@app.delete("/api/notifications/clear-read", dependencies=[Depends(require_auth)])
-def api_notifications_clear_read():
-    deleted = db.clear_read_notifications()
-    return {"ok": True, "deleted": deleted}
 
 
 @app.delete("/api/bills/{bill_id}", dependencies=[Depends(require_auth)])
@@ -1518,109 +914,6 @@ def api_pay_bill(bill_id: int, payload: RecurringBillPayPayload, as_of: str | No
         msg = str(exc)
         code = 404 if "not found" in msg.lower() else 400
         raise HTTPException(status_code=code, detail=msg) from exc
-
-
-# ---------------------------------------------------------------------------
-# Auto-Pay Mandates & Scheduled IST Debits
-# ---------------------------------------------------------------------------
-
-@app.get("/api/autopays", dependencies=[Depends(require_auth)])
-def api_autopays_overview(as_of_dt: str | None = None):
-    return db.get_autopays_overview(as_of_dt=_parse_as_of_dt_query(as_of_dt))
-
-
-@app.post("/api/autopays", dependencies=[Depends(require_auth)], status_code=201)
-def api_create_autopay(payload: AutoPayCreatePayload, as_of_dt: str | None = None):
-    try:
-        return db.create_autopay(
-            name=payload.name,
-            amount=payload.amount,
-            start_date=payload.start_date,
-            debit_day=payload.debit_day,
-            debit_time=payload.debit_time,
-            duration_months=payload.duration_months,
-            wallet_id=payload.wallet_id,
-            category_name=payload.category_name,
-            note=payload.note,
-            as_of_dt=_parse_as_of_dt_query(as_of_dt),
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-@app.put("/api/autopays/{autopay_id}", dependencies=[Depends(require_auth)])
-def api_update_autopay(autopay_id: int, payload: AutoPayCreatePayload, as_of_dt: str | None = None):
-    try:
-        return db.update_autopay(
-            autopay_id=autopay_id,
-            name=payload.name,
-            amount=payload.amount,
-            start_date=payload.start_date,
-            debit_day=payload.debit_day,
-            debit_time=payload.debit_time,
-            duration_months=payload.duration_months,
-            wallet_id=payload.wallet_id,
-            category_name=payload.category_name,
-            note=payload.note,
-            as_of_dt=_parse_as_of_dt_query(as_of_dt),
-        )
-    except ValueError as exc:
-        msg = str(exc)
-        code = 404 if "not found" in msg.lower() else 400
-        raise HTTPException(status_code=code, detail=msg) from exc
-
-
-@app.patch("/api/autopays/{autopay_id}", dependencies=[Depends(require_auth)])
-def api_patch_autopay(autopay_id: int, payload: AutoPayPatchPayload, as_of_dt: str | None = None):
-    try:
-        return db.update_autopay(
-            autopay_id=autopay_id,
-            name=payload.name,
-            amount=payload.amount,
-            start_date=payload.start_date,
-            debit_day=payload.debit_day,
-            debit_time=payload.debit_time,
-            duration_months=payload.duration_months,
-            wallet_id=payload.wallet_id,
-            category_name=payload.category_name,
-            note=payload.note,
-            status=payload.status,
-            as_of_dt=_parse_as_of_dt_query(as_of_dt),
-        )
-    except ValueError as exc:
-        msg = str(exc)
-        code = 404 if "not found" in msg.lower() else 400
-        raise HTTPException(status_code=code, detail=msg) from exc
-
-
-@app.delete("/api/autopays/{autopay_id}", dependencies=[Depends(require_auth)])
-def api_delete_autopay(autopay_id: int):
-    try:
-        db.delete_autopay(autopay_id)
-        return {"ok": True}
-    except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-
-
-# ---------------------------------------------------------------------------
-# Notifications Center (IST Alerts, Reminders, Debits & Credits)
-# ---------------------------------------------------------------------------
-
-@app.get("/api/notifications", dependencies=[Depends(require_auth)])
-def api_notifications(as_of_dt: str | None = None, limit: int = Query(default=200, ge=1, le=500)):
-    return db.get_notifications(as_of_dt=_parse_as_of_dt_query(as_of_dt), limit=limit)
-
-
-@app.post("/api/notifications/read", dependencies=[Depends(require_auth)])
-def api_notifications_read(payload: NotificationReadPayload):
-    db.mark_notifications_read(notification_id=payload.notification_id, mark_all=payload.mark_all)
-    return {"ok": True}
-
-
-@app.delete("/api/notifications/clear-read", dependencies=[Depends(require_auth)])
-def api_notifications_clear_read():
-    deleted = db.clear_read_notifications()
-    return {"ok": True, "deleted": deleted}
 
 
 # ---------------------------------------------------------------------------
@@ -1764,7 +1057,7 @@ async def api_restore_backup(file: UploadFile = File(...)):
 
 @app.get("/api/recurring-incomes", dependencies=[Depends(require_auth)])
 def api_recurring_incomes_overview(as_of_dt: str | None = None):
-    return db.get_recurring_incomes_overview(as_of_dt=_parse_as_of_dt_query(as_of_dt))
+    return db.get_recurring_incomes_overview(as_of_dt=_parse_as_of_dt_for_get(as_of_dt))
 
 
 @app.post("/api/recurring-incomes", dependencies=[Depends(require_auth)], status_code=201)

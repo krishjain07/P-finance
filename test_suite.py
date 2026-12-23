@@ -24,6 +24,9 @@ class FinanceAppTestSuite(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp_dir = tempfile.TemporaryDirectory()
         self.db_path = Path(self._tmp_dir.name) / "test_finance.db"
+        self._old_clock_override = os.environ.get("FINANCE_ALLOW_CLOCK_OVERRIDE")
+        self._old_db_urls = {k: os.environ.pop(k, None) for k in ("DATABASE_URL", "POSTGRES_URL", "POSTGRES_PRISMA_URL")}
+        os.environ["FINANCE_ALLOW_CLOCK_OVERRIDE"] = "1"
         os.environ["FINANCE_DB_PATH"] = str(self.db_path)
         db.init_db(self.db_path)
         self.client = TestClient(app)
@@ -31,6 +34,13 @@ class FinanceAppTestSuite(unittest.TestCase):
     def tearDown(self) -> None:
         self.client.close()
         os.environ.pop("FINANCE_DB_PATH", None)
+        if self._old_clock_override is None:
+            os.environ.pop("FINANCE_ALLOW_CLOCK_OVERRIDE", None)
+        else:
+            os.environ["FINANCE_ALLOW_CLOCK_OVERRIDE"] = self._old_clock_override
+        for k, v in self._old_db_urls.items():
+            if v is not None:
+                os.environ[k] = v
         self._tmp_dir.cleanup()
 
     def _login(self, password: str = "1234", user_id: str = "admin", remember: bool = True) -> None:
@@ -2985,6 +2995,200 @@ class FinanceAppTestSuite(unittest.TestCase):
         self.assertAlmostEqual(an_d2["spend_capacity"]["waterfall"]["cycle1"]["current_cycle_payables"], 3500.0)
         self.assertAlmostEqual(an_d2["spend_capacity"]["waterfall"]["cycle1"]["uncovered_after_receivables"], 9492.54)
         self._assert_accounting_conservation("after confirmed/potential & this-cycle/deferred toggles and waterfall checks")
+
+    # ------------------------------------------------------------------
+    # 20. Security, Sync, Rollover & Deduplication Regressions
+    # ------------------------------------------------------------------
+    def test_20_coderabbit_bugfix_regressions(self) -> None:
+        import re
+        from unittest.mock import patch
+
+        root = Path(__file__).resolve().parent
+        # 1. No duplicate API routes in app.py and no duplicate Auto-Pay handlers in static/app.js
+        app_src = (root / "app.py").read_text(encoding="utf-8")
+        route_defs = re.findall(r'@app\.(get|post|patch|put|delete)\("([^"]+)"', app_src)
+        self.assertEqual(len(route_defs), len(set(route_defs)), f"Duplicate routes found: {route_defs}")
+
+        js_src = (root / "static" / "app.js").read_text(encoding="utf-8")
+        self.assertEqual(js_src.count("function renderAutoPaysSection()"), 1)
+        self.assertEqual(js_src.count("$('#apm-form').addEventListener('submit'"), 1)
+
+        # 2. Unauthenticated health/auth/status do not leak storage diagnostics
+        r_health = self.client.get("/api/health")
+        self.assertEqual(r_health.status_code, 200)
+        self.assertEqual(r_health.json(), {"status": "ok"})
+        r_status = self.client.get("/api/auth/status")
+        self.assertEqual(r_status.status_code, 200)
+        self.assertEqual(set(r_status.json()["storage"].keys()), {"mode"})
+
+        # 3. _PgCursorWrapper & _PgConnectionWrapper preserve rowcount
+        pg_cur = db._PgCursorWrapper(rows=[{"id": 10}], rowcount=3)
+        self.assertEqual(pg_cur.rowcount, 3)
+
+        class _DummyRawCur:
+            def __init__(self) -> None:
+                self.description = None
+                self.rowcount = 4
+            def execute(self, sql, params):
+                pass
+            def fetchone(self):
+                return None
+            def close(self):
+                pass
+
+        class _DummyRawConn:
+            def cursor(self):
+                return _DummyRawCur()
+
+        pg_conn = db._PgConnectionWrapper(_DummyRawConn())
+        wrapped = pg_conn.execute("UPDATE users SET username = ? WHERE id = ?", ("admin", 1))
+        self.assertEqual(wrapped.rowcount, 4)
+
+        # 4. Transient storage outage returns HTTP 503 (with generic safe message) and suspended-store 403 triggers fallback only after listing succeeds
+        from vercel.blob.errors import BlobAccessError
+
+        self.assertFalse(db._is_blob_suspended_error(RuntimeError("502 Bad Gateway timeout")))
+        self.assertFalse(db._is_blob_suspended_error(BlobAccessError("Access denied"), after_listing=False))
+        self.assertTrue(db._is_blob_suspended_error(BlobAccessError("Access denied"), after_listing=True))
+        self.assertFalse(db._is_blob_suspended_error(BlobAccessError("Invalid token"), after_listing=True))
+        self.assertTrue(db._is_blob_suspended_error(RuntimeError("store_suspended: quota exceeded")))
+        self._login()
+        with patch.object(db, "sync_blob_for_request", side_effect=db.TransientStorageError("secret token xyz")):
+            r_503 = self.client.get("/api/dashboard")
+            self.assertEqual(r_503.status_code, 503)
+            self.assertNotIn("secret token", r_503.text)
+
+        # 5. SSL verification stays enabled on require & sslrootcert=system
+        import ssl
+        import sys
+        import types
+
+        captured_ssl: list[ssl.SSLContext] = []
+
+        def _fake_connect(**kw):
+            captured_ssl.append(kw.get("ssl_context"))
+            return _DummyRawConn()
+
+        fake_dbapi = types.SimpleNamespace(connect=_fake_connect)
+        fake_pg_pkg = types.SimpleNamespace(dbapi=fake_dbapi)
+        with patch.dict(sys.modules, {"pg8000": fake_pg_pkg, "pg8000.dbapi": fake_dbapi}):
+            db._connect_postgres("postgresql://u:p@ep-test.neon.tech/neondb?sslmode=require&sslrootcert=system")
+        self.assertEqual(len(captured_ssl), 1)
+        self.assertEqual(captured_ssl[0].verify_mode, ssl.CERT_REQUIRED)
+        self.assertFalse(captured_ssl[0].check_hostname)
+
+        # 6. Failed _blob_push inside atomic_tx rolls back local SQLite DB so retries never duplicate writes
+        _, wallets, _ = self._meta_maps()
+        saved_blob_tok = os.environ.get("BLOB_READ_WRITE_TOKEN")
+        saved_fin_path = os.environ.pop("FINANCE_DB_PATH", None)
+        os.environ["BLOB_READ_WRITE_TOKEN"] = "vercel_blob_rw_test_rollback_123"
+        try:
+            with (
+                patch.object(db, "get_db_path", return_value=self.db_path),
+                patch.object(db, "_blob_pull", return_value=(False, False)),
+                patch.object(db, "_blob_push", side_effect=db.TransientStorageError("upload rate limited")),
+            ):
+                with self.assertRaises(db.TransientStorageError):
+                    db.create_transaction(
+                        {
+                            "date": "2026-12-20",
+                            "action_type": "income",
+                            "wallet_id": wallets["ICICI"],
+                            "amount": 777.0,
+                            "category_name": "Salary",
+                        }
+                    )
+        finally:
+            if saved_fin_path is not None:
+                os.environ["FINANCE_DB_PATH"] = saved_fin_path
+            if saved_blob_tok is None:
+                os.environ.pop("BLOB_READ_WRITE_TOKEN", None)
+            else:
+                os.environ["BLOB_READ_WRITE_TOKEN"] = saved_blob_tok
+        icici_bal_after_fail = next(w for w in self.client.get("/api/dashboard").json()["wallets"] if w["name"] == "ICICI")["balance"]
+        self.assertAlmostEqual(icici_bal_after_fail, 0.0)
+
+        # 7. Unpaid overdue recurring bill remains visible across month boundary, handles Dec-1 prior Nov cycle, and skips paused cycles
+        from datetime import datetime, timezone
+
+        with patch.object(db, "_utc_now", return_value=datetime(2026, 12, 20, 4, 30, 0, tzinfo=timezone.utc)):
+            r_bill = self.client.post(
+                "/api/bills?as_of=2026-12-20",
+                json={
+                    "name": "Cross-Month Rent",
+                    "amount": 10000.0,
+                    "gen_day": 26,
+                    "due_day": 2,
+                    "due_next_month": True,
+                    "default_wallet_id": wallets["ICICI"],
+                },
+            )
+            self.assertEqual(r_bill.status_code, 201)
+        bills_jan15 = self.client.get("/api/bills?as_of=2027-01-15").json()["bills"]
+        rent_bill = next(b for b in bills_jan15 if b["id"] == r_bill.json()["id"])
+        self.assertEqual(rent_bill["cycle_key"], "2026-12")
+        self.assertEqual(rent_bill["status"], "overdue")
+        bills_feb15 = self.client.get("/api/bills?as_of=2027-02-15").json()["bills"]
+        rent_bill_feb = next(b for b in bills_feb15 if b["id"] == r_bill.json()["id"])
+        self.assertEqual(rent_bill_feb["cycle_key"], "2026-12")
+        self.assertEqual(rent_bill_feb["status"], "overdue")
+
+        # Pause from 2027-01-10 -> Resume on 2027-03-15 skips 2027-01/2027-02 without resurrecting skipped cycle as overdue
+        with patch.object(db, "_utc_now", return_value=datetime(2027, 1, 1, 4, 30, 0, tzinfo=timezone.utc)):
+            r_sub = self.client.post(
+                "/api/bills?as_of=2027-01-01",
+                json={"name": "Gym Pause Test", "amount": 1200.0, "gen_day": 5, "due_day": 15, "due_next_month": False},
+            )
+            self.assertEqual(r_sub.status_code, 201)
+        sub_id = r_sub.json()["id"]
+        self.client.patch(f"/api/bills/{sub_id}?as_of=2027-01-10", json={"is_paused": True})
+        resumed = self.client.patch(f"/api/bills/{sub_id}?as_of=2027-03-20", json={"is_paused": False}).json()
+        self.assertEqual(resumed["cycle_key"], "2027-03")
+
+        # Next-month bill created Dec 1 preserves unpaid Nov cycle (due Dec 2) even on Dec 26
+        with patch.object(db, "_utc_now", return_value=datetime(2026, 12, 1, 4, 30, 0, tzinfo=timezone.utc)):
+            r_nov = self.client.post(
+                "/api/bills?as_of=2026-12-01",
+                json={"name": "Nov Boundary Bill", "amount": 900.0, "gen_day": 26, "due_day": 2, "due_next_month": True},
+            )
+            self.assertEqual(r_nov.status_code, 201)
+        dec26_bills = self.client.get("/api/bills?as_of=2026-12-26").json()["bills"]
+        nov_b = next(b for b in dec26_bills if b["id"] == r_nov.json()["id"])
+        self.assertEqual(nov_b["cycle_key"], "2026-11")
+        self.assertEqual(nov_b["status"], "overdue")
+
+        # 8. GET as_of_dt clock override is ignored when FINANCE_ALLOW_CLOCK_OVERRIDE is unset
+        self.client.post(
+            "/api/transactions",
+            json={"date": "2026-12-10", "action_type": "income", "wallet_id": wallets["ICICI"], "amount": 5000.0, "category_name": "Salary"},
+        )
+        self.client.post(
+            "/api/autopays?as_of_dt=2026-12-15T10:00",
+            json={
+                "name": "Clock Guard Plan",
+                "amount": 500.0,
+                "start_date": "2030-01-10",
+                "debit_day": 10,
+                "debit_time": "09:00",
+                "duration_months": 1,
+                "wallet_id": wallets["ICICI"],
+            },
+        )
+        saved_flag = os.environ.pop("FINANCE_ALLOW_CLOCK_OVERRIDE", None)
+        try:
+            dash_blocked = self.client.get("/api/dashboard?as_of_dt=2030-01-15T10:00").json()
+            self.assertAlmostEqual(
+                next(w for w in dash_blocked["wallets"] if w["name"] == "ICICI")["balance"],
+                5000.0,
+            )
+        finally:
+            if saved_flag is not None:
+                os.environ["FINANCE_ALLOW_CLOCK_OVERRIDE"] = saved_flag
+        dash_allowed = self.client.get("/api/dashboard?as_of_dt=2030-01-15T10:00").json()
+        self.assertAlmostEqual(
+            next(w for w in dash_allowed["wallets"] if w["name"] == "ICICI")["balance"],
+            4500.0,
+        )
 
 
 if __name__ == "__main__":

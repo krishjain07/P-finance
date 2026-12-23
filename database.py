@@ -32,6 +32,10 @@ SESSION_DAYS_REMEMBER = 30
 SESSION_HOURS_TEMP = 12
 
 
+class TransientStorageError(RuntimeError):
+    """Raised when remote cloud storage encounters a temporary retryable error."""
+
+
 def _is_readonly_runtime() -> bool:
     if os.environ.get("VERCEL") or os.environ.get("VERCEL_ENV") or os.environ.get("NOW_REGION"):
         return True
@@ -289,10 +293,11 @@ def _ddl_for_postgres(stmt: str) -> str:
 
 
 class _PgCursorWrapper:
-    def __init__(self, rows: list[_PgRow], lastrowid: int | None = None):
+    def __init__(self, rows: list[_PgRow], lastrowid: int | None = None, rowcount: int = 0):
         self._rows = rows
         self._idx = 0
         self.lastrowid = lastrowid
+        self.rowcount = rowcount
 
     def fetchone(self) -> _PgRow | None:
         if self._idx >= len(self._rows):
@@ -322,6 +327,8 @@ class _PgConnectionWrapper:
         if cmd in ("BEGIN", "BEGIN IMMEDIATE", "BEGIN EXCLUSIVE", "BEGIN DEFERRED"):
             cur = self._conn.cursor()
             cur.execute("BEGIN")
+            if cmd != "BEGIN":
+                cur.execute("SELECT pg_advisory_xact_lock(748291045)")
             cur.close()
             self.in_transaction = True
             return _PgCursorWrapper([])
@@ -343,15 +350,16 @@ class _PgConnectionWrapper:
         try:
             cur.execute(pg_sql, tuple(params) if params is not None else ())
             cols = [d[0] for d in (cur.description or [])]
+            rc = int(getattr(cur, "rowcount", 0) or 0)
             if wants_id:
                 row = cur.fetchone()
                 rid = int(row[0]) if row else None
-                return _PgCursorWrapper([], lastrowid=rid)
+                return _PgCursorWrapper([], lastrowid=rid, rowcount=max(1, rc))
             if not cols:
-                return _PgCursorWrapper([])
+                return _PgCursorWrapper([], rowcount=rc)
             raw_rows = cur.fetchall()
             wrapped = [_PgRow(cols, r) for r in raw_rows]
-            return _PgCursorWrapper(wrapped)
+            return _PgCursorWrapper(wrapped, rowcount=rc)
         finally:
             cur.close()
 
@@ -365,6 +373,7 @@ def _connect_postgres(pg_url: str) -> _PgConnectionWrapper:
     parsed = urlparse(pg_url)
     qs = parse_qs(parsed.query)
     sslmode = (qs.get("sslmode", [""])[0] or "").lower()
+    sslrootcert = (qs.get("sslrootcert", [""])[0] or "").strip()
     host = parsed.hostname or "localhost"
     port = parsed.port or 5432
     database_name = parsed.path.lstrip("/") or "postgres"
@@ -379,8 +388,21 @@ def _connect_postgres(pg_url: str) -> _PgConnectionWrapper:
         "password": password,
         "timeout": 15,
     }
-    if sslmode != "disable" and host not in ("localhost", "127.0.0.1"):
-        kwargs["ssl_context"] = ssl.create_default_context()
+    if sslmode == "disable" or (not sslmode and host in ("localhost", "127.0.0.1")):
+        pass
+    else:
+        cafile_arg = None if sslrootcert.lower() == "system" else (sslrootcert or None)
+        if sslmode in ("verify-ca", "verify-full"):
+            ctx = ssl.create_default_context(cafile=cafile_arg)
+            ctx.verify_mode = ssl.CERT_REQUIRED
+            ctx.check_hostname = (sslmode == "verify-full")
+        elif sslmode in ("require", "prefer", "allow"):
+            ctx = ssl.create_default_context(cafile=cafile_arg)
+            ctx.verify_mode = ssl.CERT_REQUIRED
+            ctx.check_hostname = False
+        else:
+            ctx = ssl.create_default_context(cafile=cafile_arg)
+        kwargs["ssl_context"] = ctx
 
     raw = pg8000.dbapi.connect(**kwargs)
     return _PgConnectionWrapper(raw)
@@ -393,6 +415,7 @@ _BLOB_READ_PULL_TTL = 5.0
 _BLOB_PRUNE_EVERY_PUSHES = 10
 _BLOB_SUSPENDED_RETRY_TTL = 60.0
 _BLOB_LOCK = threading.RLock()
+_BLOB_TLS = threading.local()
 _BLOB_STATE: dict[str, Any] = {
     "pathname": None,
     "etag": None,
@@ -404,28 +427,50 @@ _BLOB_STATE: dict[str, Any] = {
 }
 
 
+def _is_sync_suppressed() -> bool:
+    return int(getattr(_BLOB_TLS, "suppress_sync", 0)) > 0 or int(_BLOB_STATE.get("suppress_sync", 0)) > 0
+
+
+def _push_sync_suppress() -> None:
+    _BLOB_TLS.suppress_sync = int(getattr(_BLOB_TLS, "suppress_sync", 0)) + 1
+
+
+def _pop_sync_suppress() -> None:
+    _BLOB_TLS.suppress_sync = max(0, int(getattr(_BLOB_TLS, "suppress_sync", 0)) - 1)
+
+
 def _blob_sdk():
     from vercel.blob import BlobNotFoundError, sync as blob_sync
     return blob_sync, BlobNotFoundError
 
 
-def _is_blob_suspended_error(exc: Exception) -> bool:
+def _is_blob_suspended_error(exc: Exception, after_listing: bool = False) -> bool:
+    cls_name = type(exc).__name__
+    if cls_name in ("BlobStoreSuspendedError", "BlobStoreNotFoundError"):
+        return True
     try:
-        from vercel.blob import BlobError, BlobNotFoundError
-        if isinstance(exc, BlobError) and not isinstance(exc, BlobNotFoundError):
+        from vercel.blob.errors import BlobAccessError, BlobStoreNotFoundError, BlobStoreSuspendedError
+        if isinstance(exc, (BlobStoreSuspendedError, BlobStoreNotFoundError)):
             return True
     except Exception:
-        pass
+        BlobAccessError = ()  # type: ignore[assignment,misc]
     code = str(getattr(exc, "code", "") or "").lower()
     msg = str(exc).lower()
-    return (
-        code in ("store_suspended", "store_not_found", "forbidden", "rate_limited", "service_unavailable", "bad_request")
-        or "suspended" in msg
-        or "quota" in msg
-        or "rate limit" in msg
-        or "too many requests" in msg
-        or "access denied" in msg
-    )
+    if (
+        code in ("store_suspended", "store_not_found")
+        or "store is suspended" in msg
+        or "store suspended" in msg
+        or "store_suspended" in msg
+        or "store not found" in msg
+    ):
+        return True
+    if after_listing:
+        is_access_err = cls_name == "BlobAccessError" or (isinstance(BlobAccessError, type) and isinstance(exc, BlobAccessError))
+        status_code = getattr(exc, "status_code", None)
+        looks_invalid_token = any(tok in msg for tok in ("invalid token", "invalid_token", "unauthorized", "signature", "expired"))
+        if not looks_invalid_token and (is_access_err or status_code == 403 or code == "forbidden"):
+            return True
+    return False
 
 
 def _blob_write_local(local_path: Path, body: bytes) -> None:
@@ -448,7 +493,7 @@ def _blob_pull(force_head: bool = False) -> tuple[bool, bool]:
     if not _active_blob_token():
         return False, False
     with _BLOB_LOCK:
-        if _BLOB_STATE["suppress_sync"] > 0:
+        if _is_sync_suppressed():
             return True, False
         local_path = get_db_path()
         local_path.parent.mkdir(parents=True, exist_ok=True)
@@ -460,8 +505,10 @@ def _blob_pull(force_head: bool = False) -> tuple[bool, bool]:
             return True, False
 
         blob_sync, BlobNotFoundError = _blob_sdk()
+        listed_ok = False
         try:
             snapshots = list(blob_sync.query_blobs(prefix=_BLOB_SNAPSHOT_PREFIX, page_size=50))
+            listed_ok = True
             _BLOB_STATE["last_head_ts"] = time.monotonic()
 
             if snapshots:
@@ -484,8 +531,10 @@ def _blob_pull(force_head: bool = False) -> tuple[bool, bool]:
                 return True, True
 
             # Backward compatibility: migrate seamlessly from legacy finledger/finance.db if present
+            listed_ok = False
             try:
                 head = blob_sync.head_blob(_BLOB_PATHNAME)
+                listed_ok = True
             except BlobNotFoundError:
                 _BLOB_STATE["suspended_error"] = None
                 _BLOB_STATE["suspended_ts"] = 0.0
@@ -508,12 +557,12 @@ def _blob_pull(force_head: bool = False) -> tuple[bool, bool]:
             _BLOB_STATE["suspended_ts"] = 0.0
             return True, True
         except Exception as exc:
-            if _is_blob_suspended_error(exc):
+            if _is_blob_suspended_error(exc, after_listing=listed_ok):
                 _BLOB_STATE["suspended_error"] = str(exc)
                 _BLOB_STATE["suspended_ts"] = time.monotonic()
                 _BLOB_STATE["last_head_ts"] = time.monotonic()
                 return local_path.exists(), False
-            raise
+            raise TransientStorageError(f"Temporary cloud storage read failure: {exc}") from exc
 
 
 def _blob_push(target_path: Path | None = None) -> None:
@@ -521,7 +570,7 @@ def _blob_push(target_path: Path | None = None) -> None:
     if not _active_blob_token():
         return
     with _BLOB_LOCK:
-        if _BLOB_STATE["suppress_sync"] > 0:
+        if _is_sync_suppressed():
             return
         now_m = time.monotonic()
         if _BLOB_STATE.get("suspended_error") and (now_m - float(_BLOB_STATE.get("suspended_ts", 0.0))) < _BLOB_SUSPENDED_RETRY_TTL:
@@ -561,7 +610,7 @@ def _blob_push(target_path: Path | None = None) -> None:
                 _BLOB_STATE["suspended_error"] = str(exc)
                 _BLOB_STATE["suspended_ts"] = time.monotonic()
                 return
-            raise
+            raise TransientStorageError(f"Temporary cloud storage write failure: {exc}") from exc
 
         _BLOB_STATE["pathname"] = put_res.pathname
         _BLOB_STATE["etag"] = put_res.etag
@@ -592,11 +641,11 @@ def sync_blob_for_request(force_head: bool = False) -> None:
     remote_exists, downloaded = _blob_pull(force_head=force_head)
     if _BLOB_STATE.get("suspended_error"):
         if not get_db_path().exists():
-            _BLOB_STATE["suppress_sync"] += 1
+            _push_sync_suppress()
             try:
                 init_db()
             finally:
-                _BLOB_STATE["suppress_sync"] -= 1
+                _pop_sync_suppress()
         return
     if not remote_exists:
         if not get_db_path().exists():
@@ -604,11 +653,11 @@ def sync_blob_for_request(force_head: bool = False) -> None:
         else:
             _blob_push()
     elif downloaded:
-        _BLOB_STATE["suppress_sync"] += 1
+        _push_sync_suppress()
         try:
             init_db()
         finally:
-            _BLOB_STATE["suppress_sync"] -= 1
+            _pop_sync_suppress()
 
 
 def get_connection(db_path: str | Path | None = None) -> Any:
@@ -632,42 +681,73 @@ def get_connection(db_path: str | Path | None = None) -> Any:
 
 @contextmanager
 def atomic_tx(db_path: str | Path | None = None) -> Iterator[Any]:
-    sync_blob = bool(_active_blob_token(db_path) and _BLOB_STATE["suppress_sync"] == 0)
-    if sync_blob:
-        _blob_pull(force_head=True)
-    conn = get_connection(db_path)
-    committed = False
-    try:
-        conn.execute("BEGIN IMMEDIATE")
-        yield conn
-        if conn.in_transaction:
-            conn.execute("COMMIT")
-            committed = True
-    except Exception:
+    sync_blob = bool(_active_blob_token(db_path) and not _is_sync_suppressed())
+    if not sync_blob:
+        conn = get_connection(db_path)
         try:
+            conn.execute("BEGIN IMMEDIATE")
+            yield conn
             if conn.in_transaction:
-                conn.execute("ROLLBACK")
+                conn.execute("COMMIT")
         except Exception:
-            pass
-        raise
-    finally:
-        conn.close()
-        if sync_blob and committed:
-            _blob_push()
+            try:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+            except Exception:
+                pass
+            raise
+        finally:
+            conn.close()
+        return
+
+    with _BLOB_LOCK:
+        _blob_pull(force_head=True)
+        local_path = get_db_path(db_path)
+        pre_tx_bytes = local_path.read_bytes() if local_path.exists() else None
+        conn = get_connection(db_path)
+        committed = False
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            yield conn
+            if conn.in_transaction:
+                conn.execute("COMMIT")
+                committed = True
+        except Exception:
+            try:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+            except Exception:
+                pass
+            raise
+        finally:
+            conn.close()
+            if committed:
+                try:
+                    _blob_push(local_path)
+                except Exception:
+                    if pre_tx_bytes is not None:
+                        tmp_rb = local_path.with_suffix(".db.rb")
+                        tmp_rb.write_bytes(pre_tx_bytes)
+                        os.replace(tmp_rb, local_path)
+                    else:
+                        local_path.unlink(missing_ok=True)
+                    for suffix in ("-wal", "-shm"):
+                        Path(str(local_path) + suffix).unlink(missing_ok=True)
+                    raise
 
 
 def init_db(db_path: str | Path | None = None) -> None:
     """Create tables if missing and seed default configuration on first run."""
-    blob_mode = bool(_active_blob_token(db_path) and _BLOB_STATE["suppress_sync"] == 0)
+    blob_mode = bool(_active_blob_token(db_path) and not _is_sync_suppressed())
     remote_existed = True
     if blob_mode:
         remote_existed, _ = _blob_pull(force_head=True)
-        _BLOB_STATE["suppress_sync"] += 1
+        _push_sync_suppress()
     try:
         _init_db_internal(db_path)
     finally:
         if blob_mode:
-            _BLOB_STATE["suppress_sync"] -= 1
+            _pop_sync_suppress()
     if blob_mode and not remote_existed:
         _blob_push()
 
@@ -2536,8 +2616,8 @@ def get_analytics(
             adj = bool(ri["adjust_business_days"] if "adjust_business_days" in ri.keys() else (ri["income_type"] == "salary"))
             done_keys = ri_done_map.get(rid, set())
             fy, fm = _autopay_first_ym(sd, cday)
-            # Enumerate up to max(horizon, end of timeframe) cleanly
-            total_span_months = max(1, (max_y - fy) * 12 + (max_m - fm) + 1)
+            # Scan +1 extra nominal month in case a month-start occurrence shifts backward into the current period
+            total_span_months = max(1, (max_y - fy) * 12 + (max_m - fm) + 2)
             max_cycles = min(total_span_months, dur) if dur > 0 else min(total_span_months, 240)
             for idx in range(max_cycles):
                 oy, om = _add_months_ym(fy, fm, idx)
@@ -2550,7 +2630,8 @@ def get_analytics(
                     expected_income_this_month += ramt
                 if _in_range(occ_iso, cs, ce) and (ce is not None or occ_d <= cur_month_end):
                     expected_income_in_period += ramt
-                    scheduled_by_ym[ckey] = scheduled_by_ym.get(ckey, 0.0) + ramt
+                    adj_ym = occ_iso[:7]
+                    scheduled_by_ym[adj_ym] = scheduled_by_ym.get(adj_ym, 0.0) + ramt
                     upcoming_incomes.append(
                         {
                             "id": rid,
@@ -4401,6 +4482,26 @@ def _created_ist_date(created_at_iso: str) -> date | None:
         return None
 
 
+def _load_bill_pause_meta(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
+    import json
+    row = conn.execute("SELECT value FROM app_settings WHERE key = 'bill_pause_meta'").fetchone()
+    if not row or not row["value"]:
+        return {}
+    try:
+        data = json.loads(row["value"])
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save_bill_pause_meta(conn: sqlite3.Connection, meta: dict[str, dict[str, Any]]) -> None:
+    import json
+    conn.execute(
+        "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('bill_pause_meta', ?)",
+        (json.dumps(meta, separators=(",", ":")),),
+    )
+
+
 def _bill_cycle_state(
     ref: date,
     gen_day: int,
@@ -4409,6 +4510,7 @@ def _bill_cycle_state(
     is_paused: bool,
     due_next_month: int = -1,
     created_ist_date: date | None = None,
+    skipped_cycles: set[str] | None = None,
 ) -> dict[str, Any]:
     """
     Evaluate current cycle, resolved dates (clamped cleanly for shorter months),
@@ -4424,36 +4526,53 @@ def _bill_cycle_state(
     py, pm = (ref.year - 1, 12) if ref.month == 1 else (ref.year, ref.month - 1)
     this_gen = _bill_date_for_month(ref.year, ref.month, gen_day)
 
+    def _cycle_dates_for_ym(cy: int, cm: int) -> tuple[str, date, date, date, date]:
+        c_key = f"{cy:04d}-{cm:02d}"
+        c_gen = _bill_date_for_month(cy, cm, gen_day)
+        c_ny, c_nm = (cy + 1, 1) if cm == 12 else (cy, cm + 1)
+        c_due = _bill_date_for_month(c_ny, c_nm, due_day) if is_next_month else _bill_date_for_month(cy, cm, due_day)
+        n_gen = _bill_date_for_month(c_ny, c_nm, gen_day)
+        c_ny2, c_nm2 = (c_ny + 1, 1) if c_nm == 12 else (c_ny, c_nm + 1)
+        n_due = _bill_date_for_month(c_ny2, c_nm2, due_day) if is_next_month else _bill_date_for_month(c_ny, c_nm, due_day)
+        return c_key, c_gen, c_due, n_gen, n_due
+
     if not is_next_month:
-        cycle_key = f"{ref.year:04d}-{ref.month:02d}"
-        gen_date = this_gen
-        due_date = _bill_date_for_month(ref.year, ref.month, due_day)
-        next_gen_date = _bill_date_for_month(ny, nm, gen_day)
-        next_due_date = _bill_date_for_month(ny, nm, due_day)
+        anchor_ym = (ref.year, ref.month)
     else:
-        # Cross-month bill (e.g. generates 26th, payable by 2nd of next month)
-        ny2, nm2 = (ny + 1, 1) if nm == 12 else (ny, nm + 1)
         prev_due = _bill_date_for_month(ref.year, ref.month, due_day)
         prev_cycle_key = f"{py:04d}-{pm:02d}"
-        # If ref is before this month's gen_day, check whether previous month's cycle already ended
-        # before the bill even existed (no payment recorded for prev_cycle_key and prev_due < created_ist_date)
         skip_phantom_prev = (
             created_ist_date is not None
             and prev_cycle_key not in paid_cycles
             and prev_due < created_ist_date
         )
-        if ref >= this_gen or skip_phantom_prev:
-            cycle_key = f"{ref.year:04d}-{ref.month:02d}"
-            gen_date = this_gen
-            due_date = _bill_date_for_month(ny, nm, due_day)
-            next_gen_date = _bill_date_for_month(ny, nm, gen_day)
-            next_due_date = _bill_date_for_month(ny2, nm2, due_day)
-        else:
-            cycle_key = prev_cycle_key
-            gen_date = _bill_date_for_month(py, pm, gen_day)
-            due_date = prev_due
-            next_gen_date = this_gen
-            next_due_date = _bill_date_for_month(ny, nm, due_day)
+        anchor_ym = (ref.year, ref.month) if (ref >= this_gen or skip_phantom_prev) else (py, pm)
+
+    cycle_key, gen_date, due_date, next_gen_date, next_due_date = _cycle_dates_for_ym(*anchor_ym)
+
+    # Preserve oldest unpaid cycle after bill creation across month rollovers so overdue bills never disappear
+    if not is_paused and (created_ist_date is None or ref >= created_ist_date):
+        skip_set = skipped_cycles or set()
+        cand_cycles: list[tuple[str, date, date, date, date]] = []
+        cy, cm = anchor_ym
+        for _ in range(24):
+            py_i, pm_i = (cy - 1, 12) if cm == 1 else (cy, cm - 1)
+            ck, cg, cd, ng, nd = _cycle_dates_for_ym(py_i, pm_i)
+            if created_ist_date is not None:
+                if is_next_month:
+                    if cd < created_ist_date:
+                        break
+                else:
+                    created_ym = (created_ist_date.year, created_ist_date.month)
+                    if (py_i, pm_i) < created_ym:
+                        break
+                    if cd < created_ist_date and (py_i, pm_i) != created_ym:
+                        break
+            if ck not in paid_cycles and ck not in skip_set and cd < ref:
+                cand_cycles.append((ck, cg, cd, ng, nd))
+            cy, cm = py_i, pm_i
+        if cand_cycles:
+            cycle_key, gen_date, due_date, next_gen_date, next_due_date = cand_cycles[-1]
 
     paid_info = paid_cycles.get(cycle_key)
     days_until_due = (due_date - ref).days
@@ -4538,12 +4657,15 @@ def _build_recurring_bills_overview(
         payments_by_bill.setdefault(pr["bill_id"], {})[pr["cycle_key"]] = pdict
         recent_payments.append(pdict)
 
+    pause_meta = _load_bill_pause_meta(conn)
     priority_rank = {"overdue": 0, "due": 1, "upcoming": 2, "paid": 3, "paused": 4}
     bills: list[dict[str, Any]] = []
     for r in bill_rows:
         bid = r["id"]
         is_paused = bool(r["is_paused"])
         dnm_raw = int(r["due_next_month"]) if "due_next_month" in r.keys() else -1
+        b_meta = pause_meta.get(str(bid), {})
+        b_skipped = set(b_meta.get("skipped_cycles") or [])
         state_info = _bill_cycle_state(
             ref=ref,
             gen_day=int(r["gen_day"]),
@@ -4552,6 +4674,7 @@ def _build_recurring_bills_overview(
             is_paused=is_paused,
             due_next_month=dnm_raw,
             created_ist_date=_created_ist_date(r["created_at"]),
+            skipped_cycles=b_skipped,
         )
         bills.append(
             {
@@ -4713,7 +4836,38 @@ def update_recurring_bill(
 
         new_cat = (category_name.strip() or "Bills") if category_name is not None else (row["category_name"] or "Bills")
         new_note = note.strip() if note is not None else (row["note"] or "")
-        new_paused = (1 if is_paused else 0) if is_paused is not None else int(row["is_paused"])
+        old_paused = int(row["is_paused"])
+        new_paused = (1 if is_paused else 0) if is_paused is not None else old_paused
+
+        if is_paused is not None and new_paused != old_paused:
+            ref_ist = as_of_date or _ist_today()
+            pmeta = _load_bill_pause_meta(conn)
+            bkey = str(bill_id)
+            entry = dict(pmeta.get(bkey) or {})
+            if new_paused == 1:
+                entry["paused_since"] = ref_ist.isoformat()
+            else:
+                paused_since_str = entry.pop("paused_since", None)
+                if paused_since_str:
+                    try:
+                        paused_since_date = date.fromisoformat(paused_since_str)
+                    except ValueError:
+                        paused_since_date = None
+                    if paused_since_date is not None and paused_since_date <= ref_ist:
+                        skipped = set(entry.get("skipped_cycles") or [])
+                        is_nm = (new_due < new_gen) or bool(new_dnm)
+                        cy, cm = ref_ist.year, ref_ist.month
+                        for _ in range(25):
+                            c_due_y, c_due_m = ((cy + 1, 1) if cm == 12 else (cy, cm + 1)) if is_nm else (cy, cm)
+                            c_due = _bill_date_for_month(c_due_y, c_due_m, new_due)
+                            if paused_since_date <= c_due < ref_ist:
+                                skipped.add(f"{cy:04d}-{cm:02d}")
+                            if c_due < paused_since_date:
+                                break
+                            cy, cm = (cy - 1, 12) if cm == 1 else (cy, cm - 1)
+                        entry["skipped_cycles"] = sorted(skipped)
+            pmeta[bkey] = entry
+            _save_bill_pause_meta(conn, pmeta)
 
         conn.execute(
             """
@@ -4733,6 +4887,10 @@ def delete_recurring_bill(bill_id: int, db_path: str | Path | None = None) -> No
         if not conn.execute("SELECT 1 FROM recurring_bills WHERE id = ?", (bill_id,)).fetchone():
             raise ValueError("Recurring bill not found")
         conn.execute("DELETE FROM recurring_bills WHERE id = ?", (bill_id,))
+        pmeta = _load_bill_pause_meta(conn)
+        if str(bill_id) in pmeta:
+            pmeta.pop(str(bill_id), None)
+            _save_bill_pause_meta(conn, pmeta)
 
 
 def pay_recurring_bill(
@@ -6575,9 +6733,7 @@ def restore_database_from_file(uploaded_path: Path, db_path: str | Path | None =
 
     target = get_db_path(db_path)
     blob_mode = bool(_active_blob_token(db_path))
-    if blob_mode:
-        _BLOB_STATE["suppress_sync"] += 1
-    try:
+    if not blob_mode:
         src = sqlite3.connect(str(uploaded_path))
         dst = sqlite3.connect(str(target))
         try:
@@ -6586,8 +6742,19 @@ def restore_database_from_file(uploaded_path: Path, db_path: str | Path | None =
             dst.close()
             src.close()
         init_db(db_path)
-    finally:
-        if blob_mode:
-            _BLOB_STATE["suppress_sync"] -= 1
-    if blob_mode:
+        return
+
+    with _BLOB_LOCK:
+        _push_sync_suppress()
+        try:
+            src = sqlite3.connect(str(uploaded_path))
+            dst = sqlite3.connect(str(target))
+            try:
+                src.backup(dst)
+            finally:
+                dst.close()
+                src.close()
+            init_db(db_path)
+        finally:
+            _pop_sync_suppress()
         _blob_push(target)
