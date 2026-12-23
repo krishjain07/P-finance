@@ -4287,7 +4287,15 @@
     let periodInc = 0, periodExp = 0, prevInc = 0, prevExp = 0, mtdExp = 0, lastMoExp = 0;
     const catMap = {};
     const wd = [0, 0, 0, 0, 0, 0, 0];
+    const wdDates = [[], [], [], [], [], [], []];
     const md = new Array(31).fill(0);
+    const refDt = new Date(Date.UTC(ry, rm - 1, rd));
+    const weekOffset = (refDt.getUTCDay() + 6) % 7;
+    const weekStartDt = new Date(refDt.getTime() - weekOffset * 86400000);
+    const weekEndDt = new Date(weekStartDt.getTime() + 6 * 86400000);
+    const weekStartIso = weekStartDt.toISOString().slice(0, 10);
+    const weekEndIso = weekEndDt.toISOString().slice(0, 10);
+    const tw = [0, 0, 0, 0, 0, 0, 0];
     const topEx = [];
     const buckets = {};
 
@@ -4303,6 +4311,10 @@
       if (t.action_type === 'expense') {
         if (ym === curYm) mtdExp += val;
         else if (ym === lastYm) lastMoExp += val;
+        if (d >= weekStartIso && d <= weekEndIso) {
+          const dtW = new Date(`${d}T00:00:00Z`);
+          if (!Number.isNaN(dtW.getTime())) tw[(dtW.getUTCDay() + 6) % 7] += val;
+        }
       }
       if (inRange(d, spec.prevStart, spec.prevEnd)) {
         if (t.action_type === 'income') prevInc += val;
@@ -4318,7 +4330,9 @@
           catMap[cat].count += 1;
           const dt = new Date(`${d}T00:00:00Z`);
           if (!Number.isNaN(dt.getTime())) {
-            wd[(dt.getUTCDay() + 6) % 7] += val;
+            const wi = (dt.getUTCDay() + 6) % 7;
+            wd[wi] += val;
+            if (!wdDates[wi].includes(d)) wdDates[wi].push(d);
             md[dt.getUTCDate() - 1] += val;
           }
           topEx.push({ id: t.id, date: d, category: cat, amount: round2(val), is_split: Boolean(t.is_split), borrow_mode: t.borrow_mode || '', payer: t.wallet_name || (t.paid_by_person_name ? `Paid by ${t.paid_by_person_name}` : '—'), note: t.note || '' });
@@ -4459,7 +4473,16 @@
       monthly_trend: trend,
       category_breakdown: cats,
       top_expenses: topEx.slice(0, 5),
-      spending_rhythm: { by_weekday: wdLabels.map((l, i) => ({ label: l, amount: round2(wd[i]) })), by_month_day: md.map((amt, i) => ({ day: i + 1, label: String(i + 1), amount: round2(amt) })) },
+      spending_rhythm: {
+        by_weekday: wdLabels.map((l, i) => ({ label: l, amount: round2(wd[i]), dates: [...wdDates[i]].sort() })),
+        by_this_week: wdLabels.map((l, i) => {
+          const dtI = new Date(weekStartDt.getTime() + i * 86400000);
+          const iso = dtI.toISOString().slice(0, 10);
+          return { label: `${l} ${dtI.getUTCDate()}`, date: iso, amount: round2(tw[i]), is_future: iso > refIso, is_today: iso === refIso };
+        }),
+        week_label: `${fmtShortDate(weekStartIso)} – ${fmtShortDate(weekEndIso)}`,
+        by_month_day: md.map((amt, i) => ({ day: i + 1, label: String(i + 1), amount: round2(amt) })),
+      },
       portfolio: { wealth_allocation: [{ label: 'Bank & Cash', value: round2(Math.max(0, bankCash)) }, { label: 'Silver', value: byType[0].current_value }, { label: 'MF & Stocks', value: round2(byType[1].current_value + byType[2].current_value) }, { label: 'Friend Receivables', value: owedToMe }], by_asset_type: byType, holdings },
       friends_exposure: { owed_to_me: owedToMe, confirmed_receivables: confirmedRec, potential_receivables: potentialRec, i_owe: iOwe, current_cycle_payables: curCyclePay, deferred_payables: deferredPay, net_position: round2(owedToMe - iOwe), open_balances: openFr, open_count: openFr.length },
       reserves_snapshot: { total_reserved: round2(resvSum.total_reserved || 0), total_target: round2(resvSum.total_target || 0), overall_pct: Number(resvSum.overall_pct || 0), goal_count: Number(resvSum.goal_count || 0), excluded_note: 'Excluded from Net Worth, Income/Expense sums & Spend Capacity.' },
@@ -4791,10 +4814,24 @@
       });
     }
 
-    // 2. Daily Spending Rhythm (Weekday vs Day of Month)
-    const rhythmArr = state.analyticsRhythm === 'monthday'
+    // 2. Daily Spending Rhythm (This Week vs Weekday vs Day of Month)
+    const rhythmMode = state.analyticsRhythm || 'weekday';
+    const rhythmArr = rhythmMode === 'monthday'
       ? (d.spending_rhythm?.by_month_day || [])
-      : (d.spending_rhythm?.by_weekday || []);
+      : (rhythmMode === 'this_week'
+        ? (d.spending_rhythm?.by_this_week || [])
+        : (d.spending_rhythm?.by_weekday || []));
+    const rhythmSub = $('#an-rhythm-subtitle');
+    if (rhythmSub) {
+      if (rhythmMode === 'this_week') {
+        const wLbl = d.spending_rhythm?.week_label || 'Current Week';
+        rhythmSub.textContent = `Current week (${wLbl}) — upcoming days stay ₹0`;
+      } else if (rhythmMode === 'monthday') {
+        rhythmSub.textContent = `Day of month (1–31) across ${d.timeframe_label || 'selected timeframe'}`;
+      } else {
+        rhythmSub.textContent = `All ${d.timeframe_label || 'selected timeframe'} expenses grouped by weekday (hover bar for exact dates)`;
+      }
+    }
     const rhythmCanvas = $('#chart-an-rhythm');
     const rhythmEmpty = $('#chart-an-rhythm-empty');
     _anDestroyChart('anRhythm');
@@ -4830,15 +4867,31 @@
             tooltip: {
               ...th.tooltip,
               callbacks: {
-                title: (items) =>
-                  state.analyticsRhythm === 'monthday' ? `Day ${items[0].label} of Month` : items[0].label,
+                title: (items) => {
+                  const row = rhythmArr[items[0].dataIndex] || {};
+                  if (rhythmMode === 'monthday') return `Day ${items[0].label} of Month`;
+                  if (rhythmMode === 'this_week') {
+                    return `${items[0].label}${row.is_today ? ' (Today)' : row.is_future ? ' (Upcoming)' : ''}`;
+                  }
+                  return `${items[0].label} (${d.timeframe_label || 'Selected Period'})`;
+                },
                 label: (ctx) => `Spent: ${inrFmt(ctx.parsed.y)}`,
+                afterLabel: (ctx) => {
+                  const row = rhythmArr[ctx.dataIndex] || {};
+                  if (rhythmMode === 'weekday' && Array.isArray(row.dates) && row.dates.length > 0) {
+                    const shown = row.dates.slice(-4).map((iso) => fmtShortDate(iso)).join(', ');
+                    const more = row.dates.length > 4 ? ` (+${row.dates.length - 4} more)` : '';
+                    return `Dates: ${shown}${more}`;
+                  }
+                  if (rhythmMode === 'this_week' && row.is_future) return 'Future day in current week';
+                  return '';
+                },
               },
             },
           },
           scales: {
             x: {
-              ticks: { color: th.textColor, font: { size: state.analyticsRhythm === 'monthday' ? 9 : 11 } },
+              ticks: { color: th.textColor, font: { size: rhythmMode === 'monthday' ? 9 : 11 } },
               grid: { display: false },
               border: { display: false },
             },

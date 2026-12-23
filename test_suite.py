@@ -3157,6 +3157,32 @@ class FinanceAppTestSuite(unittest.TestCase):
         self.assertEqual(nov_b["cycle_key"], "2026-11")
         self.assertEqual(nov_b["status"], "overdue")
 
+        # 7b. Daily Spending Rhythm separates full-month Weekday sums (with exact dates) vs current Mon-Sun week
+        self.client.post(
+            "/api/transactions",
+            json={"date": "2026-12-17", "action_type": "expense", "paid_by_type": "wallet", "wallet_id": wallets["SBI"], "amount": 140.0, "category_name": "Food"},
+        )
+        self.client.post(
+            "/api/transactions",
+            json={"date": "2026-12-21", "action_type": "expense", "paid_by_type": "wallet", "wallet_id": wallets["SBI"], "amount": 320.0, "category_name": "Food"},
+        )
+        self.client.post(
+            "/api/transactions",
+            json={"date": "2026-12-23", "action_type": "expense", "paid_by_type": "wallet", "wallet_id": wallets["SBI"], "amount": 65.0, "category_name": "Other"},
+        )
+        rhythm_res = self.client.get("/api/analytics?timeframe=this_month&as_of=2026-12-23").json()["spending_rhythm"]
+        wd_thu = next(w for w in rhythm_res["by_weekday"] if w["label"] == "Thu")
+        self.assertAlmostEqual(wd_thu["amount"], 140.0)
+        self.assertEqual(wd_thu["dates"], ["2026-12-17"])
+        wk_mon, _, wk_wed, wk_thu, wk_fri, wk_sat, wk_sun = rhythm_res["by_this_week"]
+        self.assertEqual(wk_mon["label"], "Mon 21")
+        self.assertAlmostEqual(wk_mon["amount"], 320.0)
+        self.assertTrue(wk_wed["is_today"])
+        self.assertAlmostEqual(wk_wed["amount"], 65.0)
+        for fut_day in (wk_thu, wk_fri, wk_sat, wk_sun):
+            self.assertTrue(fut_day["is_future"])
+            self.assertAlmostEqual(fut_day["amount"], 0.0)
+
         # 8. GET as_of_dt clock override is ignored when FINANCE_ALLOW_CLOCK_OVERRIDE is unset
         self.client.post(
             "/api/transactions",

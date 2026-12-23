@@ -2504,7 +2504,11 @@ def get_analytics(
 
         cat_totals: dict[str, dict[str, Any]] = {}
         weekday_totals = [0.0] * 7  # 0=Mon .. 6=Sun
+        weekday_dates: list[set[str]] = [set() for _ in range(7)]
         monthday_totals = [0.0] * 31  # index 0=day 1 .. 30=day 31
+        week_start = ref - timedelta(days=ref.weekday())
+        week_end = week_start + timedelta(days=6)
+        this_week_totals = [0.0] * 7
         top_expenses: list[dict[str, Any]] = []
         monthly_buckets: dict[str, dict[str, float]] = {}
 
@@ -2515,6 +2519,12 @@ def get_analytics(
             val = float(r["amount"]) if atype == "income" else float(r["my_share"])
             if val <= 0:
                 continue
+
+            d_obj: date | None = None
+            try:
+                d_obj = date.fromisoformat(d_str)
+            except ValueError:
+                d_obj = None
 
             b = monthly_buckets.setdefault(ym, {"income": 0.0, "expense": 0.0})
             if atype == "income":
@@ -2527,6 +2537,8 @@ def get_analytics(
                     mtd_expenses += val
                 elif ym == last_month_ym:
                     last_month_expenses += val
+                if d_obj is not None and week_start <= d_obj <= week_end:
+                    this_week_totals[d_obj.weekday()] += val
 
             if _in_range(d_str, ps, pe):
                 if atype == "income":
@@ -2544,12 +2556,11 @@ def get_analytics(
                     c_entry["amount"] += val
                     c_entry["count"] += 1
 
-                    try:
-                        d_obj = date.fromisoformat(d_str)
-                        weekday_totals[d_obj.weekday()] += val
+                    if d_obj is not None:
+                        wd_idx = d_obj.weekday()
+                        weekday_totals[wd_idx] += val
+                        weekday_dates[wd_idx].add(d_str)
                         monthday_totals[d_obj.day - 1] += val
-                    except ValueError:
-                        pass
 
                     payer = (
                         wallet_name_map.get(r["wallet_id"], "")
@@ -2711,7 +2722,21 @@ def get_analytics(
 
         weekday_labels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
         by_weekday = [
-            {"label": weekday_labels[i], "amount": round2(weekday_totals[i])}
+            {
+                "label": weekday_labels[i],
+                "amount": round2(weekday_totals[i]),
+                "dates": sorted(weekday_dates[i]),
+            }
+            for i in range(7)
+        ]
+        by_this_week = [
+            {
+                "label": f"{weekday_labels[i]} {(week_start + timedelta(days=i)).day}",
+                "date": (week_start + timedelta(days=i)).isoformat(),
+                "amount": round2(this_week_totals[i]),
+                "is_future": (week_start + timedelta(days=i)) > ref,
+                "is_today": (week_start + timedelta(days=i)) == ref,
+            }
             for i in range(7)
         ]
         by_month_day = [
@@ -3162,6 +3187,8 @@ def get_analytics(
             "top_expenses": top_expenses,
             "spending_rhythm": {
                 "by_weekday": by_weekday,
+                "by_this_week": by_this_week,
+                "week_label": f"{week_start.strftime('%d %b')} – {week_end.strftime('%d %b')}",
                 "by_month_day": by_month_day,
             },
             "portfolio": {

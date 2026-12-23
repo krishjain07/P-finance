@@ -1251,9 +1251,10 @@
                 <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
                   <div>
                     <h4 class="text-[15px] font-semibold tracking-tight">Daily Spending Rhythm</h4>
-                    <span class="text-xs text-slate-500 dark:text-[#94A3B8]">Peak spending pattern across the selected timeframe</span>
+                    <span id="an-rhythm-subtitle" class="text-xs text-slate-500 dark:text-[#94A3B8]">Peak spending pattern across the selected timeframe</span>
                   </div>
                   <div class="flex items-center gap-1 glass-subcard p-0.5 rounded-xl">
+                    <button type="button" data-an-rhythm="this_week" class="an-rhythm-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold text-slate-500 dark:text-[#94A3B8] transition">This Week</button>
                     <button type="button" data-an-rhythm="weekday" class="an-rhythm-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold glass-pill-active transition">Weekday</button>
                     <button type="button" data-an-rhythm="monthday" class="an-rhythm-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold text-slate-500 dark:text-[#94A3B8] transition">Day of Month</button>
                   </div>
@@ -2096,6 +2097,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=39"></script>
+  <script src="/static/app.js?v=40"></script>
 </body>
 </html>
