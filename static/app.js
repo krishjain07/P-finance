@@ -4677,6 +4677,46 @@
     };
   }
 
+  async function _hydrateThisWeekRhythm(data) {
+    if (!data || typeof data !== 'object') return data;
+    const sr = data.spending_rhythm || {};
+    if (Array.isArray(sr.by_this_week) && sr.by_this_week.length === 7 && sr.week_label) {
+      return data;
+    }
+    const refIso = String(data.as_of_date || todayISO()).slice(0, 10);
+    const [ry, rm, rd] = refIso.split('-').map(Number);
+    if (!ry || !rm || !rd) return data;
+    const refDt = new Date(Date.UTC(ry, rm - 1, rd));
+    const weekOffset = (refDt.getUTCDay() + 6) % 7;
+    const weekStartDt = new Date(refDt.getTime() - weekOffset * 86400000);
+    const weekEndDt = new Date(weekStartDt.getTime() + 6 * 86400000);
+    const weekStartIso = weekStartDt.toISOString().slice(0, 10);
+    const weekEndIso = weekEndDt.toISOString().slice(0, 10);
+    const wdLabels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    const tw = [0, 0, 0, 0, 0, 0, 0];
+    const txs = await api('/api/transactions?limit=2000').catch(() => []);
+    (Array.isArray(txs) ? txs : []).forEach((t) => {
+      if (t.action_type !== 'expense') return;
+      const d = String(t.date || '').slice(0, 10);
+      const val = Number(t.my_share ?? t.amount ?? 0);
+      if (val <= 0 || d < weekStartIso || d > weekEndIso) return;
+      const dtW = new Date(`${d}T00:00:00Z`);
+      if (!Number.isNaN(dtW.getTime())) tw[(dtW.getUTCDay() + 6) % 7] += val;
+    });
+    return {
+      ...data,
+      spending_rhythm: {
+        ...sr,
+        by_this_week: wdLabels.map((l, i) => {
+          const dtI = new Date(weekStartDt.getTime() + i * 86400000);
+          const iso = dtI.toISOString().slice(0, 10);
+          return { label: `${l} ${dtI.getUTCDate()}`, date: iso, amount: round2(tw[i]), is_future: iso > refIso, is_today: iso === refIso };
+        }),
+        week_label: `${fmtShortDate(weekStartIso)} – ${fmtShortDate(weekEndIso)}`,
+      },
+    };
+  }
+
   async function loadAnalyticsScreen(timeframe = state.analyticsTimeframe, opts = {}) {
     const tf = timeframe || 'this_month';
     state.analyticsTimeframe = tf;
@@ -4686,7 +4726,7 @@
         ? 'an-tf-btn px-3 py-1.5 rounded-xl text-xs font-semibold glass-pill-active transition'
         : 'an-tf-btn px-3 py-1.5 rounded-xl text-xs font-medium text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] border border-transparent transition';
     });
-    if (!opts.force && state.analyticsCache[tf]) {
+    if (!opts.force && state.analyticsCache[tf] && Array.isArray(state.analyticsCache[tf]?.spending_rhythm?.by_this_week)) {
       state.analyticsData = _reconcileAnalyticsWithPeople(state.analyticsCache[tf], state.people);
       renderAnalyticsScreen();
       return;
@@ -4703,6 +4743,7 @@
         if (apiErr && apiErr.message === 'Authentication required') throw apiErr;
         data = await _buildClientAnalyticsFallback(tf);
       }
+      data = await _hydrateThisWeekRhythm(data);
       data = _reconcileAnalyticsWithPeople(data, state.people);
       state.analyticsCache[tf] = data;
       state.analyticsData = data;
@@ -4825,11 +4866,11 @@
     if (rhythmSub) {
       if (rhythmMode === 'this_week') {
         const wLbl = d.spending_rhythm?.week_label || 'Current Week';
-        rhythmSub.textContent = `Current week (${wLbl}) — upcoming days stay ₹0`;
+        rhythmSub.textContent = `Current week (${wLbl}) — upcoming days ₹0`;
       } else if (rhythmMode === 'monthday') {
-        rhythmSub.textContent = `Day of month (1–31) across ${d.timeframe_label || 'selected timeframe'}`;
+        rhythmSub.textContent = `Day of month (1–31) • ${d.timeframe_label || 'Selected timeframe'}`;
       } else {
-        rhythmSub.textContent = `All ${d.timeframe_label || 'selected timeframe'} expenses grouped by weekday (hover bar for exact dates)`;
+        rhythmSub.textContent = `Grouped by weekday • ${d.timeframe_label || 'Selected timeframe'}`;
       }
     }
     const rhythmCanvas = $('#chart-an-rhythm');
@@ -4837,7 +4878,12 @@
     _anDestroyChart('anRhythm');
     if (!rhythmArr.some((x) => x.amount > 0)) {
       rhythmCanvas.classList.add('hidden');
-      rhythmEmpty.classList.remove('hidden');
+      if (rhythmEmpty) {
+        rhythmEmpty.textContent = rhythmMode === 'this_week'
+          ? `No expenses logged in current week (${d.spending_rhythm?.week_label || 'Mon–Sun'}).`
+          : 'No expenses logged in this timeframe.';
+        rhythmEmpty.classList.remove('hidden');
+      }
     } else {
       rhythmCanvas.classList.remove('hidden');
       rhythmEmpty.classList.add('hidden');
@@ -5498,12 +5544,12 @@
       </div>
     `;
 
-    // Sync rhythm toggle styles
+    // Sync rhythm toggle styles (keep whitespace-nowrap fixed on right)
     $$('.an-rhythm-btn').forEach((btn) => {
       const active = btn.dataset.anRhythm === state.analyticsRhythm;
       btn.className = active
-        ? 'an-rhythm-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold glass-pill-active transition'
-        : 'an-rhythm-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold text-slate-500 dark:text-[#94A3B8] transition';
+        ? 'an-rhythm-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold glass-pill-active whitespace-nowrap transition'
+        : 'an-rhythm-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold text-slate-500 dark:text-[#94A3B8] whitespace-nowrap transition';
     });
 
     renderAnalyticsCharts();
@@ -5524,7 +5570,15 @@
     const rBtn = e.target.closest('[data-an-rhythm]');
     if (rBtn) {
       state.analyticsRhythm = rBtn.dataset.anRhythm;
-      renderAnalyticsScreen();
+      if (state.analyticsRhythm === 'this_week' && state.analyticsData && !Array.isArray(state.analyticsData?.spending_rhythm?.by_this_week)) {
+        _hydrateThisWeekRhythm(state.analyticsData).then((hydrated) => {
+          state.analyticsData = hydrated;
+          if (hydrated?.timeframe) state.analyticsCache[hydrated.timeframe] = hydrated;
+          renderAnalyticsScreen();
+        }).catch(() => renderAnalyticsScreen());
+      } else {
+        renderAnalyticsScreen();
+      }
       return;
     }
     const goBtn = e.target.closest('[data-an-go]');

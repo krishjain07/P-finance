@@ -1248,15 +1248,15 @@
               </div>
 
               <div class="glass-card p-5 sm:p-6">
-                <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
-                  <div>
+                <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-4">
+                  <div class="min-w-0 flex-1">
                     <h4 class="text-[15px] font-semibold tracking-tight">Daily Spending Rhythm</h4>
-                    <span id="an-rhythm-subtitle" class="text-xs text-slate-500 dark:text-[#94A3B8]">Peak spending pattern across the selected timeframe</span>
+                    <span id="an-rhythm-subtitle" class="block text-xs text-slate-500 dark:text-[#94A3B8] truncate">Peak spending pattern across the selected timeframe</span>
                   </div>
-                  <div class="flex items-center gap-1 glass-subcard p-0.5 rounded-xl">
-                    <button type="button" data-an-rhythm="this_week" class="an-rhythm-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold text-slate-500 dark:text-[#94A3B8] transition">This Week</button>
-                    <button type="button" data-an-rhythm="weekday" class="an-rhythm-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold glass-pill-active transition">Weekday</button>
-                    <button type="button" data-an-rhythm="monthday" class="an-rhythm-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold text-slate-500 dark:text-[#94A3B8] transition">Day of Month</button>
+                  <div class="flex items-center gap-1 glass-subcard p-0.5 rounded-xl shrink-0 self-start whitespace-nowrap">
+                    <button type="button" data-an-rhythm="this_week" class="an-rhythm-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold text-slate-500 dark:text-[#94A3B8] whitespace-nowrap transition">This Week</button>
+                    <button type="button" data-an-rhythm="weekday" class="an-rhythm-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold glass-pill-active whitespace-nowrap transition">Weekday</button>
+                    <button type="button" data-an-rhythm="monthday" class="an-rhythm-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold text-slate-500 dark:text-[#94A3B8] whitespace-nowrap transition">Day of Month</button>
                   </div>
                 </div>
                 <div class="h-64 relative">
@@ -2097,6 +2097,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=40"></script>
+  <script src="/static/app.js?v=41"></script>
 </body>
 </html>
