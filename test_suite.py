@@ -3234,6 +3234,107 @@ class FinanceAppTestSuite(unittest.TestCase):
             4500.0,
         )
 
+    # ------------------------------------------------------------------
+    # 21. Global Tactile Motion Primitives & 10s Undo Queue Contracts
+    # ------------------------------------------------------------------
+    def test_21_global_motion_primitives_and_undo_contract(self) -> None:
+        self._login()
+        r_idx = self.client.get("/")
+        self.assertEqual(r_idx.status_code, 200)
+        html = r_idx.text
+
+        r_js = self.client.get("/static/app.js")
+        self.assertEqual(r_js.status_code, 200)
+        js = r_js.text
+
+        # All 7 decoupled motion modules exist and are served HTTP 200 in script load order
+        motion_files = (
+            "/static/motion/index.js",
+            "/static/motion/ExpandableSearch.js",
+            "/static/motion/ElasticTabs.js",
+            "/static/motion/SquashToggle.js",
+            "/static/motion/OriginPopover.js",
+            "/static/motion/HoldToConfirmButton.js",
+            "/static/motion/UndoToastProvider.js",
+        )
+        motion_sources = {}
+        for mf in motion_files:
+            self.assertIn(mf, html, f"index.html missing motion script {mf}")
+            rm = self.client.get(mf)
+            self.assertEqual(rm.status_code, 200, f"Motion module {mf} failed to serve")
+            motion_sources[mf] = rm.text
+
+        # Verify ExpandableSearch, ElasticTabs, SquashToggle, OriginPopover, HoldToConfirmButton & UndoToastProvider specs
+        self.assertIn("prefersReducedMotion", motion_sources["/static/motion/index.js"])
+        self.assertIn("cubic-bezier(0.22, 1, 0.36, 1)", motion_sources["/static/motion/ExpandableSearch.js"])
+        self.assertIn("ResizeObserver", motion_sources["/static/motion/ElasticTabs.js"])
+        self.assertIn("0.38s cubic-bezier(0.22, 1, 0.36, 1) 40ms", motion_sources["/static/motion/ElasticTabs.js"])
+        self.assertIn("stiffness: 420", motion_sources["/static/motion/SquashToggle.js"])
+        self.assertIn("damping: 22", motion_sources["/static/motion/SquashToggle.js"])
+        self.assertIn("transformOrigin", motion_sources["/static/motion/OriginPopover.js"])
+        self.assertIn("HOLD_DURATION_MS = 1300", motion_sources["/static/motion/HoldToConfirmButton.js"])
+        self.assertIn("fl:hold-confirm", motion_sources["/static/motion/HoldToConfirmButton.js"])
+        self.assertIn("focusout", motion_sources["/static/motion/HoldToConfirmButton.js"])
+        self.assertIn("UNDO_WINDOW_MS = 10000", motion_sources["/static/motion/UndoToastProvider.js"])
+        self.assertIn("reserveKey", motion_sources["/static/motion/UndoToastProvider.js"])
+        self.assertIn("beforeunload", motion_sources["/static/motion/UndoToastProvider.js"])
+
+        # Verify every ElasticTabs container and screen control exists in HTML & JS
+        for eid in (
+            "top-nav-tabs",
+            "header-search-wrap",
+            "header-search-shell",
+            "header-search-trigger",
+            "header-search-clear",
+            "people-view-tabs",
+            "people-menu-btn",
+            "inv-subtabs",
+            "inv-hide-zero-btn",
+            "inv-menu-btn",
+            "inv-trades-tbody",
+            "reserves-filter-bar",
+            "reserves-menu-btn",
+            "bills-menu-btn",
+            "hist-quick-actions",
+            "hist-sort-btn",
+            "settings-backup-menu-btn",
+            "acct-drawer-tabs",
+        ):
+            self.assertIn(f'id="{eid}"', html, f"Missing motion UI container #{eid}")
+
+        # Zero legacy confirm() blocking dialogs on delete paths; unified fl:hold-confirm + undoQueue used everywhere
+        for legacy_confirm in (
+            "Delete this transaction?",
+            "Delete goal",
+            "Delete this reserve entry?",
+            "Delete Auto-Pay",
+            "Delete recurring bill",
+            "Delete recurring income",
+        ):
+            self.assertNotIn(legacy_confirm, js, f"Legacy confirm() prompt still present: {legacy_confirm}")
+
+        for contract_marker in (
+            "fl:hold-confirm",
+            "queueTransactionDelete",
+            "queueClearReadNotifications",
+            "undoQueue.enqueueDelete",
+            "reapplyOnRefresh",
+            "onCommitError",
+            "_cancelDrawerAnims",
+            "tx.my_share ?? amt",
+            "keepalive: true",
+            "Motion.ElasticTabs.mount",
+            "Motion.ExpandableSearch?.init",
+            "Motion.OriginPopover?.openMenu",
+            "Motion.SquashToggle?.bounceBySelector",
+        ):
+            self.assertIn(contract_marker, js, f"Missing motion integration contract in app.js: {contract_marker}")
+
+        # Reduced-motion accessibility rules present in index.html
+        self.assertIn("@media (prefers-reduced-motion: reduce)", html)
+        self.assertIn(".fl-hold-btn", html)
+        self.assertIn(".fl-elastic-pill", html)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

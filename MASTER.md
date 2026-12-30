@@ -53,3 +53,14 @@
 - **Font Family:** `IBM Plex Sans`, `-apple-system`, `BlinkMacSystemFont`, `SF Pro Text`, `Segoe UI`, sans-serif.
 - **Numeric Precision:** `font-variant-numeric: tabular-nums lining-nums` on every ₹ figure, date, percentage, and table cell.
 - **Preservation:** 100% presentation layer only — zero database schema edits, zero API/storage changes, zero math or Two-Cycle Waterfall formula alterations. All **Confirmed/Potential** receivable and **This Cycle/Deferred** payable toggles and blur animations stay intact.
+
+---
+
+## 6. Global 60fps Tactile Motion System (`static/motion/`)
+- **`ExpandableSearch` (`static/motion/ExpandableSearch.js`):** Right-anchored 46px circular search trigger expanding leftward (`284px`, `0.28s cubic-bezier(0.22, 1, 0.36, 1)`) without shifting right-side controls; `Escape` or empty blur collapses cleanly.
+- **`ElasticTabs` (`static/motion/ElasticTabs.js`):** `ResizeObserver`-tracked active pill with asymmetric leading/trailing edge glide (`0.22s / 0ms` leading edge, `0.38s / 40ms` trailing edge, `cubic-bezier(0.22, 1, 0.36, 1)`) across all 8 tablists plus Left/Right/Home/End keyboard navigation.
+- **`SquashToggle` (`static/motion/SquashToggle.js`):** Instant `pointerdown` squash (`scaleX(1.06) scaleY(0.92)` pills, `scale(0.93)` icon buttons) and damped harmonic spring release (`stiffness: 420, damping: 22, mass: 0.7`) preserving semantic colors and blur states.
+- **`OriginPopover` (`static/motion/OriginPopover.js`):** Trigger-origin aware (`transform-origin` auto/explicit) `180ms` enter / `140ms` exit WAAPI popovers & menus with Escape and outside-pointer dismissal.
+- **`HoldToConfirmButton` (`static/motion/HoldToConfirmButton.js`):** `1300ms` rAF linear left-to-right progress guard on every delete/clear/reset action (zero accidental single-click deletes, mouse + touch + keyboard hold).
+- **`UndoToastProvider` + `useUndoQueue` (`static/motion/UndoToastProvider.js`):** Independent `10000ms` per-item floating undo queue with smooth row exit/restore animations, multi-delete stacking, exact index/rupee restoration, and `beforeunload` `keepalive` commit flush.
+- **Accessibility:** Full `@media (prefers-reduced-motion: reduce)` downgrade to non-vestibular opacity fades while keeping Hold-to-Confirm and 10s Undo operational.

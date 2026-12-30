@@ -26,6 +26,16 @@
     analyticsRhythm: 'weekday',
     billsSubTab: 'overview',
     billsHistoryFilter: 'all',
+    billsStatusFilter: 'all',
+    peopleView: 'all',
+    peopleSort: 'amount_desc',
+    invTab: 'all',
+    invHideZero: false,
+    invSort: 'value_desc',
+    resFilter: 'all',
+    resSort: 'default',
+    histSort: 'date_desc',
+    invTrades: [],
     drawerWalletId: null,
     drawerTab: 'details',
     drawerTxs: [],
@@ -170,8 +180,345 @@
   // -------------------------------------------------------------------------
   // Auth / Lock Screen
   // -------------------------------------------------------------------------
+  const Motion = window.FinMotion || {};
+  const undoQueue = Motion.useUndoQueue ? Motion.useUndoQueue() : {
+    enqueueDelete: () => '',
+    animateItemExit: () => Promise.resolve(),
+    hasPending: () => false,
+    isPendingKey: () => false,
+    resetAll: () => {},
+  };
+
+  function holdBtnHtml(opts) {
+    if (Motion.HoldToConfirmButton?.html) {
+      return Motion.HoldToConfirmButton.html(opts);
+    }
+    return `<button type="button" ${opts.attrs || ''} class="${opts.cls || ''}">${esc(opts.label || 'Delete')}</button>`;
+  }
+
+  function _cloneVal(v) {
+    try {
+      return structuredClone(v);
+    } catch (_) {
+      return JSON.parse(JSON.stringify(v));
+    }
+  }
+
+  // Optimistic delta & KPI reconciliation helpers (for instant UI feedback during 10s Undo window)
+  function _recomputeDashboardKpisFromState() {
+    const dash = state.dashboard;
+    if (!dash || !dash.kpis) return;
+    const wallets = dash.wallets || [];
+    const bankCash = round2(wallets.filter((w) => w.wallet_type !== 'credit_card').reduce((s, w) => s + Number(w.balance || 0), 0));
+    const ccWallets = wallets.filter((w) => w.wallet_type === 'credit_card');
+    const axisDue = round2(ccWallets.reduce((s, w) => s + Math.max(0, -Number(w.balance || 0)), 0));
+    const billedDue = round2(ccWallets.reduce((s, w) => s + Number(w.credit_card?.billed_due || 0), 0));
+    const unbilledAmt = round2(ccWallets.reduce((s, w) => s + Number(w.credit_card?.unbilled_amount || 0), 0));
+
+    const people = state.people || [];
+    const owedToMe = round2(people.filter((p) => Number(p.balance || 0) > 0.005).reduce((s, p) => s + Number(p.balance || 0), 0));
+    const iOwe = round2(people.filter((p) => Number(p.balance || 0) < -0.005).reduce((s, p) => s + (-Number(p.balance || 0)), 0));
+    const netFriends = round2(owedToMe - iOwe);
+    const invVal = round2(dash.kpis.total_investment_value || 0);
+
+    dash.kpis.bank_cash_total = bankCash;
+    dash.kpis.axis_card_due = axisDue;
+    dash.kpis.billed_card_due = billedDue;
+    dash.kpis.unbilled_card_amount = unbilledAmt;
+    dash.kpis.owed_to_me = owedToMe;
+    dash.kpis.i_owe = iOwe;
+    dash.kpis.net_friend_dues = netFriends;
+    dash.kpis.true_net_worth = round2(bankCash + invVal + netFriends - axisDue);
+  }
+
+  function _adjustWalletOptimistic(walletId, delta, exactCcAlloc = null) {
+    const wid = Number(walletId);
+    const d = Number(delta || 0);
+    if (!wid || Math.abs(d) < 0.0001) return null;
+    let recordedAlloc = null;
+    const patchList = (arr, trackAlloc) => {
+      if (!Array.isArray(arr)) return;
+      const w = arr.find((x) => Number(x.id) === wid);
+      if (!w) return;
+      w.balance = round2(Number(w.balance || 0) + d);
+      if (w.wallet_type === 'credit_card' && w.credit_card) {
+        const cc = w.credit_card;
+        const out = round2(Math.max(0, -w.balance));
+        const surp = round2(Math.max(0, w.balance));
+        cc.total_outstanding = out;
+        cc.credit_surplus = surp;
+        if (exactCcAlloc) {
+          cc.billed_due = round2(Math.max(0, Number(cc.billed_due || 0) - Number(exactCcAlloc.billedDelta || 0)));
+          cc.unbilled_amount = round2(Math.max(0, Number(cc.unbilled_amount || 0) - Number(exactCcAlloc.unbilledDelta || 0)));
+          // Reconcile if overlapping pending card deletions shifted statement vs unbilled capacity
+          const excess = round2(cc.billed_due + cc.unbilled_amount - out);
+          if (excess > 0.005) {
+            const trimUnb = Math.min(cc.unbilled_amount, excess);
+            cc.unbilled_amount = round2(cc.unbilled_amount - trimUnb);
+            const remExcess = round2(excess - trimUnb);
+            if (remExcess > 0.005) cc.billed_due = round2(Math.max(0, cc.billed_due - remExcess));
+          } else if (out - (cc.billed_due + cc.unbilled_amount) > 0.005) {
+            cc.unbilled_amount = round2(Math.max(0, out - cc.billed_due));
+          }
+        } else {
+          const prevBilled = Number(cc.billed_due || 0);
+          const prevUnbilled = Number(cc.unbilled_amount || 0);
+          if (d > 0) {
+            const takeUnbilled = Math.min(prevUnbilled, d);
+            cc.unbilled_amount = round2(prevUnbilled - takeUnbilled);
+            const rem = round2(d - takeUnbilled);
+            if (rem > 0) cc.billed_due = round2(Math.max(0, prevBilled - rem));
+          } else {
+            cc.unbilled_amount = round2(prevUnbilled + (-d));
+          }
+          if (trackAlloc) {
+            recordedAlloc = {
+              billedDelta: round2(cc.billed_due - prevBilled),
+              unbilledDelta: round2(cc.unbilled_amount - prevUnbilled),
+            };
+          }
+        }
+        if (cc.credit_limit > 0) {
+          cc.available_limit = round2(Math.max(0, cc.credit_limit - out));
+          cc.utilization_pct = round2((out / cc.credit_limit) * 100);
+        }
+      }
+    };
+    patchList(state.dashboard?.wallets, true);
+    patchList(state.meta?.wallets, false);
+    patchList(state.meta?.all_wallets, false);
+    _recomputeDashboardKpisFromState();
+    return recordedAlloc;
+  }
+
+  function _adjustPersonOptimistic(personId, delta) {
+    const pid = Number(personId);
+    const d = Number(delta || 0);
+    if (!pid || Math.abs(d) < 0.0001) return;
+    [state.people, state.meta?.people, state.meta?.all_people].forEach((arr) => {
+      if (!Array.isArray(arr)) return;
+      const p = arr.find((x) => Number(x.id) === pid);
+      if (p) p.balance = round2(Number(p.balance || 0) + d);
+    });
+    _recomputeDashboardKpisFromState();
+  }
+
+  function _applyTxDeltaOptimistic(tx, sign, allocRecord = null) {
+    // sign = +1 reverses tx (on optimistic delete); sign = -1 re-applies tx (on undo restore)
+    if (!tx) return {};
+    const outAlloc = {};
+    const recordWalletAdj = (wid, delta) => {
+      const exact = allocRecord ? allocRecord[String(wid)] : null;
+      const rec = _adjustWalletOptimistic(wid, delta, exact);
+      if (rec) outAlloc[String(wid)] = rec;
+    };
+    const amt = Number(tx.amount || 0);
+    if (tx.action_type === 'expense') {
+      const share = Number(tx.my_share ?? amt);
+      if (tx.borrow_mode === 'liability_only') {
+        if (tx.paid_by_person_id) _adjustPersonOptimistic(tx.paid_by_person_id, round2(share * sign));
+      } else if (tx.paid_by_type === 'wallet' && tx.wallet_id) {
+        recordWalletAdj(tx.wallet_id, round2(amt * sign));
+        (tx.splits || []).forEach((s) => {
+          _adjustPersonOptimistic(s.person_id, round2(-Number(s.share_amount || 0) * sign));
+        });
+      } else if (tx.paid_by_type === 'person' && tx.paid_by_person_id) {
+        _adjustPersonOptimistic(tx.paid_by_person_id, round2(share * sign));
+      }
+    } else if (tx.action_type === 'income') {
+      if (tx.wallet_id) recordWalletAdj(tx.wallet_id, round2(-amt * sign));
+    } else if (tx.action_type === 'transfer') {
+      if (tx.from_type === 'wallet' && tx.from_id) recordWalletAdj(tx.from_id, round2(amt * sign));
+      if (tx.from_type === 'person' && tx.from_id) _adjustPersonOptimistic(tx.from_id, round2(-amt * sign));
+      if (tx.to_type === 'wallet' && tx.to_id) recordWalletAdj(tx.to_id, round2(-amt * sign));
+      if (tx.to_type === 'person' && tx.to_id) _adjustPersonOptimistic(tx.to_id, round2(amt * sign));
+    } else if (tx.action_type === 'invest_buy') {
+      if (tx.wallet_id) recordWalletAdj(tx.wallet_id, round2(amt * sign));
+    } else if (tx.action_type === 'invest_sell') {
+      if (tx.wallet_id) recordWalletAdj(tx.wallet_id, round2(-amt * sign));
+    }
+    return outAlloc;
+  }
+
+  function _reconcileAnalyticsAfterOptimistic() {
+    if (!state.analyticsData) return;
+    if (state.analyticsData.kpis && state.dashboard?.kpis) {
+      const dk = state.dashboard.kpis;
+      const ak = state.analyticsData.kpis;
+      ak.liquid_cash = dk.bank_cash_total;
+      ak.net_worth = dk.true_net_worth;
+      ak.true_net_worth = dk.true_net_worth;
+      ak.owed_to_me = dk.owed_to_me;
+      ak.i_owe = dk.i_owe;
+      ak.net_friend_dues = dk.net_friend_dues;
+      const ccWallets = (state.dashboard.wallets || []).filter((w) => w.wallet_type === 'credit_card');
+      if (ccWallets.length > 0) {
+        const totalOut = round2(ccWallets.reduce((s, w) => s + Math.max(0, -Number(w.balance || 0)), 0));
+        const totalLim = round2(ccWallets.reduce((s, w) => s + Number(w.credit_card?.credit_limit ?? w.credit_limit ?? 0), 0));
+        ak.credit_card_outstanding = totalOut;
+        ak.total_credit_limit = totalLim;
+        ak.credit_utilization_pct = totalLim > 0 ? round2((totalOut / totalLim) * 100) : 0;
+      }
+      if (state.analyticsData.spend_capacity) {
+        const sc = state.analyticsData.spend_capacity;
+        sc.liquid_cash = dk.bank_cash_total;
+        sc.available_liquid_cash = dk.bank_cash_total;
+        sc.cc_billed_due = dk.billed_card_due;
+        sc.cc_unbilled_amount = dk.unbilled_card_amount;
+        if (sc.waterfall?.cycle1) {
+          sc.waterfall.cycle1.current_liquid_cash = dk.bank_cash_total;
+          sc.waterfall.cycle1.cc_billed_due = dk.billed_card_due;
+        }
+        if (sc.waterfall?.cycle2) {
+          sc.waterfall.cycle2.cc_unbilled_amount = dk.unbilled_card_amount;
+          sc.waterfall.cycle2.total_commitments = round2(dk.unbilled_card_amount + Number(sc.bills_upcoming || sc.waterfall.cycle2.bills_upcoming || 0));
+        }
+      }
+    }
+    state.analyticsData = _reconcileAnalyticsWithPeople(state.analyticsData, state.people, { force: true });
+    if (state.analyticsData.reserves_snapshot && state.reserves?.summary) {
+      const rs = state.reserves.summary;
+      state.analyticsData.reserves_snapshot.total_reserved = rs.total_reserved;
+      state.analyticsData.reserves_snapshot.total_target = rs.total_target;
+      state.analyticsData.reserves_snapshot.overall_pct = rs.overall_pct;
+      state.analyticsData.reserves_snapshot.goal_count = rs.goal_count;
+    }
+  }
+
+  function _reapplyPendingOperationsAfterRefresh() {
+    const entries = undoQueue.getPendingEntries ? undoQueue.getPendingEntries() : [];
+    if (!entries.length) return;
+    entries.forEach((entry) => {
+      try {
+        entry.reapplyOnRefresh?.();
+      } catch (_) {}
+    });
+  }
+
+  function _recalcReservesSummaryOptimistic() {
+    if (!state.reserves) return;
+    const list = state.reserves.reserves || [];
+    const total_reserved = round2(list.reduce((s, r) => s + Number(r.current_amount || 0), 0));
+    const total_target = round2(list.reduce((s, r) => s + Number(r.target_amount || 0), 0));
+    const overall_pct = total_target > 0 ? round2((total_reserved / total_target) * 100) : 0;
+    state.reserves.summary = {
+      ...state.reserves.summary,
+      total_reserved,
+      total_target,
+      overall_pct,
+      goal_count: list.length,
+    };
+  }
+
+  function _reRenderAfterQueueChange() {
+    _reconcileAnalyticsAfterOptimistic();
+    renderHomeScreen();
+    if (state.drawerWalletId) renderAccountDrawer();
+    renderPeopleScreen();
+    renderInvestmentsScreen();
+    renderReservesScreen();
+    renderBillsScreen();
+    renderAutoPaysSection();
+    renderRecurringIncomesSection();
+    renderNotificationsScreen();
+    renderSettingsScreen();
+    if (state.currentScreen === 'history') renderHistoryList();
+    if (state.currentScreen === 'analytics') renderAnalyticsScreen();
+    if (Motion.ElasticTabs?.syncAll) Motion.ElasticTabs.syncAll(true);
+  }
+
+  async function queueTransactionDelete(txId, triggerBtn) {
+    const tid = Number(txId);
+    const key = `tx:${tid}`;
+    if (undoQueue.isPendingKey(key)) return;
+    undoQueue.reserveKey?.(key);
+
+    let tx = (state.transactions || []).find((x) => !x._isReserveEntry && Number(x.id) === tid);
+    if (!tx) {
+      tx = (state.drawerTxs || []).find((x) => Number(x.id) === tid);
+    }
+    if (!tx) {
+      try {
+        tx = await api(`/api/transactions/${tid}`);
+      } catch (err) {
+        undoQueue.releaseKey?.(key);
+        showToast(err.message || 'Transaction not found', 'error');
+        return;
+      }
+    }
+    const snap = _cloneVal(tx);
+    const rowEl = triggerBtn?.closest('[data-undo-key]') || document.querySelector(`[data-undo-key="${key}"]`);
+    if (rowEl) await undoQueue.animateItemExit(rowEl);
+
+    // Re-find indices after awaiting exit animation (handles concurrent deletions safely)
+    const origHistIdx = (state.transactions || []).findIndex((x) => !x._isReserveEntry && Number(x.id) === tid);
+    const origDrawerIdx = (state.drawerTxs || []).findIndex((x) => Number(x.id) === tid);
+    const origSilverIdx = (state.investments?.silver_logs || []).findIndex((x) => Number(x.id) === tid);
+    const origSilverLog = origSilverIdx >= 0 ? _cloneVal(state.investments.silver_logs[origSilverIdx]) : null;
+    const origInvTradeIdx = (state.invTrades || []).findIndex((x) => Number(x.id) === tid);
+    const origInvTrade = origInvTradeIdx >= 0 ? _cloneVal(state.invTrades[origInvTradeIdx]) : null;
+
+    const removeFromLists = () => {
+      const hi = (state.transactions || []).findIndex((x) => !x._isReserveEntry && Number(x.id) === tid);
+      if (hi >= 0) state.transactions.splice(hi, 1);
+      const di = (state.drawerTxs || []).findIndex((x) => Number(x.id) === tid);
+      if (di >= 0) state.drawerTxs.splice(di, 1);
+      const si = (state.investments?.silver_logs || []).findIndex((x) => Number(x.id) === tid);
+      if (si >= 0) state.investments.silver_logs.splice(si, 1);
+      const ii = (state.invTrades || []).findIndex((x) => Number(x.id) === tid);
+      if (ii >= 0) state.invTrades.splice(ii, 1);
+    };
+
+    removeFromLists();
+    let ccAllocRecord = _applyTxDeltaOptimistic(snap, +1);
+    state.analyticsCache = {};
+    _reRenderAfterQueueChange();
+
+    const doRestore = async () => {
+      if (origHistIdx >= 0) state.transactions.splice(Math.min(origHistIdx, state.transactions.length), 0, _cloneVal(snap));
+      if (origDrawerIdx >= 0) state.drawerTxs.splice(Math.min(origDrawerIdx, state.drawerTxs.length), 0, _cloneVal(snap));
+      if (origSilverLog && state.investments?.silver_logs) {
+        state.investments.silver_logs.splice(Math.min(origSilverIdx, state.investments.silver_logs.length), 0, _cloneVal(origSilverLog));
+      }
+      if (origInvTrade) state.invTrades.splice(Math.min(origInvTradeIdx, state.invTrades.length), 0, _cloneVal(origInvTrade));
+      _applyTxDeltaOptimistic(snap, -1, ccAllocRecord);
+      state.analyticsCache = {};
+      _reRenderAfterQueueChange();
+    };
+
+    const lbl = snap.note || snap.category_name || snap.asset_name || fmtINR(snap.amount);
+    undoQueue.enqueueDelete({
+      id: tid,
+      itemKey: key,
+      label: lbl,
+      snapshot: snap,
+      originalIndex: Math.max(0, origHistIdx),
+      reapplyOnRefresh: () => {
+        removeFromLists();
+        ccAllocRecord = _applyTxDeltaOptimistic(snap, +1);
+      },
+      restoreFn: doRestore,
+      onCommitError: async (err) => {
+        await doRestore();
+        showToast(err?.message || 'Could not delete transaction', 'error');
+      },
+      commitFn: async () => {
+        await api(`/api/transactions/${tid}`, { method: 'DELETE' });
+      },
+      keepaliveCommitFn: () => {
+        fetch(`/api/transactions/${tid}`, { method: 'DELETE', credentials: 'same-origin', keepalive: true }).catch(() => {});
+      },
+      onAfterCommit: async (empty) => {
+        if (empty && !$('#app-shell').classList.contains('hidden')) {
+          await refreshAll({ fresh: true }).catch(() => {});
+        }
+      },
+    });
+  }
+
   function showLockScreen() {
-    closeAccountDrawer();
+    undoQueue.resetAll?.();
+    closeAccountDrawer({ immediate: true });
     $('#app-shell').classList.add('hidden');
     $('#lock-screen').classList.remove('hidden');
     $('#default-pin-hint').classList.toggle('hidden', state.defaultPinChanged);
@@ -249,6 +596,7 @@
   });
 
   async function lockAppNow() {
+    undoQueue.flushAll?.();
     await fetch('/api/auth/lock', { method: 'POST', credentials: 'same-origin' });
     showLockScreen();
   }
@@ -262,32 +610,106 @@
   });
 
   function closeNotifPopover() {
-    $('#header-notif-popover')?.classList.add('hidden');
+    const pop = $('#header-notif-popover');
+    if (Motion.OriginPopover) {
+      Motion.OriginPopover.close(pop);
+    } else {
+      pop?.classList.add('hidden');
+    }
   }
 
   $('#header-notif-btn').addEventListener('click', (e) => {
     e.stopPropagation();
     const pop = $('#header-notif-popover');
+    const btn = $('#header-notif-btn');
     if (!pop) {
       navigateTo('notifications');
       return;
     }
-    const willOpen = pop.classList.contains('hidden');
-    pop.classList.toggle('hidden', !willOpen);
-    if (willOpen) renderNotificationsScreen();
+    if (Motion.OriginPopover) {
+      const opened = Motion.OriginPopover.toggle(pop, btn, { origin: 'top right' });
+      if (opened) renderNotificationsScreen();
+    } else {
+      const willOpen = pop.classList.contains('hidden');
+      pop.classList.toggle('hidden', !willOpen);
+      if (willOpen) renderNotificationsScreen();
+    }
   });
   $('#pop-notif-close-btn')?.addEventListener('click', closeNotifPopover);
   $('#pop-notif-expand-btn')?.addEventListener('click', () => {
     closeNotifPopover();
     navigateTo('notifications');
   });
-  document.addEventListener('click', (e) => {
-    const wrap = $('#header-notif-wrap');
-    const pop = $('#header-notif-popover');
-    if (wrap && pop && !pop.classList.contains('hidden') && !wrap.contains(e.target)) {
-      closeNotifPopover();
-    }
+
+  // Wire global tactile motion modules
+  Motion.OriginPopover?.init();
+  Motion.SquashToggle?.init();
+  Motion.HoldToConfirmButton?.init();
+
+  const headerSearchCtrl = Motion.ExpandableSearch?.init({
+    wrap: $('#header-search-wrap'),
+    shell: $('#header-search-shell'),
+    triggerBtn: $('#header-search-trigger'),
+    input: $('#header-quick-search'),
+    clearBtn: $('#header-search-clear'),
+    expandedWidth: 284,
+    collapsedWidth: 46,
+    onQueryChange: (val) => {
+      const hs = $('#hist-search');
+      if (hs) hs.value = val;
+      if (state.currentScreen === 'history') loadHistory();
+    },
+    onSubmit: (val) => {
+      const hs = $('#hist-search');
+      if (hs) hs.value = val;
+      navigateTo('history');
+    },
   });
+
+  function _mountElasticTabBars() {
+    if (!Motion.ElasticTabs) return;
+    Motion.ElasticTabs.mount($('#top-nav-tabs'), {
+      selector: '.nav-btn',
+      pillClass: 'fl-elastic-pill-contrast',
+      isActive: (b) => b.dataset.nav === state.currentScreen,
+    });
+    Motion.ElasticTabs.mount($('#qa-tabs'), {
+      selector: '.qa-tab-btn',
+      pillClass: 'fl-elastic-pill-accent',
+      isActive: (b) => b.dataset.qaTab === state.qaTab,
+    });
+    Motion.ElasticTabs.mount($('#people-view-tabs'), {
+      selector: '.people-view-btn',
+      pillClass: 'fl-elastic-pill-accent',
+      isActive: (b) => b.dataset.peopleView === state.peopleView,
+    });
+    Motion.ElasticTabs.mount($('#inv-subtabs'), {
+      selector: '.inv-tab-btn',
+      pillClass: 'fl-elastic-pill-accent',
+      isActive: (b) => b.dataset.invTab === state.invTab,
+    });
+    Motion.ElasticTabs.mount($('#an-timeframe-filters'), {
+      selector: '.an-tf-btn',
+      pillClass: 'fl-elastic-pill-accent',
+      isActive: (b) => b.dataset.anTimeframe === state.analyticsTimeframe,
+    });
+    Motion.ElasticTabs.mount($('#an-subtab-bar'), {
+      selector: '.an-subtab-btn',
+      pillClass: 'fl-elastic-pill-accent',
+      isActive: (b) => b.dataset.anSubtab === state.analyticsSubTab,
+    });
+    Motion.ElasticTabs.mount($('#bills-subtab-bar'), {
+      selector: '.bills-subtab-btn',
+      pillClass: 'fl-elastic-pill-accent',
+      isActive: (b) => b.dataset.billsSubtab === (state.billsSubTab || 'overview'),
+    });
+    Motion.ElasticTabs.mount($('#acct-drawer-tabs'), {
+      selector: '.drawer-tab-btn',
+      pillClass: 'fl-elastic-pill-contrast',
+      isActive: (b) => b.dataset.drawerTab === (state.drawerTab || 'details'),
+    });
+  }
+  _mountElasticTabBars();
 
   $('#header-privacy-btn').addEventListener('click', async () => {
     const next = !state.privacyBlur;
@@ -353,6 +775,7 @@
     }
     if (screen === 'notifications') renderNotificationsScreen();
     if (screen === 'settings') renderSettingsScreen();
+    Motion.ElasticTabs?.syncAll(false);
     if (!opts.skipScroll) {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
@@ -438,7 +861,7 @@
 
   async function refreshAll(opts = {}) {
     const reqOpts = opts.fresh ? { headers: { 'X-Sync-Fresh': '1' } } : {};
-    const [meta, dashboard, investments, people, reserves, bills, autopays, recIncomes, notifications] = await Promise.all([
+    const [meta, dashboard, investments, people, reserves, bills, autopays, recIncomes, notifications, recentTxs] = await Promise.all([
       api('/api/meta', reqOpts),
       api('/api/dashboard', reqOpts),
       api('/api/investments', reqOpts),
@@ -464,10 +887,14 @@
         if (err && err.message === 'Authentication required') throw err;
         return { now_ist: '', unread_count: 0, notifications: [] };
       }),
+      api('/api/transactions?limit=400', reqOpts).catch(() => []),
     ]);
     state.meta = meta;
     state.dashboard = dashboard;
     state.investments = investments;
+    state.invTrades = (Array.isArray(recentTxs) ? recentTxs : []).filter(
+      (t) => t.action_type === 'invest_buy' || t.action_type === 'invest_sell'
+    );
     const prefs = meta.preferences || {};
     if (meta.storage) state.storage = meta.storage;
     state.userId = prefs.user_id || state.userId || 'admin';
@@ -478,6 +905,7 @@
     state.recurringIncomes = recIncomes;
     state.notifications = notifications;
     state.analyticsCache = {};
+    _reapplyPendingOperationsAfterRefresh();
 
     const unread = Number(notifications?.unread_count ?? dashboard?.unread_notifications ?? 0);
     const hdrBadge = $('#header-notif-badge');
@@ -512,6 +940,7 @@
     if (state.currentScreen === 'history') {
       await loadHistory();
     }
+    Motion.ElasticTabs?.syncAll(true);
   }
 
   // -------------------------------------------------------------------------
@@ -807,6 +1236,7 @@
         ? 'qa-tab-btn py-2 px-2 rounded-xl text-xs sm:text-sm font-semibold glass-pill-active transition'
         : 'qa-tab-btn py-2 px-2 rounded-xl text-xs sm:text-sm font-medium text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] border border-transparent transition';
     });
+    Motion.ElasticTabs?.syncAll(false);
     renderTransactionForm($('#qa-form-container'), {
       mode: 'create',
       initialTab: state.qaTab,
@@ -951,7 +1381,7 @@
               <div class="text-sm font-semibold">Split this transaction?</div>
               <div class="text-[11px] text-slate-500 dark:text-[#94A3B8]">Off = 100% personal expense • On = split equally or by exact ₹</div>
             </div>
-            <label class="relative inline-flex items-center cursor-pointer">
+            <label data-squash-switch="1" class="squash-switch-label relative inline-flex items-center cursor-pointer">
               <input type="checkbox" class="split-toggle sr-only peer" ${expState.isSplit ? 'checked' : ''} />
               <div class="w-11 h-6 bg-slate-300/70 dark:bg-white/15 border border-white/20 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#38BDF8]"></div>
             </label>
@@ -965,7 +1395,7 @@
                 <span class="text-[11px] font-semibold text-slate-500 dark:text-[#94A3B8] mr-1">Groups:</span>
                 ${groups
                   .map(
-                    (g) => `<button type="button" data-group-id="${g.id}" class="quick-group-pill px-2.5 py-1 rounded-full glass-btn-ghost text-sky-600 dark:text-[#38BDF8] text-xs font-semibold transition">+ ${esc(g.name)}</button>`
+                    (g) => `<button type="button" data-group-id="${g.id}" data-squash-toggle="1" class="quick-group-pill qa-group-pill-btn px-2.5 py-1 rounded-full glass-btn-ghost text-sky-600 dark:text-[#38BDF8] text-xs font-semibold transition">+ ${esc(g.name)}</button>`
                   )
                   .join('')}
               </div>
@@ -978,8 +1408,8 @@
             <!-- Split Mode Selector -->
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="glass-subcard inline-flex rounded-xl p-1">
-                <button type="button" data-split-mode="equal" class="split-mode-btn px-3 py-1 rounded-lg text-xs font-semibold transition">Equal Split (1/N)</button>
-                <button type="button" data-split-mode="exact" class="split-mode-btn px-3 py-1 rounded-lg text-xs font-semibold transition">Exact Amounts (₹)</button>
+                <button type="button" data-split-mode="equal" data-squash-toggle="1" class="split-mode-btn qa-split-mode-btn px-3 py-1 rounded-lg text-xs font-semibold transition">Equal Split (1/N)</button>
+                <button type="button" data-split-mode="exact" data-squash-toggle="1" class="split-mode-btn qa-split-mode-btn px-3 py-1 rounded-lg text-xs font-semibold transition">Exact Amounts (₹)</button>
               </div>
               <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] paid-by-split-hint"></div>
             </div>
@@ -1775,14 +2205,14 @@
               </span>
             </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <label class="lb-mode-card cursor-pointer glass-subcard p-3 flex items-start gap-2.5 transition" data-mode-card="cash_bank">
+              <label class="lb-mode-card cursor-pointer glass-subcard p-3 flex items-start gap-2.5 transition" data-mode-card="cash_bank" data-squash-toggle="1">
                 <input type="radio" name="borrow_mode" value="cash_bank" class="mt-0.5 w-4 h-4 text-sky-400 shrink-0" />
                 <div class="min-w-0">
                   <div class="text-xs sm:text-sm font-semibold leading-snug">Cash / Bank Received (Credit Account)</div>
                   <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-0.5">Credits selected Bank / Cash wallet &amp; increases friend payable.</div>
                 </div>
               </label>
-              <label class="lb-mode-card cursor-pointer glass-subcard p-3 flex items-start gap-2.5 transition" data-mode-card="liability_only">
+              <label class="lb-mode-card cursor-pointer glass-subcard p-3 flex items-start gap-2.5 transition" data-mode-card="liability_only" data-squash-toggle="1">
                 <input type="radio" name="borrow_mode" value="liability_only" class="mt-0.5 w-4 h-4 text-sky-400 shrink-0" />
                 <div class="min-w-0">
                   <div class="text-xs sm:text-sm font-semibold leading-snug">Friend Paid My Bill (Liability Only — No Bank Credit)</div>
@@ -2199,9 +2629,38 @@
   }
 
   function renderPeopleScreen() {
-    const allReceivables = state.people.filter((p) => p.balance >= 0.01).sort((a, b) => b.balance - a.balance);
-    const allPayables = state.people.filter((p) => p.balance <= -0.01).sort((a, b) => a.balance - b.balance);
+    const allReceivables = state.people.filter((p) => p.balance >= 0.01);
+    const allPayables = state.people.filter((p) => p.balance <= -0.01);
     const allSettled = state.people.filter((p) => Math.abs(p.balance) < 0.01);
+
+    const view = state.peopleView || 'all';
+    $$('.people-view-btn').forEach((btn) => {
+      const active = btn.dataset.peopleView === view;
+      btn.className = active
+        ? 'people-view-btn px-3 py-1.5 rounded-xl text-xs font-semibold glass-pill-active transition'
+        : 'people-view-btn px-3 py-1.5 rounded-xl text-xs font-medium text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] transition';
+    });
+    const recCol = $('#people-receivables-col');
+    const payCol = $('#people-payables-col');
+    const colGrid = $('#people-columns-grid');
+    if (recCol && payCol && colGrid) {
+      recCol.classList.toggle('hidden', view === 'payables');
+      payCol.classList.toggle('hidden', view === 'receivables');
+      colGrid.className = view === 'all' ? 'grid grid-cols-1 lg:grid-cols-2 gap-4 items-start' : 'grid grid-cols-1 gap-4 items-start';
+    }
+    Motion.ElasticTabs?.syncAll(false);
+
+    const sortFn = (isRec) => (a, b) => {
+      if (state.peopleSort === 'name_asc') return String(a.name).localeCompare(String(b.name));
+      if (state.peopleSort === 'status') {
+        const ka = isRec ? (a.receivable_status === 'confirmed' ? 0 : 1) : (a.payable_status === 'current_cycle' ? 0 : 1);
+        const kb = isRec ? (b.receivable_status === 'confirmed' ? 0 : 1) : (b.payable_status === 'current_cycle' ? 0 : 1);
+        if (ka !== kb) return ka - kb;
+      }
+      return isRec ? b.balance - a.balance : a.balance - b.balance;
+    };
+    allReceivables.sort(sortFn(true));
+    allPayables.sort(sortFn(false));
 
     const totalReceivables = round2(allReceivables.reduce((s, p) => s + p.balance, 0));
     const totalPayables = round2(allPayables.reduce((s, p) => s + (-p.balance), 0));
@@ -2291,13 +2750,14 @@
               ${statusControls}
             </div>
           </div>
-          <div class="flex items-center gap-2.5 shrink-0">
+          <div class="flex items-center gap-2 shrink-0">
             <div class="text-right">
               <div class="text-sm sm:text-base font-bold tabular-nums">${moneySpan(p.balance, valCls, true)}</div>
             </div>
             <button type="button" data-quick-settle="${p.id}" class="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold ${quickBtnCls} transition">
               ${quickLabel}
             </button>
+            <button type="button" data-person-menu="${p.id}" aria-label="Actions for ${esc(p.name)}" class="w-7 h-7 rounded-lg glass-btn-ghost flex items-center justify-center text-xs font-bold">&vellip;</button>
           </div>
         </div>`;
     };
@@ -2380,7 +2840,7 @@
     state.analyticsCache = {};
     renderPeopleScreen();
     if (state.analyticsData) {
-      state.analyticsData = _reconcileAnalyticsWithPeople(state.analyticsData, state.people);
+      state.analyticsData = _reconcileAnalyticsWithPeople(state.analyticsData, state.people, { force: true });
       if (state.currentScreen === 'analytics') renderAnalyticsScreen();
     }
 
@@ -2418,7 +2878,7 @@
       state.analyticsCache = {};
       renderPeopleScreen();
       if (state.analyticsData) {
-        state.analyticsData = _reconcileAnalyticsWithPeople(state.analyticsData, state.people);
+        state.analyticsData = _reconcileAnalyticsWithPeople(state.analyticsData, state.people, { force: true });
         if (state.currentScreen === 'analytics') renderAnalyticsScreen();
       }
       showToast(err.message || 'Could not update status', 'error');
@@ -2434,6 +2894,7 @@
       const pid = Number(recToggle.dataset.personId);
       const nextStatus = recToggle.dataset.setReceivableStatus === 'confirmed' ? 'confirmed' : 'potential';
       await _savePersonCycleStatus(pid, 'receivable_status', nextStatus, nextStatus === 'confirmed' ? 'Confirmed' : 'Potential');
+      Motion.SquashToggle?.bounceBySelector(`[data-set-receivable-status="${nextStatus}"][data-person-id="${pid}"]`, 'pill');
       return true;
     }
 
@@ -2445,16 +2906,109 @@
       const pid = Number(payToggle.dataset.personId);
       const nextStatus = payToggle.dataset.setPayableStatus === 'deferred' ? 'deferred' : 'current_cycle';
       await _savePersonCycleStatus(pid, 'payable_status', nextStatus, nextStatus === 'deferred' ? 'Deferred' : 'This Cycle');
+      Motion.SquashToggle?.bounceBySelector(`[data-set-payable-status="${nextStatus}"][data-person-id="${pid}"]`, 'pill');
       return true;
     }
     return false;
   }
+
+  $('#people-view-tabs')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-people-view]');
+    if (!btn) return;
+    state.peopleView = btn.dataset.peopleView || 'all';
+    renderPeopleScreen();
+  });
+
+  $('#people-menu-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    Motion.OriginPopover?.openMenu(e.currentTarget, [
+      {
+        labelHtml: 'Sort: Highest Amount',
+        active: state.peopleSort === 'amount_desc',
+        onClick: () => {
+          state.peopleSort = 'amount_desc';
+          renderPeopleScreen();
+        },
+      },
+      {
+        labelHtml: 'Sort: Name (A–Z)',
+        active: state.peopleSort === 'name_asc',
+        onClick: () => {
+          state.peopleSort = 'name_asc';
+          renderPeopleScreen();
+        },
+      },
+      {
+        labelHtml: 'Sort: Confirmed / This Cycle First',
+        active: state.peopleSort === 'status',
+        onClick: () => {
+          state.peopleSort = 'status';
+          renderPeopleScreen();
+        },
+      },
+      { divider: true },
+      {
+        labelHtml: 'Reset Filters',
+        onClick: () => {
+          state.peopleView = 'all';
+          state.peopleSort = 'amount_desc';
+          if ($('#people-search')) $('#people-search').value = '';
+          renderPeopleScreen();
+        },
+      },
+    ]);
+  });
 
   $('#people-receivables-list')?.addEventListener('click', _handleStatusToggleClick);
   $('#people-payables-list')?.addEventListener('click', _handleStatusToggleClick);
 
   document.addEventListener('click', async (e) => {
     if (e.target.closest('.status-toggle-group, [data-set-receivable-status], [data-set-payable-status]')) {
+      return;
+    }
+
+    const pMenu = e.target.closest('[data-person-menu]');
+    if (pMenu) {
+      e.preventDefault();
+      e.stopPropagation();
+      const pid = Number(pMenu.dataset.personMenu);
+      const person = state.people.find((p) => p.id === pid);
+      if (!person) return;
+      Motion.OriginPopover?.openMenu(pMenu, [
+        {
+          labelHtml: 'View Full Ledger',
+          onClick: async () => {
+            try {
+              const data = await api(`/api/people/${pid}/ledger`);
+              openPersonModal(data);
+            } catch (err) {
+              showToast(err.message, 'error');
+            }
+          },
+        },
+        ...(Math.abs(person.balance) >= 0.01
+          ? [
+              {
+                labelHtml: person.balance > 0 ? 'Settle Receivable →' : 'Pay Payable →',
+                onClick: () => startSettleWithPerson(person),
+              },
+            ]
+          : []),
+        { divider: true },
+        {
+          labelHtml: 'Archive Contact',
+          danger: true,
+          onClick: async () => {
+            try {
+              await api(`/api/people/${pid}`, { method: 'PATCH', body: { is_archived: true } });
+              await refreshAll();
+              showToast(`Archived ${person.name}`);
+            } catch (err) {
+              showToast(err.message, 'error');
+            }
+          },
+        },
+      ]);
       return;
     }
 
@@ -2468,7 +3022,7 @@
       return;
     }
 
-    if (e.target.closest('.status-toggle-group, [data-set-receivable-status], [data-set-payable-status], [data-quick-settle]')) return;
+    if (e.target.closest('.status-toggle-group, [data-set-receivable-status], [data-set-payable-status], [data-quick-settle], [data-person-menu]')) return;
     const card = e.target.closest('.person-card');
     if (!card) return;
     if (e.target.closest('.money-val') && state.privacyBlur) return;
@@ -2505,22 +3059,32 @@
     }
 
     const listEl = $('#pm-entries');
-    if (entries.length === 0) {
+    const filteredEntries = entries.filter((en) => !undoQueue.isPendingKey(`tx:${en.id}`));
+    if (filteredEntries.length === 0) {
       listEl.innerHTML = `<div class="text-xs text-slate-400 dark:text-[#94A3B8] text-center py-6">No transactions recorded with ${esc(person.name)} yet.</div>`;
     } else {
-      listEl.innerHTML = entries
+      listEl.innerHTML = filteredEntries
         .map((en) => {
           const cls = en.delta >= 0 ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]';
           const libBadge = en.borrow_mode === 'liability_only'
             ? `<span class="ml-1.5 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-700 dark:text-amber-300">Liability Only</span>`
             : '';
           return `
-            <div class="glass-subcard p-3 rounded-xl flex items-center justify-between gap-2">
+            <div data-undo-key="tx:${en.id}" class="glass-subcard p-3 rounded-xl flex items-center justify-between gap-2">
               <div class="min-w-0">
                 <div class="text-xs font-semibold truncate">${esc(en.summary)}${libBadge}</div>
                 <div class="text-[11px] text-slate-400 dark:text-[#94A3B8]">${esc(en.date)}${en.note ? ' • ' + esc(en.note) : ''}</div>
               </div>
-              <div class="text-xs sm:text-sm font-bold ${cls} tabular-nums">${fmtINR(en.delta, true)}</div>
+              <div class="flex items-center gap-2 shrink-0">
+                <div class="text-xs sm:text-sm font-bold ${cls} tabular-nums">${fmtINR(en.delta, true)}</div>
+                ${holdBtnHtml({
+                  label: 'Delete',
+                  holdLabel: 'Hold...',
+                  cls: 'px-2 py-1 rounded-lg glass-btn-rose text-[10px] font-semibold',
+                  minWidthCls: 'min-w-[54px]',
+                  attrs: `data-delete-tx="${en.id}"`,
+                })}
+              </div>
             </div>`;
         })
         .join('');
@@ -2536,6 +3100,25 @@
   function renderInvestmentsScreen() {
     if (!state.investments) return;
     const { summary, silver, silver_logs, mf_stocks } = state.investments;
+
+    // Sync Investments ElasticTabs & filter toggles
+    const iTab = state.invTab || 'all';
+    $$('.inv-tab-btn').forEach((btn) => {
+      const act = btn.dataset.invTab === iTab;
+      btn.className = act
+        ? 'inv-tab-btn px-3 py-1.5 rounded-xl text-xs font-semibold glass-pill-active transition'
+        : 'inv-tab-btn px-3 py-1.5 rounded-xl text-xs font-medium text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] transition';
+    });
+    const hideZeroBtn = $('#inv-hide-zero-btn');
+    if (hideZeroBtn) {
+      hideZeroBtn.className = state.invHideZero
+        ? 'inv-hide-zero-btn px-3 py-1.5 rounded-xl glass-pill-active text-xs font-semibold transition'
+        : 'inv-hide-zero-btn px-3 py-1.5 rounded-xl glass-btn-ghost text-xs font-semibold transition';
+    }
+    $('#inv-silver-card')?.classList.toggle('hidden', iTab === 'mf_stocks' || iTab === 'trades');
+    $('#inv-mf-card')?.classList.toggle('hidden', iTab === 'silver' || iTab === 'trades');
+    $('#inv-trades-card')?.classList.toggle('hidden', iTab === 'silver' || iTab === 'mf_stocks');
+    Motion.ElasticTabs?.syncAll(false);
 
     const pnlCls = summary.unrealized_pnl >= 0 ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]';
     $('#inv-summary-strip').innerHTML = `
@@ -2566,20 +3149,30 @@
                     <th class="py-1.5 pr-3 text-right">Grams</th>
                     <th class="py-1.5 pr-3 text-right">Amount ₹</th>
                     <th class="py-1.5 pr-3 text-right">Rate ₹/g</th>
-                    <th class="py-1.5">Wallet</th>
+                    <th class="py-1.5 pr-3">Wallet</th>
+                    <th class="py-1.5 text-right">Action</th>
                   </tr>
                 </thead>
                 <tbody>
                   ${silver_logs
                     .map(
                       (l) => `
-                    <tr class="glass-table-row">
+                    <tr data-undo-key="tx:${l.id}" class="glass-table-row">
                       <td class="py-1.5 pr-3">${esc(l.date)}</td>
                       <td class="py-1.5 pr-3 font-semibold ${l.action_type === 'invest_buy' ? 'text-sky-600 dark:text-[#38BDF8]' : 'text-amber-500'}">${l.action_type === 'invest_buy' ? 'Buy' : 'Sell'}</td>
                       <td class="py-1.5 pr-3 text-right tabular-nums">${l.quantity} g</td>
                       <td class="py-1.5 pr-3 text-right tabular-nums">${moneySpan(l.amount)}</td>
                       <td class="py-1.5 pr-3 text-right tabular-nums">₹${l.rate_per_gram.toFixed(2)}/g</td>
-                      <td class="py-1.5 text-slate-500 dark:text-[#94A3B8]">${esc(l.wallet_name)}</td>
+                      <td class="py-1.5 pr-3 text-slate-500 dark:text-[#94A3B8]">${esc(l.wallet_name)}</td>
+                      <td class="py-1.5 text-right">
+                        ${holdBtnHtml({
+                          label: 'Delete',
+                          holdLabel: 'Hold...',
+                          cls: 'px-2 py-0.5 rounded-lg glass-btn-rose text-[10px] font-semibold',
+                          minWidthCls: 'min-w-[54px]',
+                          attrs: `data-delete-tx="${l.id}"`,
+                        })}
+                      </td>
                     </tr>`
                     )
                     .join('')}
@@ -2641,11 +3234,20 @@
       });
     }
 
-    const tbody = $('#inv-mf-tbody');
-    if (mf_stocks.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="8" class="px-4 py-6 text-center text-xs text-slate-400 dark:text-[#94A3B8]">No Mutual Funds or Stocks added yet. Use "Invest / Redeem" on Home.</td></tr>`;
+    let mfList = mf_stocks.filter((a) => !state.invHideZero || Number(a.quantity || 0) > 0.0001);
+    if (state.invSort === 'pnl_desc') {
+      mfList = [...mfList].sort((a, b) => Number(b.unrealized_pnl || 0) - Number(a.unrealized_pnl || 0));
+    } else if (state.invSort === 'name_asc') {
+      mfList = [...mfList].sort((a, b) => String(a.name).localeCompare(String(b.name)));
     } else {
-      tbody.innerHTML = mf_stocks
+      mfList = [...mfList].sort((a, b) => Number(b.current_value || 0) - Number(a.current_value || 0));
+    }
+
+    const tbody = $('#inv-mf-tbody');
+    if (mfList.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="8" class="px-4 py-6 text-center text-xs text-slate-400 dark:text-[#94A3B8]">No matching Mutual Funds or Stocks${state.invHideZero ? ' (zero-quantity hidden)' : ''}. Use "Invest / Redeem" on Home.</td></tr>`;
+    } else {
+      tbody.innerHTML = mfList
         .map((a) => {
           const pCls = a.unrealized_pnl >= 0 ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]';
           return `
@@ -2670,7 +3272,64 @@
         })
         .join('');
     }
+
+    const trades = (state.invTrades || []).filter((t) => !undoQueue.isPendingKey(`tx:${t.id}`));
+    const trCnt = $('#inv-trades-count');
+    if (trCnt) trCnt.textContent = `${trades.length} trade(s)`;
+    const trTbody = $('#inv-trades-tbody');
+    if (trTbody) {
+      if (trades.length === 0) {
+        trTbody.innerHTML = `<tr><td colspan="7" class="px-4 py-6 text-center text-xs text-slate-400 dark:text-[#94A3B8]">No investment buy or sell trades recorded yet.</td></tr>`;
+      } else {
+        trTbody.innerHTML = trades
+          .map((t) => {
+            const isBuy = t.action_type === 'invest_buy';
+            return `
+              <tr data-undo-key="tx:${t.id}" class="glass-table-row">
+                <td class="px-5 py-2.5 whitespace-nowrap">${esc(t.date)}</td>
+                <td class="px-3 py-2.5 font-semibold ${isBuy ? 'text-sky-600 dark:text-[#38BDF8]' : 'text-amber-500'}">${isBuy ? 'Buy' : 'Sell'}</td>
+                <td class="px-3 py-2.5 font-semibold">${esc(t.asset_name || t.category_name)}</td>
+                <td class="px-3 py-2.5 text-right tabular-nums">${t.quantity}${t.asset_type === 'Silver' ? ' g' : ''}</td>
+                <td class="px-3 py-2.5 text-right font-bold tabular-nums">${moneySpan(t.amount)}</td>
+                <td class="px-3 py-2.5 text-xs text-slate-500 dark:text-[#94A3B8]">${esc(t.wallet_name || '—')}</td>
+                <td class="px-5 py-2.5 text-right">
+                  ${holdBtnHtml({
+                    label: 'Delete',
+                    holdLabel: 'Hold...',
+                    cls: 'px-2 py-1 rounded-lg glass-btn-rose text-[11px] font-semibold',
+                    minWidthCls: 'min-w-[58px]',
+                    attrs: `data-delete-tx="${t.id}"`,
+                  })}
+                </td>
+              </tr>`;
+          })
+          .join('');
+      }
+    }
   }
+
+  $('#inv-subtabs')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-inv-tab]');
+    if (!btn) return;
+    state.invTab = btn.dataset.invTab || 'all';
+    renderInvestmentsScreen();
+  });
+
+  $('#inv-hide-zero-btn')?.addEventListener('click', () => {
+    state.invHideZero = !state.invHideZero;
+    renderInvestmentsScreen();
+  });
+
+  $('#inv-menu-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    Motion.OriginPopover?.openMenu(e.currentTarget, [
+      { labelHtml: 'Sort by Current Value', active: state.invSort === 'value_desc', onClick: () => { state.invSort = 'value_desc'; renderInvestmentsScreen(); } },
+      { labelHtml: 'Sort by P&amp;L', active: state.invSort === 'pnl_desc', onClick: () => { state.invSort = 'pnl_desc'; renderInvestmentsScreen(); } },
+      { labelHtml: 'Sort by Name (A–Z)', active: state.invSort === 'name_asc', onClick: () => { state.invSort = 'name_asc'; renderInvestmentsScreen(); } },
+      { divider: true },
+      { labelHtml: '+ Buy / Sell Investment', onClick: () => $('#inv-quick-add-btn')?.click() },
+    ]);
+  });
 
   document.addEventListener('click', async (e) => {
     const btn = e.target.closest('[data-save-asset-price]');
@@ -2737,10 +3396,31 @@
       </div>`;
 
     const grid = $('#reserves-goals-grid');
-    if (reserves.length === 0) {
+    $$('.res-filter-btn').forEach((btn) => {
+      const act = btn.dataset.resFilter === (state.resFilter || 'all');
+      btn.className = act
+        ? 'res-filter-btn px-2.5 py-1 rounded-xl text-[11px] font-semibold glass-pill-active transition'
+        : 'res-filter-btn px-2.5 py-1 rounded-xl text-[11px] font-medium text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] transition';
+    });
+
+    let visibleReserves = (reserves || []).filter((r) => !undoQueue.isPendingKey(`reserve:${r.id}`));
+    if (state.resFilter === 'completed') {
+      visibleReserves = visibleReserves.filter((r) => r.target_amount > 0 && r.current_amount >= r.target_amount - 0.005);
+    } else if (state.resFilter === 'active') {
+      visibleReserves = visibleReserves.filter((r) => !(r.target_amount > 0 && r.current_amount >= r.target_amount - 0.005));
+    }
+    if (state.resSort === 'saved_desc') {
+      visibleReserves = [...visibleReserves].sort((a, b) => Number(b.current_amount || 0) - Number(a.current_amount || 0));
+    } else if (state.resSort === 'pct_desc') {
+      visibleReserves = [...visibleReserves].sort((a, b) => Number(b.progress_pct || 0) - Number(a.progress_pct || 0));
+    } else if (state.resSort === 'name_asc') {
+      visibleReserves = [...visibleReserves].sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    }
+
+    if (visibleReserves.length === 0) {
       grid.innerHTML = `
         <div class="md:col-span-2 lg:col-span-3 glass-card p-8 text-center space-y-3">
-          <div class="text-sm font-semibold">No Savings Goals or Reserves yet</div>
+          <div class="text-sm font-semibold">${reserves.length === 0 ? 'No Savings Goals or Reserves yet' : 'No matching goals in this filter'}</div>
           <p class="text-xs text-slate-500 dark:text-[#94A3B8] max-w-md mx-auto">
             Create separate sinking funds like Travel Fund, Emergency Reserve, or Gadget Upgrade. All balances here stay completely separate from your bank accounts and Net Worth.
           </p>
@@ -2750,28 +3430,31 @@
         </div>`;
       $('#reserves-empty-new-btn')?.addEventListener('click', () => openReserveGoalModal(null));
     } else {
-      grid.innerHTML = reserves
+      grid.innerHTML = visibleReserves
         .map((r) => {
           const hasTarget = r.target_amount > 0;
           const pctWidth = hasTarget ? Math.min(100, Math.max(0, r.progress_pct)) : 0;
           const completed = hasTarget && r.current_amount >= r.target_amount - 0.005;
           return `
-            <div class="glass-card glass-card-interactive p-4 sm:p-5 flex flex-col justify-between gap-3.5">
+            <div data-undo-key="reserve:${r.id}" class="glass-card glass-card-interactive p-4 sm:p-5 flex flex-col justify-between gap-3.5">
               <div class="space-y-3">
                 <div class="flex items-start justify-between gap-2">
                   <div class="min-w-0">
                     <h4 class="text-sm sm:text-base font-bold truncate">${esc(r.name)}</h4>
                     ${r.target_date ? `<div class="text-[11px] text-sky-600 dark:text-[#38BDF8] font-medium mt-0.5">Target Date: ${esc(fmtShortDate(r.target_date))} (${esc(r.target_date)})</div>` : ''}
                   </div>
-                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
-                    completed
-                      ? 'bg-emerald-500/20 border border-emerald-400/40 text-emerald-700 dark:text-[#10B981]'
-                      : hasTarget
-                      ? 'glass-pill-active'
-                      : 'bg-slate-500/15 border border-white/10 text-slate-600 dark:text-[#94A3B8]'
-                  }">
-                    ${completed ? 'Funded ✓' : hasTarget ? `${r.progress_pct.toFixed(1)}%` : 'Open Fund'}
-                  </span>
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                      completed
+                        ? 'bg-emerald-500/20 border border-emerald-400/40 text-emerald-700 dark:text-[#10B981]'
+                        : hasTarget
+                        ? 'glass-pill-active'
+                        : 'bg-slate-500/15 border border-white/10 text-slate-600 dark:text-[#94A3B8]'
+                    }">
+                      ${completed ? 'Funded ✓' : hasTarget ? `${r.progress_pct.toFixed(1)}%` : 'Open Fund'}
+                    </span>
+                    <button type="button" data-res-menu="${r.id}" aria-label="Goal options" class="w-6 h-6 rounded-lg glass-btn-ghost flex items-center justify-center text-xs font-bold">&vellip;</button>
+                  </div>
                 </div>
 
                 <div class="grid grid-cols-3 gap-2 text-[11px]">
@@ -2810,21 +3493,26 @@
                 <button type="button" data-res-edit="${r.id}" class="px-2.5 py-1.5 rounded-xl glass-btn-ghost text-[11px] font-semibold">
                   Edit
                 </button>
-                <button type="button" data-res-delete="${r.id}" class="px-2.5 py-1.5 rounded-xl glass-btn-ghost text-rose-600 dark:text-[#F43F5E] text-[11px] font-semibold">
-                  Delete
-                </button>
+                ${holdBtnHtml({
+                  label: 'Delete',
+                  holdLabel: 'Hold...',
+                  cls: 'px-2.5 py-1.5 rounded-xl glass-btn-ghost text-rose-600 dark:text-[#F43F5E] text-[11px] font-semibold',
+                  minWidthCls: 'min-w-[64px]',
+                  attrs: `data-res-delete="${r.id}"`,
+                })}
               </div>
             </div>`;
         })
         .join('');
     }
 
-    $('#reserves-log-count').textContent = `${entries.length} entr${entries.length === 1 ? 'y' : 'ies'}`;
+    const visibleEntries = entries.filter((en) => !undoQueue.isPendingKey(`res_entry:${en.id}`));
+    $('#reserves-log-count').textContent = `${visibleEntries.length} entr${visibleEntries.length === 1 ? 'y' : 'ies'}`;
     const tbody = $('#reserves-log-tbody');
-    if (entries.length === 0) {
+    if (visibleEntries.length === 0) {
       tbody.innerHTML = `<tr><td colspan="7" class="px-4 py-6 text-center text-xs text-slate-400 dark:text-[#94A3B8]">No reserve deposits or withdrawals yet.</td></tr>`;
     } else {
-      tbody.innerHTML = entries
+      tbody.innerHTML = visibleEntries
         .map((en) => {
           const isDep = en.entry_type === 'deposit';
           const badgeCls = isDep
@@ -2835,7 +3523,7 @@
             ? `<span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-700 dark:text-[#38BDF8] border border-sky-500/25">${isDep ? `From ${esc(en.wallet_name)}` : `To ${esc(en.wallet_name)}`}</span>`
             : `<span class="text-[10px] px-2 py-0.5 rounded-full bg-white/10 border border-white/10 text-slate-500 dark:text-[#94A3B8]">Isolated</span>`;
           return `
-            <tr class="glass-table-row">
+            <tr data-undo-key="res_entry:${en.id}" class="glass-table-row">
               <td class="px-4 py-2.5 whitespace-nowrap">${esc(en.date)}</td>
               <td class="px-3 py-2.5 font-semibold">${esc(en.reserve_name)}</td>
               <td class="px-3 py-2.5">
@@ -2849,7 +3537,13 @@
                   <button type="button" data-link-res-entry="${en.id}" class="px-2 py-1 rounded-lg glass-btn-ghost text-[11px] font-semibold">
                     ${en.wallet_name ? 'Change Wallet' : 'Link Wallet'}
                   </button>
-                  <button type="button" data-del-res-entry="${en.id}" class="px-2 py-1 rounded-lg glass-btn-rose text-[11px] font-semibold">Delete</button>
+                  ${holdBtnHtml({
+                    label: 'Delete',
+                    holdLabel: 'Hold...',
+                    cls: 'px-2 py-1 rounded-lg glass-btn-rose text-[11px] font-semibold',
+                    minWidthCls: 'min-w-[58px]',
+                    attrs: `data-del-res-entry="${en.id}"`,
+                  })}
                 </div>
               </td>
             </tr>`;
@@ -3127,32 +3821,34 @@
       if (en) openReserveLinkWalletModal(en);
       return;
     }
-    const delBtn = e.target.closest('[data-res-delete]');
-    if (delBtn) {
-      const r = state.reserves?.reserves.find((x) => x.id === Number(delBtn.dataset.resDelete));
+    const resMenuBtn = e.target.closest('[data-res-menu]');
+    if (resMenuBtn) {
+      e.stopPropagation();
+      const r = state.reserves?.reserves.find((x) => x.id === Number(resMenuBtn.dataset.resMenu));
       if (!r) return;
-      if (!confirm(`Delete goal "${r.name}" and all its reserve activity entries? Any wallet-linked transfers will be restored to their Bank/Cash accounts.`)) return;
-      try {
-        await api(`/api/reserves/${r.id}`, { method: 'DELETE' });
-        showToast('Goal / Reserve deleted');
-        await refreshAll();
-      } catch (err) {
-        showToast(err.message, 'error');
-      }
+      Motion.OriginPopover?.openMenu(resMenuBtn, [
+        { labelHtml: '+ Deposit Funds', onClick: () => openReserveEntryModal(r, 'deposit') },
+        { labelHtml: 'Withdraw / Spend', disabled: r.current_amount <= 0, onClick: () => openReserveEntryModal(r, 'withdrawal') },
+        { labelHtml: 'Edit Goal', onClick: () => openReserveGoalModal(r) },
+      ]);
       return;
     }
-    const delEntryBtn = e.target.closest('[data-del-res-entry]');
-    if (delEntryBtn) {
-      const eid = Number(delEntryBtn.dataset.delResEntry);
-      if (!confirm('Delete this reserve entry? Only this Goal / Reserve balance will be adjusted.')) return;
-      try {
-        await api(`/api/reserves/entries/${eid}`, { method: 'DELETE' });
-        showToast('Reserve entry deleted');
-        await refreshAll();
-      } catch (err) {
-        showToast(err.message, 'error');
-      }
+    const resFilterBtn = e.target.closest('[data-res-filter]');
+    if (resFilterBtn) {
+      state.resFilter = resFilterBtn.dataset.resFilter || 'all';
+      renderReservesScreen();
+      return;
     }
+  });
+
+  $('#reserves-menu-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    Motion.OriginPopover?.openMenu(e.currentTarget, [
+      { labelHtml: 'Default Order', active: state.resSort === 'default', onClick: () => { state.resSort = 'default'; renderReservesScreen(); } },
+      { labelHtml: 'Highest Saved', active: state.resSort === 'saved_desc', onClick: () => { state.resSort = 'saved_desc'; renderReservesScreen(); } },
+      { labelHtml: 'Highest % Completed', active: state.resSort === 'pct_desc', onClick: () => { state.resSort = 'pct_desc'; renderReservesScreen(); } },
+      { labelHtml: 'Name (A–Z)', active: state.resSort === 'name_asc', onClick: () => { state.resSort = 'name_asc'; renderReservesScreen(); } },
+    ]);
   });
 
   // -------------------------------------------------------------------------
@@ -3185,7 +3881,13 @@
         cancelled: 'bg-rose-500/15 border border-rose-500/30 text-rose-700 dark:text-[#F43F5E]',
         completed: 'glass-pill-active',
       };
-      grid.innerHTML = autopays
+      const visibleAp = autopays.filter((a) => {
+        if (undoQueue.isPendingKey(`autopay:${a.id}`)) return false;
+        if (state.billsStatusFilter === 'active') return a.status === 'active';
+        if (state.billsStatusFilter === 'paused') return a.status === 'paused';
+        return true;
+      });
+      grid.innerHTML = visibleAp
         .map((a) => {
           const bCls = badgeClsMap[a.status] || badgeClsMap.paused;
           const durText = a.duration_months > 0 ? `${a.executed_count}/${a.duration_months} debits` : `${a.executed_count} debits (Ongoing)`;
@@ -3193,7 +3895,7 @@
           const isCompleted = a.status === 'completed';
           const isPaused = a.status === 'paused';
           return `
-            <div class="glass-card glass-card-interactive p-4 sm:p-5 flex flex-col justify-between gap-3.5">
+            <div data-undo-key="autopay:${a.id}" class="glass-card glass-card-interactive p-4 sm:p-5 flex flex-col justify-between gap-3.5">
               <div class="space-y-3">
                 <div class="flex items-start justify-between gap-2">
                   <div class="min-w-0">
@@ -3224,27 +3926,37 @@
                 ${!isCancelled && !isCompleted ? `<button type="button" data-autopay-toggle="${a.id}" class="flex-1 px-2.5 py-1.5 rounded-xl glass-btn-ghost text-[11px] font-semibold">${isPaused ? 'Resume' : 'Pause'}</button>` : ''}
                 ${!isCancelled && !isCompleted ? `<button type="button" data-autopay-cancel="${a.id}" class="px-2.5 py-1.5 rounded-xl glass-btn-ghost text-amber-600 dark:text-amber-300 text-[11px] font-semibold">Cancel</button>` : ''}
                 <button type="button" data-autopay-edit="${a.id}" class="px-2.5 py-1.5 rounded-xl glass-btn-ghost text-[11px] font-semibold">Edit</button>
-                <button type="button" data-autopay-delete="${a.id}" class="px-2.5 py-1.5 rounded-xl glass-btn-ghost text-rose-600 dark:text-[#F43F5E] text-[11px] font-semibold">Delete</button>
+                ${holdBtnHtml({
+                  label: 'Delete',
+                  holdLabel: 'Hold...',
+                  cls: 'px-2.5 py-1.5 rounded-xl glass-btn-ghost text-rose-600 dark:text-[#F43F5E] text-[11px] font-semibold',
+                  minWidthCls: 'min-w-[64px]',
+                  attrs: `data-autopay-delete="${a.id}"`,
+                })}
               </div>
             </div>`;
         })
         .join('');
     }
 
-    $('#autopay-exec-count').textContent = `${recent_executions.length} execution(s)`;
+    const visibleExecs = recent_executions.filter((ex) => !ex.transaction_id || !undoQueue.isPendingKey(`tx:${ex.transaction_id}`));
+    $('#autopay-exec-count').textContent = `${visibleExecs.length} execution(s)`;
     const tbody = $('#autopay-exec-tbody');
-    if (recent_executions.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="5" class="px-4 py-6 text-center text-xs text-slate-400 dark:text-[#94A3B8]">No auto-pay debits executed yet.</td></tr>`;
+    if (visibleExecs.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="6" class="px-4 py-6 text-center text-xs text-slate-400 dark:text-[#94A3B8]">No auto-pay debits executed yet.</td></tr>`;
     } else {
-      tbody.innerHTML = recent_executions
+      tbody.innerHTML = visibleExecs
         .map(
           (ex) => `
-          <tr class="glass-table-row">
-            <td class="px-4 py-2.5 whitespace-nowrap font-mono text-xs">${esc(ex.scheduled_at_ist)} IST</td>
+          <tr ${ex.transaction_id ? `data-undo-key="tx:${ex.transaction_id}"` : ''} class="glass-table-row">
+            <td class="px-5 py-2.5 whitespace-nowrap font-mono text-xs">${esc(ex.scheduled_at_ist)} IST</td>
             <td class="px-3 py-2.5 font-semibold">${esc(ex.autopay_name)}</td>
             <td class="px-3 py-2.5 text-xs"><span class="px-2 py-0.5 rounded-full glass-subcard font-mono">#${ex.cycle_index} (${esc(ex.cycle_key)})</span></td>
             <td class="px-3 py-2.5 text-xs text-slate-500 dark:text-[#94A3B8]">${esc(ex.wallet_name || '—')}</td>
-            <td class="px-4 py-2.5 text-right font-bold text-rose-600 dark:text-[#F43F5E]">${moneySpan(ex.amount)}</td>
+            <td class="px-3 py-2.5 text-right font-bold text-rose-600 dark:text-[#F43F5E]">${moneySpan(ex.amount)}</td>
+            <td class="px-5 py-2.5 text-right">
+              ${ex.transaction_id ? holdBtnHtml({ label: 'Delete', holdLabel: 'Hold...', cls: 'px-2 py-1 rounded-lg glass-btn-rose text-[11px] font-semibold', minWidthCls: 'min-w-[58px]', attrs: `data-delete-tx="${ex.transaction_id}"` }) : '<span class="text-[11px] text-slate-400">—</span>'}
+            </td>
           </tr>`
         )
         .join('');
@@ -3388,19 +4100,6 @@
       if (ap) openAutoPayModal(ap);
       return;
     }
-    const delBtn = e.target.closest('[data-autopay-delete]');
-    if (delBtn) {
-      const ap = state.autopays?.autopays.find((x) => x.id === Number(delBtn.dataset.autopayDelete));
-      if (!ap) return;
-      if (!confirm(`Delete Auto-Pay "${ap.name}"? Past transactions already executed remain in History.`)) return;
-      try {
-        await api(`/api/autopays/${ap.id}`, { method: 'DELETE' });
-        showToast('Auto-Pay deleted');
-        await refreshAll();
-      } catch (err) {
-        showToast(err.message, 'error');
-      }
-    }
   });
 
   // -------------------------------------------------------------------------
@@ -3449,6 +4148,7 @@
       const panel = $(`#bills-panel-${t}`);
       if (panel) panel.classList.toggle('hidden', t !== activeTab);
     });
+    Motion.ElasticTabs?.syncAll(false);
 
     // 1. Unified 4-Card KPI Strip
     const dueNow = round2(billsSum.total_due_now || 0);
@@ -3766,6 +4466,7 @@
 
   function renderBillsUnifiedHistory() {
     const billPays = (state.bills?.recent_payments || []).map((p) => ({
+      txId: p.transaction_id,
       sortKey: `${p.paid_date} 23:59`,
       when: p.paid_date,
       name: p.bill_name,
@@ -3777,6 +4478,7 @@
       isIncome: false,
     }));
     const apExecs = (state.autopays?.recent_executions || []).map((ex) => ({
+      txId: ex.transaction_id,
       sortKey: ex.scheduled_at_ist || '',
       when: `${ex.scheduled_at_ist} IST`,
       name: ex.autopay_name,
@@ -3788,6 +4490,7 @@
       isIncome: false,
     }));
     const riExecs = (state.recurringIncomes?.recent_executions || []).map((ex) => ({
+      txId: ex.transaction_id,
       sortKey: ex.scheduled_at_ist || '',
       when: `${ex.scheduled_at_ist} IST`,
       name: ex.income_name,
@@ -3808,6 +4511,7 @@
     });
 
     const combined = [...billPays, ...apExecs, ...riExecs]
+      .filter((item) => !item.txId || !undoQueue.isPendingKey(`tx:${item.txId}`))
       .filter((item) => filter === 'all' || item.kind === filter)
       .sort((a, b) => b.sortKey.localeCompare(a.sortKey));
 
@@ -3817,7 +4521,7 @@
     const tbody = $('#bills-unified-hist-tbody');
     if (!tbody) return;
     if (combined.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="6" class="px-4 py-8 text-center text-xs text-slate-400 dark:text-[#94A3B8]">No fixed-flow payments, auto-pay executions, or recurring income credits match this filter yet.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="7" class="px-4 py-8 text-center text-xs text-slate-400 dark:text-[#94A3B8]">No fixed-flow payments, auto-pay executions, or recurring income credits match this filter yet.</td></tr>`;
       return;
     }
 
@@ -3833,13 +4537,16 @@
           ? moneySpan(item.amount, 'text-emerald-600 dark:text-[#34D399]', true)
           : moneySpan(-item.amount, 'text-rose-600 dark:text-[#FB7185]', true);
         return `
-          <tr class="glass-table-row">
+          <tr ${item.txId ? `data-undo-key="tx:${item.txId}"` : ''} class="glass-table-row">
             <td class="px-5 py-2.5 whitespace-nowrap font-mono text-xs tabular-nums">${esc(item.when)}</td>
             <td class="px-3 py-2.5 font-semibold">${esc(item.name)}</td>
             <td class="px-3 py-2.5"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${kindBadgeCls[item.kind]}">${esc(item.kindLabel)}</span></td>
             <td class="px-3 py-2.5 text-xs"><span class="px-2 py-0.5 rounded-full glass-subcard font-mono">${esc(item.cycle)}</span></td>
             <td class="px-3 py-2.5 text-xs text-slate-500 dark:text-[#94A3B8]">${esc(item.account)}</td>
-            <td class="px-5 py-2.5 text-right font-bold tabular-nums">${amtHtml}</td>
+            <td class="px-3 py-2.5 text-right font-bold tabular-nums">${amtHtml}</td>
+            <td class="px-5 py-2.5 text-right">
+              ${item.txId ? holdBtnHtml({ label: 'Delete', holdLabel: 'Hold...', cls: 'px-2 py-1 rounded-lg glass-btn-rose text-[11px] font-semibold', minWidthCls: 'min-w-[58px]', attrs: `data-delete-tx="${item.txId}"` }) : '<span class="text-[11px] text-slate-400">—</span>'}
+            </td>
           </tr>`;
       })
       .join('');
@@ -3873,7 +4580,13 @@
         paid: 'bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 dark:text-[#10B981]',
         paused: 'bg-slate-500/15 border border-slate-400/30 text-slate-600 dark:text-[#94A3B8]',
       };
-      grid.innerHTML = bills
+      const visibleBills = bills.filter((b) => {
+        if (undoQueue.isPendingKey(`bill:${b.id}`)) return false;
+        if (state.billsStatusFilter === 'active') return !b.is_paused;
+        if (state.billsStatusFilter === 'paused') return Boolean(b.is_paused);
+        return true;
+      });
+      grid.innerHTML = visibleBills
         .map((b) => {
           const bCls = badgeStyles[b.status] || badgeStyles.upcoming;
           const borderAccent =
@@ -3888,7 +4601,7 @@
           const payBtnCls = b.status === 'overdue' ? 'glass-btn-rose' : b.status === 'due' ? 'glass-btn-emerald' : 'glass-btn-primary';
           const payBtnLabel = b.status === 'upcoming' ? 'Pay Early' : 'Pay Now';
           return `
-            <div class="glass-card glass-card-interactive p-4 sm:p-5 flex flex-col justify-between gap-3.5 ${borderAccent}">
+            <div data-undo-key="bill:${b.id}" class="glass-card glass-card-interactive p-4 sm:p-5 flex flex-col justify-between gap-3.5 ${borderAccent}">
               <div class="space-y-3">
                 <div class="flex items-start justify-between gap-2">
                   <div class="min-w-0">
@@ -3923,27 +4636,37 @@
                 }
                 <button type="button" data-bill-edit="${b.id}" class="px-2.5 py-1.5 rounded-xl glass-btn-ghost text-[11px] font-semibold">Edit</button>
                 <button type="button" data-bill-toggle-pause="${b.id}" class="px-2.5 py-1.5 rounded-xl glass-btn-ghost text-[11px] font-semibold">${b.is_paused ? 'Resume' : 'Pause'}</button>
-                <button type="button" data-bill-delete="${b.id}" class="px-2.5 py-1.5 rounded-xl glass-btn-ghost text-rose-600 dark:text-[#F43F5E] text-[11px] font-semibold">Delete</button>
+                ${holdBtnHtml({
+                  label: 'Delete',
+                  holdLabel: 'Hold...',
+                  cls: 'px-2.5 py-1.5 rounded-xl glass-btn-ghost text-rose-600 dark:text-[#F43F5E] text-[11px] font-semibold',
+                  minWidthCls: 'min-w-[64px]',
+                  attrs: `data-bill-delete="${b.id}"`,
+                })}
               </div>
             </div>`;
         })
         .join('');
     }
 
-    $('#bills-payments-count').textContent = `${recent_payments.length} payment(s)`;
+    const visiblePays = recent_payments.filter((p) => !p.transaction_id || !undoQueue.isPendingKey(`tx:${p.transaction_id}`));
+    $('#bills-payments-count').textContent = `${visiblePays.length} payment(s)`;
     const tbody = $('#bills-payments-tbody');
-    if (recent_payments.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="5" class="px-4 py-6 text-center text-xs text-slate-400 dark:text-[#94A3B8]">No recurring bill payments recorded yet.</td></tr>`;
+    if (visiblePays.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="6" class="px-4 py-6 text-center text-xs text-slate-400 dark:text-[#94A3B8]">No recurring bill payments recorded yet.</td></tr>`;
     } else {
-      tbody.innerHTML = recent_payments
+      tbody.innerHTML = visiblePays
         .map(
           (p) => `
-          <tr class="glass-table-row">
-            <td class="px-4 py-2.5 whitespace-nowrap">${esc(p.paid_date)}</td>
+          <tr ${p.transaction_id ? `data-undo-key="tx:${p.transaction_id}"` : ''} class="glass-table-row">
+            <td class="px-5 py-2.5 whitespace-nowrap">${esc(p.paid_date)}</td>
             <td class="px-3 py-2.5 font-semibold">${esc(p.bill_name)}</td>
             <td class="px-3 py-2.5 text-xs"><span class="px-2 py-0.5 rounded-full glass-subcard font-mono">${esc(p.cycle_key)}</span></td>
             <td class="px-3 py-2.5 text-xs text-slate-500 dark:text-[#94A3B8]">${esc(p.wallet_name || '—')}</td>
-            <td class="px-4 py-2.5 text-right font-bold text-rose-600 dark:text-[#F43F5E]">${moneySpan(p.paid_amount)}</td>
+            <td class="px-3 py-2.5 text-right font-bold text-rose-600 dark:text-[#F43F5E]">${moneySpan(p.paid_amount)}</td>
+            <td class="px-5 py-2.5 text-right">
+              ${p.transaction_id ? holdBtnHtml({ label: 'Delete', holdLabel: 'Hold...', cls: 'px-2 py-1 rounded-lg glass-btn-rose text-[11px] font-semibold', minWidthCls: 'min-w-[58px]', attrs: `data-delete-tx="${p.transaction_id}"` }) : '<span class="text-[11px] text-slate-400">—</span>'}
+            </td>
           </tr>`
         )
         .join('');
@@ -4192,19 +4915,15 @@
       }
       return;
     }
-    const delBtn = e.target.closest('[data-bill-delete]');
-    if (delBtn) {
-      const b = state.bills?.bills.find((x) => x.id === Number(delBtn.dataset.billDelete));
-      if (!b) return;
-      if (!confirm(`Delete recurring bill "${b.name}"? (Past expense transactions in your History will remain intact.)`)) return;
-      try {
-        await api(`/api/bills/${b.id}`, { method: 'DELETE' });
-        showToast('Recurring bill deleted');
-        await refreshAll();
-      } catch (err) {
-        showToast(err.message, 'error');
-      }
-    }
+  });
+
+  $('#bills-menu-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    Motion.OriginPopover?.openMenu(e.currentTarget, [
+      { labelHtml: 'Show All Statuses', active: state.billsStatusFilter === 'all', onClick: () => { state.billsStatusFilter = 'all'; renderBillsScreen(); renderAutoPaysSection(); renderRecurringIncomesSection(); } },
+      { labelHtml: 'Active Only', active: state.billsStatusFilter === 'active', onClick: () => { state.billsStatusFilter = 'active'; renderBillsScreen(); renderAutoPaysSection(); renderRecurringIncomesSection(); } },
+      { labelHtml: 'Paused Only', active: state.billsStatusFilter === 'paused', onClick: () => { state.billsStatusFilter = 'paused'; renderBillsScreen(); renderAutoPaysSection(); renderRecurringIncomesSection(); } },
+    ]);
   });
 
   // -------------------------------------------------------------------------
@@ -4272,13 +4991,19 @@
         rental: 'Rental / Retainer',
         other: 'Recurring Income',
       };
-      grid.innerHTML = incomes
+      const visibleIncomes = incomes.filter((ri) => {
+        if (undoQueue.isPendingKey(`ri:${ri.id}`)) return false;
+        if (state.billsStatusFilter === 'active') return ri.status === 'active';
+        if (state.billsStatusFilter === 'paused') return ri.status === 'paused';
+        return true;
+      });
+      grid.innerHTML = visibleIncomes
         .map((ri) => {
           const [sLabel, sCls] = statusBadge[ri.status] || statusBadge.active;
           const durText = ri.duration_months > 0 ? `${ri.executed_count}/${ri.duration_months} mo (${ri.remaining_count} left)` : `${ri.executed_count} credited • Ongoing`;
           const canControl = ri.status === 'active' || ri.status === 'paused';
           return `
-            <div class="glass-card p-4 space-y-3">
+            <div data-undo-key="ri:${ri.id}" class="glass-card p-4 space-y-3">
               <div class="flex items-start justify-between gap-2">
                 <div class="min-w-0">
                   <div class="text-sm font-bold truncate">${esc(ri.name)}</div>
@@ -4300,27 +5025,37 @@
                 <button type="button" data-ri-edit="${ri.id}" class="px-2.5 py-1 rounded-lg glass-btn-ghost text-[11px] font-semibold">Edit</button>
                 ${canControl ? `<button type="button" data-ri-toggle="${ri.id}" class="px-2.5 py-1 rounded-lg glass-btn-ghost text-[11px] font-semibold">${ri.status === 'paused' ? 'Resume' : 'Pause'}</button>` : ''}
                 ${canControl ? `<button type="button" data-ri-cancel="${ri.id}" class="px-2.5 py-1 rounded-lg glass-btn-ghost text-[11px] font-semibold text-amber-600 dark:text-amber-300">Cancel</button>` : ''}
-                <button type="button" data-ri-delete="${ri.id}" class="px-2.5 py-1 rounded-lg glass-btn-rose text-[11px] font-semibold ml-auto">Delete</button>
+                ${holdBtnHtml({
+                  label: 'Delete',
+                  holdLabel: 'Hold...',
+                  cls: 'px-2.5 py-1 rounded-lg glass-btn-rose text-[11px] font-semibold ml-auto',
+                  minWidthCls: 'min-w-[62px]',
+                  attrs: `data-ri-delete="${ri.id}"`,
+                })}
               </div>
             </div>`;
         })
         .join('');
     }
 
-    $('#rec-income-exec-count').textContent = `${recent_executions.length} credit(s)`;
+    const visibleRiExecs = recent_executions.filter((ex) => !ex.transaction_id || !undoQueue.isPendingKey(`tx:${ex.transaction_id}`));
+    $('#rec-income-exec-count').textContent = `${visibleRiExecs.length} credit(s)`;
     const tbody = $('#rec-income-exec-tbody');
-    if (!recent_executions.length) {
-      tbody.innerHTML = `<tr><td colspan="5" class="px-4 py-6 text-center text-xs text-slate-400 dark:text-[#94A3B8]">No recurring income credits executed yet.</td></tr>`;
+    if (!visibleRiExecs.length) {
+      tbody.innerHTML = `<tr><td colspan="6" class="px-4 py-6 text-center text-xs text-slate-400 dark:text-[#94A3B8]">No recurring income credits executed yet.</td></tr>`;
     } else {
-      tbody.innerHTML = recent_executions
+      tbody.innerHTML = visibleRiExecs
         .map(
           (ex) => `
-          <tr class="border-b border-slate-900/5 dark:border-white/[0.06] hover:bg-white/[0.04]">
-            <td class="px-4 py-2.5 text-xs tabular-nums">${esc(ex.scheduled_at_ist)} IST</td>
+          <tr ${ex.transaction_id ? `data-undo-key="tx:${ex.transaction_id}"` : ''} class="border-b border-slate-900/5 dark:border-white/[0.06] hover:bg-white/[0.04]">
+            <td class="px-5 py-2.5 text-xs tabular-nums">${esc(ex.scheduled_at_ist)} IST</td>
             <td class="px-3 py-2.5 font-semibold">${esc(ex.income_name)}</td>
             <td class="px-3 py-2.5 text-xs tabular-nums">#${ex.cycle_index} (${esc(ex.cycle_key)})</td>
             <td class="px-3 py-2.5 text-xs">${esc(ex.wallet_name)}</td>
-            <td class="px-4 py-2.5 text-right font-bold tabular-nums">${moneySpan(ex.amount, 'text-emerald-600 dark:text-[#10B981]', true)}</td>
+            <td class="px-3 py-2.5 text-right font-bold tabular-nums">${moneySpan(ex.amount, 'text-emerald-600 dark:text-[#10B981]', true)}</td>
+            <td class="px-5 py-2.5 text-right">
+              ${ex.transaction_id ? holdBtnHtml({ label: 'Delete', holdLabel: 'Hold...', cls: 'px-2 py-1 rounded-lg glass-btn-rose text-[11px] font-semibold', minWidthCls: 'min-w-[58px]', attrs: `data-delete-tx="${ex.transaction_id}"` }) : '<span class="text-[11px] text-slate-400">—</span>'}
+            </td>
           </tr>`
         )
         .join('');
@@ -4548,20 +5283,6 @@
     if (editBtn) {
       const ri = state.recurringIncomes?.recurring_incomes.find((x) => x.id === Number(editBtn.dataset.riEdit));
       if (ri) openRecurringIncomeModal(ri);
-      return;
-    }
-    const delBtn = e.target.closest('[data-ri-delete]');
-    if (delBtn) {
-      const ri = state.recurringIncomes?.recurring_incomes.find((x) => x.id === Number(delBtn.dataset.riDelete));
-      if (!ri) return;
-      if (!confirm(`Delete recurring income "${ri.name}"? Past transactions already credited remain in History.`)) return;
-      try {
-        await api(`/api/recurring-incomes/${ri.id}`, { method: 'DELETE' });
-        showToast('Recurring income deleted');
-        await refreshAll();
-      } catch (err) {
-        showToast(err.message, 'error');
-      }
       return;
     }
     const bTabBtn = e.target.closest('[data-bills-subtab]');
@@ -4923,8 +5644,9 @@
     };
   }
 
-  function _reconcileAnalyticsWithPeople(data, peopleList) {
-    if (!data || !Array.isArray(peopleList) || peopleList.length === 0) return data;
+  function _reconcileAnalyticsWithPeople(data, peopleList, opts = {}) {
+    if (!data || !Array.isArray(peopleList)) return data;
+    if (peopleList.length === 0 && !opts.force) return data;
     const sc = data.spend_capacity || {};
     const wf = sc.waterfall || {};
     const c1 = wf.cycle1 || {};
@@ -4939,7 +5661,12 @@
     const curCyclePay = round2(peopleList.filter((p) => Number(p.balance || 0) <= -0.01 && (p.payable_status || 'current_cycle') !== 'deferred').reduce((s, p) => s + (-Number(p.balance || 0)), 0));
     const deferredPay = round2(Math.max(0, iOwe - curCyclePay));
 
+    const bankCash = round2(Number(c1.current_liquid_cash ?? sc.available_liquid_cash ?? 0));
+    const ccBilled = round2(Number(c1.cc_billed_due ?? sc.cc_billed_due ?? 0));
+    const billsDue = round2(Number(c1.current_due_bills ?? sc.bills_due_now ?? 0));
+
     if (
+      !opts.force &&
       Math.abs(confirmedRec - Number(c1.confirmed_receivables ?? -1)) < 0.01 &&
       Math.abs(potentialRec - Number(c1.potential_receivables ?? -1)) < 0.01 &&
       Math.abs(curCyclePay - Number(c1.current_cycle_payables ?? -1)) < 0.01 &&
@@ -4948,9 +5675,6 @@
       return data;
     }
 
-    const bankCash = round2(Number(c1.current_liquid_cash ?? sc.available_liquid_cash ?? 0));
-    const ccBilled = round2(Number(c1.cc_billed_due ?? sc.cc_billed_due ?? 0));
-    const billsDue = round2(Number(c1.current_due_bills ?? sc.bills_due_now ?? 0));
     const daysRem = Math.max(1, Number(sc.days_remaining_in_month || 1));
 
     const c1Commit = round2(ccBilled + billsDue + curCyclePay);
@@ -5054,6 +5778,9 @@
           ...wf,
           cycle1: {
             ...c1,
+            _synced_cash: bankCash,
+            _synced_cc_billed: ccBilled,
+            _synced_bills: billsDue,
             confirmed_receivables: confirmedRec,
             potential_receivables: potentialRec,
             collectible_receivables: owedToMe,
@@ -5996,10 +6723,65 @@
         : 'an-rhythm-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold text-slate-500 dark:text-[#94A3B8] whitespace-nowrap transition';
     });
 
+    Motion.ElasticTabs?.syncAll(false);
     renderAnalyticsCharts();
   }
 
+  function _downloadCanvasPng(canvasId, filename) {
+    const cv = $(`#${canvasId}`);
+    if (!cv || cv.classList.contains('hidden')) {
+      showToast('Chart has no data to export yet', 'info');
+      return;
+    }
+    const link = document.createElement('a');
+    link.download = filename;
+    link.href = cv.toDataURL('image/png');
+    link.click();
+    showToast('Chart PNG exported');
+  }
+
+  $('#home-alloc-menu-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    Motion.OriginPopover?.openMenu(e.currentTarget, [
+      { labelHtml: 'Export Chart as PNG', onClick: () => _downloadCanvasPng('chart-allocation', 'finledger-allocation.png') },
+      { labelHtml: 'Open Wealth &amp; Allocation', onClick: () => { state.analyticsSubTab = 'wealth'; navigateTo('analytics'); } },
+      { labelHtml: 'Manage Accounts', onClick: () => { state.settingsPanel = 'wallets'; navigateTo('settings'); } },
+    ]);
+  });
+
+  $('#home-exp-menu-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    Motion.OriginPopover?.openMenu(e.currentTarget, [
+      { labelHtml: 'Export Chart as PNG', onClick: () => _downloadCanvasPng('chart-expenses', 'finledger-expenses.png') },
+      { labelHtml: 'Spending Deep Dive', onClick: () => { state.analyticsSubTab = 'spending'; navigateTo('analytics'); } },
+      { labelHtml: 'View Expense Ledger', onClick: () => { $('#hist-filter-action').value = 'expense'; navigateTo('history'); } },
+    ]);
+  });
+
   document.addEventListener('click', (e) => {
+    const chartMenu = e.target.closest('[data-an-chart-menu]');
+    if (chartMenu) {
+      e.stopPropagation();
+      const which = chartMenu.dataset.anChartMenu;
+      Motion.OriginPopover?.openMenu(chartMenu, [
+        {
+          labelHtml: 'Export Chart as PNG',
+          onClick: () => _downloadCanvasPng(which === 'rhythm' ? 'chart-an-rhythm' : 'chart-an-trend', `finledger-${which}.png`),
+        },
+        {
+          labelHtml: 'Open Spending Breakdown',
+          onClick: () => {
+            state.analyticsSubTab = 'spending';
+            renderAnalyticsScreen();
+          },
+        },
+        {
+          labelHtml: 'View Transactions Ledger',
+          onClick: () => navigateTo('history'),
+        },
+      ]);
+      return;
+    }
     const tfBtn = e.target.closest('[data-an-timeframe]');
     if (tfBtn) {
       loadAnalyticsScreen(tfBtn.dataset.anTimeframe);
@@ -6086,8 +6868,28 @@
   }
 
   function renderHistoryList() {
+    const curAct = $('#hist-filter-action')?.value || '';
+    $$('.hist-quick-filter-btn').forEach((btn) => {
+      const act = (btn.dataset.histQuickAction || '') === curAct;
+      btn.className = act
+        ? 'hist-quick-filter-btn px-3 py-1 rounded-full text-[11px] font-semibold glass-pill-active transition'
+        : 'hist-quick-filter-btn px-3 py-1 rounded-full text-[11px] font-semibold glass-btn-ghost transition';
+    });
+
+    let items = (state.transactions || []).filter((tx) => {
+      const k = tx._isReserveEntry ? `res_entry:${tx.id}` : `tx:${tx.id}`;
+      return !undoQueue.isPendingKey(k);
+    });
+    if (state.histSort === 'date_asc') {
+      items = [...items].sort((a, b) => (a.date !== b.date ? a.date.localeCompare(b.date) : a.id - b.id));
+    } else if (state.histSort === 'amt_desc') {
+      items = [...items].sort((a, b) => Number(b.amount || 0) - Number(a.amount || 0));
+    } else if (state.histSort === 'amt_asc') {
+      items = [...items].sort((a, b) => Number(a.amount || 0) - Number(b.amount || 0));
+    }
+
     const el = $('#history-list');
-    if (!state.transactions.length) {
+    if (!items.length) {
       el.innerHTML = `<div class="glass-card p-8 text-center text-sm text-slate-400 dark:text-[#94A3B8]">No matching transactions found.</div>`;
       return;
     }
@@ -6100,7 +6902,7 @@
       invest_sell: ['Invest Sell', 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/25'],
     };
 
-    el.innerHTML = state.transactions
+    el.innerHTML = items
       .map((tx) => {
         if (tx._isReserveEntry) {
           const isDep = tx.entry_type === 'deposit';
@@ -6115,7 +6917,7 @@
             ? `<span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-sky-500/15 border border-sky-500/25 text-sky-700 dark:text-[#38BDF8]">${isDep ? `From ${esc(tx.wallet_name)}` : `To ${esc(tx.wallet_name)}`}</span>`
             : `<span class="text-[10px] px-2 py-0.5 rounded-full bg-white/10 border border-white/15 text-slate-500 dark:text-[#94A3B8]">Excluded from Net Worth</span>`;
           return `
-            <div class="glass-card glass-card-interactive p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div data-undo-key="res_entry:${tx.id}" class="glass-card glass-card-interactive p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div class="min-w-0">
                 <div class="flex flex-wrap items-center gap-2">
                   <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${badgeCls}">${badgeLbl}</span>
@@ -6128,7 +6930,13 @@
               <div class="flex sm:flex-col items-center sm:items-end justify-between gap-2 shrink-0">
                 <div class="text-base font-bold ${isDep ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]'}">${moneySpan(tx.amount)}</div>
                 <div class="flex items-center gap-1.5">
-                  <button type="button" data-del-res-entry="${tx.id}" class="px-2.5 py-1 rounded-lg glass-btn-rose text-xs font-semibold">Delete</button>
+                  ${holdBtnHtml({
+                    label: 'Delete',
+                    holdLabel: 'Hold...',
+                    cls: 'px-2.5 py-1 rounded-lg glass-btn-rose text-xs font-semibold',
+                    minWidthCls: 'min-w-[64px]',
+                    attrs: `data-del-res-entry="${tx.id}"`,
+                  })}
                 </div>
               </div>
             </div>`;
@@ -6178,7 +6986,7 @@
           : '';
 
         return `
-          <div class="glass-card glass-card-interactive p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div data-undo-key="tx:${tx.id}" class="glass-card glass-card-interactive p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div class="min-w-0">
               <div class="flex flex-wrap items-center gap-2">
                 <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${bCls}">${label}</span>
@@ -6194,7 +7002,13 @@
               <div class="text-base font-bold">${moneySpan(tx.amount)}</div>
               <div class="flex items-center gap-1.5">
                 <button type="button" data-edit-tx="${tx.id}" class="px-2.5 py-1 rounded-lg glass-btn-ghost text-xs font-semibold">Edit</button>
-                <button type="button" data-delete-tx="${tx.id}" class="px-2.5 py-1 rounded-lg glass-btn-rose text-xs font-semibold">Delete</button>
+                ${holdBtnHtml({
+                  label: 'Delete',
+                  holdLabel: 'Hold...',
+                  cls: 'px-2.5 py-1 rounded-lg glass-btn-rose text-xs font-semibold',
+                  minWidthCls: 'min-w-[64px]',
+                  attrs: `data-delete-tx="${tx.id}"`,
+                })}
               </div>
             </div>
           </div>`;
@@ -6206,21 +7020,38 @@
     $(sel).addEventListener(sel === '#hist-search' ? 'input' : 'change', () => loadHistory());
   });
 
-  document.addEventListener('click', async (e) => {
-    const delBtn = e.target.closest('[data-delete-tx]');
-    if (delBtn) {
-      const id = Number(delBtn.dataset.deleteTx);
-      if (!confirm('Delete this transaction? All affected wallet balances, friend dues, and investments will recalculate cleanly.')) return;
-      try {
-        await api(`/api/transactions/${id}`, { method: 'DELETE' });
-        showToast('Transaction deleted');
-        await refreshAll();
-      } catch (err) {
-        showToast(err.message, 'error');
-      }
-      return;
-    }
+  $('#hist-quick-actions')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-hist-quick-action]');
+    if (!btn) return;
+    $('#hist-filter-action').value = btn.dataset.histQuickAction || '';
+    loadHistory();
+  });
 
+  $('#hist-sort-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    Motion.OriginPopover?.openMenu(e.currentTarget, [
+      { labelHtml: 'Newest First', active: state.histSort === 'date_desc', onClick: () => { state.histSort = 'date_desc'; renderHistoryList(); } },
+      { labelHtml: 'Oldest First', active: state.histSort === 'date_asc', onClick: () => { state.histSort = 'date_asc'; renderHistoryList(); } },
+      { labelHtml: 'Highest Amount', active: state.histSort === 'amt_desc', onClick: () => { state.histSort = 'amt_desc'; renderHistoryList(); } },
+      { labelHtml: 'Lowest Amount', active: state.histSort === 'amt_asc', onClick: () => { state.histSort = 'amt_asc'; renderHistoryList(); } },
+      { divider: true },
+      {
+        labelHtml: 'Reset All Filters',
+        onClick: () => {
+          state.histSort = 'date_desc';
+          $('#hist-search').value = '';
+          $('#hist-filter-action').value = '';
+          $('#hist-filter-wallet').value = '';
+          $('#hist-filter-person').value = '';
+          $('#hist-filter-category').value = '';
+          $('#hist-splits-only').checked = false;
+          loadHistory();
+        },
+      },
+    ]);
+  });
+
+  document.addEventListener('click', async (e) => {
     const editBtn = e.target.closest('[data-edit-tx]');
     if (editBtn) {
       const id = Number(editBtn.dataset.editTx);
@@ -6460,16 +7291,23 @@
     // Groups
     const peopleById = Object.fromEntries(state.meta.all_people.map((p) => [p.id, p.name]));
     $('#settings-groups-list').innerHTML = state.meta.split_groups
+      .filter((g) => !undoQueue.isPendingKey(`group:${g.id}`))
       .map(
         (g) => `
-        <div class="glass-subcard px-3 py-2 rounded-xl flex items-center justify-between gap-2">
+        <div data-undo-key="group:${g.id}" class="glass-subcard px-3 py-2 rounded-xl flex items-center justify-between gap-2">
           <div class="min-w-0">
             <div class="text-xs font-bold">${esc(g.name)}</div>
             <div class="text-[11px] text-slate-400 dark:text-[#94A3B8] truncate">${g.member_ids.map((id) => esc(peopleById[id] || '')).filter(Boolean).join(', ') || 'No members'}</div>
           </div>
           <div class="flex items-center gap-1.5 shrink-0">
             <button type="button" data-edit-group="${g.id}" class="px-2 py-1 rounded-lg glass-btn-ghost text-[11px] font-semibold">Edit</button>
-            <button type="button" data-delete-group="${g.id}" class="px-2 py-1 rounded-lg glass-btn-rose text-[11px] font-semibold">Delete</button>
+            ${holdBtnHtml({
+              label: 'Delete',
+              holdLabel: 'Hold...',
+              cls: 'px-2 py-1 rounded-lg glass-btn-rose text-[11px] font-semibold',
+              minWidthCls: 'min-w-[54px]',
+              attrs: `data-delete-group="${g.id}"`,
+            })}
           </div>
         </div>`
       )
@@ -6489,13 +7327,20 @@
     // Categories
     const renderCatRows = (cats) =>
       cats
+        .filter((c) => !undoQueue.isPendingKey(`cat:${c.id}`))
         .map(
           (c) => `
-          <div class="glass-subcard px-3 py-1.5 rounded-xl flex items-center justify-between gap-2 text-xs">
+          <div data-undo-key="cat:${c.id}" class="glass-subcard px-3 py-1.5 rounded-xl flex items-center justify-between gap-2 text-xs">
             <span class="font-medium">${esc(c.name)}</span>
             <div class="flex items-center gap-1.5">
               <button type="button" data-rename-cat="${c.id}" data-cur-cat="${esc(c.name)}" class="px-2 py-0.5 rounded glass-btn-ghost text-[11px]">Rename</button>
-              <button type="button" data-delete-cat="${c.id}" class="px-2 py-0.5 rounded glass-btn-rose text-[11px]">Delete</button>
+              ${holdBtnHtml({
+                label: 'Delete',
+                holdLabel: 'Hold...',
+                cls: 'px-2 py-0.5 rounded glass-btn-rose text-[11px] font-semibold',
+                minWidthCls: 'min-w-[52px]',
+                attrs: `data-delete-cat="${c.id}"`,
+              })}
             </div>
           </div>`
         )
@@ -6771,20 +7616,6 @@
       return;
     }
 
-    const delG = e.target.closest('[data-delete-group]');
-    if (delG) {
-      const gid = Number(delG.dataset.deleteGroup);
-      if (state.editingGroupId === gid) state.editingGroupId = null;
-      try {
-        await api(`/api/groups/${gid}`, { method: 'DELETE' });
-        await refreshAll();
-        showToast('Group deleted');
-      } catch (err) {
-        showToast(err.message, 'error');
-      }
-      return;
-    }
-
     const renC = e.target.closest('[data-rename-cat]');
     if (renC) {
       const cid = Number(renC.dataset.renameCat);
@@ -6798,18 +7629,6 @@
         showToast(err.message, 'error');
       }
       return;
-    }
-
-    const delC = e.target.closest('[data-delete-cat]');
-    if (delC) {
-      const cid = Number(delC.dataset.deleteCat);
-      try {
-        await api(`/api/categories/${cid}`, { method: 'DELETE' });
-        await refreshAll();
-        showToast('Category deleted');
-      } catch (err) {
-        showToast(err.message, 'error');
-      }
     }
   });
 
@@ -6920,14 +7739,51 @@
     }
   }
 
-  async function _clearReadNotifications() {
-    try {
-      await api('/api/notifications/clear-read', { method: 'DELETE' });
-      await refreshAll();
-      showToast('Cleared all read notifications');
-    } catch (err) {
-      showToast(err.message, 'error');
+  async function queueClearReadNotifications() {
+    const all = state.notifications?.notifications || [];
+    const readItems = all.filter((n) => Boolean(n.is_read) && !undoQueue.isPendingKey(`notif_clear`));
+    if (readItems.length === 0) {
+      showToast('No read notifications to clear', 'info');
+      return;
     }
+    const snap = _cloneVal(readItems);
+    const snapIds = new Set(snap.map((x) => Number(x.id)));
+    const applyClear = () => {
+      if (state.notifications?.notifications) {
+        state.notifications.notifications = state.notifications.notifications.filter((n) => !snapIds.has(Number(n.id)));
+      }
+    };
+    const doRestore = async () => {
+      const cur = state.notifications?.notifications || [];
+      const existingIds = new Set(cur.map((x) => Number(x.id)));
+      const restored = [...cur, ...snap.filter((x) => !existingIds.has(Number(x.id)))].sort((a, b) => Number(b.id) - Number(a.id));
+      state.notifications.notifications = restored;
+      renderNotificationsScreen();
+    };
+    applyClear();
+    renderNotificationsScreen();
+
+    undoQueue.enqueueDelete({
+      id: 'clear_read',
+      itemKey: 'notif_clear',
+      label: `${snap.length} read notification(s)`,
+      snapshot: snap,
+      originalIndex: 0,
+      reapplyOnRefresh: applyClear,
+      restoreFn: doRestore,
+      onCommitError: async (err) => { await doRestore(); showToast(err?.message || 'Could not clear notifications', 'error'); },
+      commitFn: async () => {
+        await api('/api/notifications/clear-read', { method: 'DELETE' });
+      },
+      keepaliveCommitFn: () => {
+        fetch('/api/notifications/clear-read', { method: 'DELETE', credentials: 'same-origin', keepalive: true }).catch(() => {});
+      },
+      onAfterCommit: async (empty) => {
+        if (empty && !$('#app-shell').classList.contains('hidden')) {
+          await refreshAll({ fresh: true }).catch(() => {});
+        }
+      },
+    });
   }
 
   ['#notif-filters', '#pop-notif-filters'].forEach((sel) => {
@@ -6941,8 +7797,433 @@
 
   $('#notif-mark-all-btn')?.addEventListener('click', _markAllNotificationsRead);
   $('#pop-notif-mark-all-btn')?.addEventListener('click', _markAllNotificationsRead);
-  $('#notif-clear-read-btn')?.addEventListener('click', _clearReadNotifications);
-  $('#pop-notif-clear-read-btn')?.addEventListener('click', _clearReadNotifications);
+
+  $('#settings-backup-menu-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    Motion.OriginPopover?.openMenu(e.currentTarget, [
+      { labelHtml: 'Export Excel Workbook (.xlsx)', onClick: () => triggerDownload('/api/export/excel') },
+      { labelHtml: 'Download SQLite Database (.db)', onClick: () => triggerDownload('/api/backup/download') },
+    ]);
+  });
+
+  // Global HoldToConfirmButton completion dispatcher (1300ms hold -> 10s Undo queue)
+  document.addEventListener('fl:hold-confirm', async (e) => {
+    const btn = e.detail?.element || e.target;
+    if (!btn) return;
+
+    if (btn.id === 'notif-clear-read-btn' || btn.id === 'pop-notif-clear-read-btn') {
+      await queueClearReadNotifications();
+      return;
+    }
+
+    if (btn.id === 'settings-reset-btn') {
+      const password = prompt('Enter your current PIN / password to RESET ALL DATA:');
+      if (!password) return;
+      try {
+        await api('/api/settings/reset', { method: 'POST', body: { password } });
+        undoQueue.resetAll?.();
+        await refreshAll();
+        showToast('All data reset to clean defaults');
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+      return;
+    }
+
+    const txBtn = btn.closest('[data-delete-tx]');
+    if (txBtn) {
+      await queueTransactionDelete(Number(txBtn.dataset.deleteTx), txBtn);
+      return;
+    }
+
+    const resDelBtn = btn.closest('[data-res-delete]');
+    if (resDelBtn) {
+      const rid = Number(resDelBtn.dataset.resDelete);
+      const key = `reserve:${rid}`;
+      const list = state.reserves?.reserves || [];
+      if (undoQueue.isPendingKey(key) || !list.some((x) => Number(x.id) === rid)) return;
+      undoQueue.reserveKey?.(key);
+
+      const rowEl = resDelBtn.closest('[data-undo-key]');
+      if (rowEl) await undoQueue.animateItemExit(rowEl);
+
+      const curList = state.reserves?.reserves || [];
+      const origIdx = curList.findIndex((x) => Number(x.id) === rid);
+      if (origIdx === -1) {
+        undoQueue.releaseKey?.(key);
+        return;
+      }
+      const snap = _cloneVal(curList[origIdx]);
+      const snapEntries = _cloneVal((state.reserves?.entries || []).filter((en) => Number(en.reserve_id) === rid));
+      const resData = { snap, snapEntries };
+
+      const applyResDelete = () => {
+        const l = state.reserves?.reserves || [];
+        const i = l.findIndex((x) => Number(x.id) === rid);
+        if (i >= 0) l.splice(i, 1);
+        state.reserves.entries = (state.reserves.entries || []).filter((en) => Number(en.reserve_id) !== rid);
+        resData.snapEntries.forEach((en) => {
+          if (en.wallet_id) _adjustWalletOptimistic(en.wallet_id, en.entry_type === 'deposit' ? en.amount : -en.amount);
+        });
+        _recalcReservesSummaryOptimistic();
+      };
+
+      const doRestoreRes = async (data, idx) => {
+        const entriesToRestore = [...(data.snapEntries || [])];
+        const restoredGoal = _cloneVal(data.snap);
+        state.reserves.reserves.splice(Math.min(idx, state.reserves.reserves.length), 0, restoredGoal);
+        const existingEids = new Set((state.reserves.entries || []).map((x) => Number(x.id)));
+        const freshEntries = entriesToRestore.filter((en) => !existingEids.has(Number(en.id))).map(_cloneVal);
+        state.reserves.entries = [...freshEntries, ...(state.reserves.entries || [])];
+        entriesToRestore.forEach((en) => {
+          if (en.wallet_id) _adjustWalletOptimistic(en.wallet_id, en.entry_type === 'deposit' ? -en.amount : en.amount);
+        });
+        _recalcReservesSummaryOptimistic();
+        _reRenderAfterQueueChange();
+      };
+
+      applyResDelete();
+      _reRenderAfterQueueChange();
+
+      undoQueue.enqueueDelete({
+        id: rid,
+        itemKey: key,
+        label: `goal "${snap.name}"`,
+        snapshot: resData,
+        originalIndex: origIdx,
+        reapplyOnRefresh: applyResDelete,
+        restoreFn: doRestoreRes,
+        onCommitError: async (err, d, idx) => {
+          await doRestoreRes(d, idx);
+          showToast(err?.message || 'Could not delete goal', 'error');
+        },
+        commitFn: async () => { await api(`/api/reserves/${rid}`, { method: 'DELETE' }); },
+        keepaliveCommitFn: () => { fetch(`/api/reserves/${rid}`, { method: 'DELETE', credentials: 'same-origin', keepalive: true }).catch(() => {}); },
+        onAfterCommit: async (empty) => { if (empty && !$('#app-shell').classList.contains('hidden')) await refreshAll({ fresh: true }).catch(() => {}); },
+      });
+      return;
+    }
+
+    const resEntryBtn = btn.closest('[data-del-res-entry]');
+    if (resEntryBtn) {
+      const eid = Number(resEntryBtn.dataset.delResEntry);
+      const key = `res_entry:${eid}`;
+      const list = state.reserves?.entries || [];
+      if (undoQueue.isPendingKey(key) || !list.some((x) => Number(x.id) === eid)) return;
+      undoQueue.reserveKey?.(key);
+
+      const rowEl = resEntryBtn.closest('[data-undo-key]');
+      if (rowEl) await undoQueue.animateItemExit(rowEl);
+
+      const curList = state.reserves?.entries || [];
+      const origIdx = curList.findIndex((x) => Number(x.id) === eid);
+      if (origIdx === -1) {
+        undoQueue.releaseKey?.(key);
+        return;
+      }
+      const snap = _cloneVal(curList[origIdx]);
+      const entryState = { snap, appliedDelta: 0 };
+
+      const applyEntryDelete = () => {
+        const l = state.reserves?.entries || [];
+        const i = l.findIndex((x) => Number(x.id) === eid);
+        if (i >= 0) l.splice(i, 1);
+        const parent = (state.reserves.reserves || []).find((r) => Number(r.id) === Number(snap.reserve_id));
+        if (parent) {
+          const reqDelta = snap.entry_type === 'deposit' ? -Number(snap.amount || 0) : Number(snap.amount || 0);
+          const beforeAmt = Number(parent.current_amount || 0);
+          const nextAmt = round2(Math.max(0, beforeAmt + reqDelta));
+          entryState.appliedDelta = round2(nextAmt - beforeAmt);
+          parent.current_amount = nextAmt;
+          parent.remaining_amount = parent.target_amount > 0 ? round2(Math.max(0, parent.target_amount - parent.current_amount)) : 0;
+          parent.progress_pct = parent.target_amount > 0 ? round2((parent.current_amount / parent.target_amount) * 100) : 0;
+        }
+        if (snap.wallet_id) _adjustWalletOptimistic(snap.wallet_id, snap.entry_type === 'deposit' ? snap.amount : -snap.amount);
+        _recalcReservesSummaryOptimistic();
+      };
+
+      const doRestoreEntry = async (d, idx) => {
+        const s = d.snap;
+        const deltaBack = round2(-Number(d.appliedDelta || 0));
+        const p = (state.reserves.reserves || []).find((r) => Number(r.id) === Number(s.reserve_id));
+        if (p) {
+          state.reserves.entries.splice(Math.min(idx, state.reserves.entries.length), 0, _cloneVal(s));
+          p.current_amount = round2(Math.max(0, Number(p.current_amount || 0) + deltaBack));
+          p.remaining_amount = p.target_amount > 0 ? round2(Math.max(0, p.target_amount - p.current_amount)) : 0;
+          p.progress_pct = p.target_amount > 0 ? round2((p.current_amount / p.target_amount) * 100) : 0;
+          if (s.wallet_id) _adjustWalletOptimistic(s.wallet_id, s.entry_type === 'deposit' ? -s.amount : s.amount);
+        } else if (undoQueue.isPendingKey(`reserve:${s.reserve_id}`)) {
+          // Coordinate with pending parent Reserve Goal deletion snapshot
+          undoQueue.updateEntry?.(`reserve:${s.reserve_id}`, (parentQueueEntry) => {
+            const pData = parentQueueEntry.snapshot;
+            if (!pData) return;
+            pData.snapEntries = [_cloneVal(s), ...(pData.snapEntries || [])];
+            if (pData.snap) {
+              pData.snap.current_amount = round2(Math.max(0, Number(pData.snap.current_amount || 0) + deltaBack));
+              pData.snap.remaining_amount = pData.snap.target_amount > 0 ? round2(Math.max(0, pData.snap.target_amount - pData.snap.current_amount)) : 0;
+              pData.snap.progress_pct = pData.snap.target_amount > 0 ? round2((pData.snap.current_amount / pData.snap.target_amount) * 100) : 0;
+            }
+          });
+        }
+        _recalcReservesSummaryOptimistic();
+        _reRenderAfterQueueChange();
+      };
+
+      applyEntryDelete();
+      _reRenderAfterQueueChange();
+
+      undoQueue.enqueueDelete({
+        id: eid,
+        itemKey: key,
+        label: `${snap.reserve_name} (${fmtINR(snap.amount)})`,
+        snapshot: entryState,
+        originalIndex: origIdx,
+        reapplyOnRefresh: applyEntryDelete,
+        restoreFn: doRestoreEntry,
+        onCommitError: async (err, d, idx) => {
+          await doRestoreEntry(d, idx);
+          showToast(err?.message || 'Could not delete reserve entry', 'error');
+        },
+        commitFn: async () => { await api(`/api/reserves/entries/${eid}`, { method: 'DELETE' }); },
+        keepaliveCommitFn: () => { fetch(`/api/reserves/entries/${eid}`, { method: 'DELETE', credentials: 'same-origin', keepalive: true }).catch(() => {}); },
+        onAfterCommit: async (empty) => { if (empty && !$('#app-shell').classList.contains('hidden')) await refreshAll({ fresh: true }).catch(() => {}); },
+      });
+      return;
+    }
+
+    const billBtn = btn.closest('[data-bill-delete]');
+    if (billBtn) {
+      const bid = Number(billBtn.dataset.billDelete);
+      const key = `bill:${bid}`;
+      const list = state.bills?.bills || [];
+      if (undoQueue.isPendingKey(key) || !list.some((x) => Number(x.id) === bid)) return;
+      undoQueue.reserveKey?.(key);
+
+      const rowEl = billBtn.closest('[data-undo-key]');
+      if (rowEl) await undoQueue.animateItemExit(rowEl);
+
+      const curList = state.bills?.bills || [];
+      const origIdx = curList.findIndex((x) => Number(x.id) === bid);
+      if (origIdx === -1) {
+        undoQueue.releaseKey?.(key);
+        return;
+      }
+      const snap = _cloneVal(curList[origIdx]);
+      const applyDel = () => {
+        const l = state.bills?.bills || [];
+        const i = l.findIndex((x) => Number(x.id) === bid);
+        if (i >= 0) l.splice(i, 1);
+      };
+      const doRestore = async (s, idx) => {
+        state.bills.bills.splice(Math.min(idx, state.bills.bills.length), 0, _cloneVal(s));
+        _reRenderAfterQueueChange();
+      };
+      applyDel();
+      _reRenderAfterQueueChange();
+
+      undoQueue.enqueueDelete({
+        id: bid,
+        itemKey: key,
+        label: `bill "${snap.name}"`,
+        snapshot: snap,
+        originalIndex: origIdx,
+        reapplyOnRefresh: applyDel,
+        restoreFn: doRestore,
+        onCommitError: async (err, s, idx) => { await doRestore(s, idx); showToast(err?.message || 'Delete failed', 'error'); },
+        commitFn: async () => { await api(`/api/bills/${bid}`, { method: 'DELETE' }); },
+        keepaliveCommitFn: () => { fetch(`/api/bills/${bid}`, { method: 'DELETE', credentials: 'same-origin', keepalive: true }).catch(() => {}); },
+        onAfterCommit: async (empty) => { if (empty && !$('#app-shell').classList.contains('hidden')) await refreshAll({ fresh: true }).catch(() => {}); },
+      });
+      return;
+    }
+
+    const apBtn = btn.closest('[data-autopay-delete]');
+    if (apBtn) {
+      const aid = Number(apBtn.dataset.autopayDelete);
+      const key = `autopay:${aid}`;
+      const list = state.autopays?.autopays || [];
+      if (undoQueue.isPendingKey(key) || !list.some((x) => Number(x.id) === aid)) return;
+      undoQueue.reserveKey?.(key);
+
+      const rowEl = apBtn.closest('[data-undo-key]');
+      if (rowEl) await undoQueue.animateItemExit(rowEl);
+
+      const curList = state.autopays?.autopays || [];
+      const origIdx = curList.findIndex((x) => Number(x.id) === aid);
+      if (origIdx === -1) {
+        undoQueue.releaseKey?.(key);
+        return;
+      }
+      const snap = _cloneVal(curList[origIdx]);
+      const applyDel = () => {
+        const l = state.autopays?.autopays || [];
+        const i = l.findIndex((x) => Number(x.id) === aid);
+        if (i >= 0) l.splice(i, 1);
+      };
+      const doRestore = async (s, idx) => {
+        state.autopays.autopays.splice(Math.min(idx, state.autopays.autopays.length), 0, _cloneVal(s));
+        _reRenderAfterQueueChange();
+      };
+      applyDel();
+      _reRenderAfterQueueChange();
+
+      undoQueue.enqueueDelete({
+        id: aid,
+        itemKey: key,
+        label: `Auto-Pay "${snap.name}"`,
+        snapshot: snap,
+        originalIndex: origIdx,
+        reapplyOnRefresh: applyDel,
+        restoreFn: doRestore,
+        onCommitError: async (err, s, idx) => { await doRestore(s, idx); showToast(err?.message || 'Delete failed', 'error'); },
+        commitFn: async () => { await api(`/api/autopays/${aid}`, { method: 'DELETE' }); },
+        keepaliveCommitFn: () => { fetch(`/api/autopays/${aid}`, { method: 'DELETE', credentials: 'same-origin', keepalive: true }).catch(() => {}); },
+        onAfterCommit: async (empty) => { if (empty && !$('#app-shell').classList.contains('hidden')) await refreshAll({ fresh: true }).catch(() => {}); },
+      });
+      return;
+    }
+
+    const riBtn = btn.closest('[data-ri-delete]');
+    if (riBtn) {
+      const rid = Number(riBtn.dataset.riDelete);
+      const key = `ri:${rid}`;
+      const list = state.recurringIncomes?.recurring_incomes || [];
+      if (undoQueue.isPendingKey(key) || !list.some((x) => Number(x.id) === rid)) return;
+      undoQueue.reserveKey?.(key);
+
+      const rowEl = riBtn.closest('[data-undo-key]');
+      if (rowEl) await undoQueue.animateItemExit(rowEl);
+
+      const curList = state.recurringIncomes?.recurring_incomes || [];
+      const origIdx = curList.findIndex((x) => Number(x.id) === rid);
+      if (origIdx === -1) {
+        undoQueue.releaseKey?.(key);
+        return;
+      }
+      const snap = _cloneVal(curList[origIdx]);
+      const applyDel = () => {
+        const l = state.recurringIncomes?.recurring_incomes || [];
+        const i = l.findIndex((x) => Number(x.id) === rid);
+        if (i >= 0) l.splice(i, 1);
+      };
+      const doRestore = async (s, idx) => {
+        state.recurringIncomes.recurring_incomes.splice(Math.min(idx, state.recurringIncomes.recurring_incomes.length), 0, _cloneVal(s));
+        _reRenderAfterQueueChange();
+      };
+      applyDel();
+      _reRenderAfterQueueChange();
+
+      undoQueue.enqueueDelete({
+        id: rid,
+        itemKey: key,
+        label: `income "${snap.name}"`,
+        snapshot: snap,
+        originalIndex: origIdx,
+        reapplyOnRefresh: applyDel,
+        restoreFn: doRestore,
+        onCommitError: async (err, s, idx) => { await doRestore(s, idx); showToast(err?.message || 'Delete failed', 'error'); },
+        commitFn: async () => { await api(`/api/recurring-incomes/${rid}`, { method: 'DELETE' }); },
+        keepaliveCommitFn: () => { fetch(`/api/recurring-incomes/${rid}`, { method: 'DELETE', credentials: 'same-origin', keepalive: true }).catch(() => {}); },
+        onAfterCommit: async (empty) => { if (empty && !$('#app-shell').classList.contains('hidden')) await refreshAll({ fresh: true }).catch(() => {}); },
+      });
+      return;
+    }
+
+    const grpBtn = btn.closest('[data-delete-group]');
+    if (grpBtn) {
+      const gid = Number(grpBtn.dataset.deleteGroup);
+      const key = `group:${gid}`;
+      const list = state.meta?.split_groups || [];
+      if (undoQueue.isPendingKey(key) || !list.some((x) => Number(x.id) === gid)) return;
+      undoQueue.reserveKey?.(key);
+      if (state.editingGroupId === gid) state.editingGroupId = null;
+
+      const rowEl = grpBtn.closest('[data-undo-key]');
+      if (rowEl) await undoQueue.animateItemExit(rowEl);
+
+      const curList = state.meta?.split_groups || [];
+      const origIdx = curList.findIndex((x) => Number(x.id) === gid);
+      if (origIdx === -1) {
+        undoQueue.releaseKey?.(key);
+        return;
+      }
+      const snap = _cloneVal(curList[origIdx]);
+      const applyDel = () => {
+        const l = state.meta?.split_groups || [];
+        const i = l.findIndex((x) => Number(x.id) === gid);
+        if (i >= 0) l.splice(i, 1);
+      };
+      const doRestore = async (s, idx) => {
+        state.meta.split_groups.splice(Math.min(idx, state.meta.split_groups.length), 0, _cloneVal(s));
+        _reRenderAfterQueueChange();
+      };
+      applyDel();
+      _reRenderAfterQueueChange();
+
+      undoQueue.enqueueDelete({
+        id: gid,
+        itemKey: key,
+        label: `group "${snap.name}"`,
+        snapshot: snap,
+        originalIndex: origIdx,
+        reapplyOnRefresh: applyDel,
+        restoreFn: doRestore,
+        onCommitError: async (err, s, idx) => { await doRestore(s, idx); showToast(err?.message || 'Delete failed', 'error'); },
+        commitFn: async () => { await api(`/api/groups/${gid}`, { method: 'DELETE' }); },
+        keepaliveCommitFn: () => { fetch(`/api/groups/${gid}`, { method: 'DELETE', credentials: 'same-origin', keepalive: true }).catch(() => {}); },
+        onAfterCommit: async (empty) => { if (empty && !$('#app-shell').classList.contains('hidden')) await refreshAll({ fresh: true }).catch(() => {}); },
+      });
+      return;
+    }
+
+    const catBtn = btn.closest('[data-delete-cat]');
+    if (catBtn) {
+      const cid = Number(catBtn.dataset.deleteCat);
+      const key = `cat:${cid}`;
+      const expInit = state.meta?.categories?.expense || [];
+      const incInit = state.meta?.categories?.income || [];
+      let kind = expInit.some((x) => Number(x.id) === cid) ? 'expense' : incInit.some((x) => Number(x.id) === cid) ? 'income' : '';
+      if (!kind || undoQueue.isPendingKey(key)) return;
+      undoQueue.reserveKey?.(key);
+
+      const rowEl = catBtn.closest('[data-undo-key]');
+      if (rowEl) await undoQueue.animateItemExit(rowEl);
+
+      const curList = state.meta?.categories?.[kind] || [];
+      const origIdx = curList.findIndex((x) => Number(x.id) === cid);
+      if (origIdx === -1) {
+        undoQueue.releaseKey?.(key);
+        return;
+      }
+      const snap = _cloneVal(curList[origIdx]);
+      const applyDel = () => {
+        const l = state.meta?.categories?.[kind] || [];
+        const i = l.findIndex((x) => Number(x.id) === cid);
+        if (i >= 0) l.splice(i, 1);
+      };
+      const doRestore = async (d, idx) => {
+        const target = state.meta?.categories?.[d.kind];
+        if (target) target.splice(Math.min(idx, target.length), 0, _cloneVal(d.snap));
+        _reRenderAfterQueueChange();
+      };
+      applyDel();
+      _reRenderAfterQueueChange();
+
+      undoQueue.enqueueDelete({
+        id: cid,
+        itemKey: key,
+        label: `category "${snap.name}"`,
+        snapshot: { snap, kind },
+        originalIndex: origIdx,
+        reapplyOnRefresh: applyDel,
+        restoreFn: doRestore,
+        onCommitError: async (err, d, idx) => { await doRestore(d, idx); showToast(err?.message || 'Delete failed', 'error'); },
+        commitFn: async () => { await api(`/api/categories/${cid}`, { method: 'DELETE' }); },
+        keepaliveCommitFn: () => { fetch(`/api/categories/${cid}`, { method: 'DELETE', credentials: 'same-origin', keepalive: true }).catch(() => {}); },
+        onAfterCommit: async (empty) => { if (empty && !$('#app-shell').classList.contains('hidden')) await refreshAll({ fresh: true }).catch(() => {}); },
+      });
+    }
+  });
 
   document.addEventListener('click', async (e) => {
     const readBtn = e.target.closest('[data-notif-read]');
@@ -6992,17 +8273,7 @@
     }
   });
 
-  $('#settings-reset-btn').addEventListener('click', async () => {
-    const password = prompt('Enter your current PIN / password to RESET ALL DATA:');
-    if (!password) return;
-    try {
-      await api('/api/settings/reset', { method: 'POST', body: { password } });
-      await refreshAll();
-      showToast('All data reset to clean defaults');
-    } catch (err) {
-      showToast(err.message, 'error');
-    }
-  });
+  // Settings Reset handled via 1.3s HoldToConfirmButton inside fl:hold-confirm above
 
   // Interlinked Navigation Helpers (KPI cards, Wallet cards, Pay Card, Invest quick link)
   document.addEventListener('click', (e) => {
@@ -7092,23 +8363,82 @@
     return 0;
   }
 
-  function closeAccountDrawer() {
+  function _cancelDrawerAnims() {
+    const backdrop = $('#account-detail-drawer');
+    const panel = $('#acct-drawer-panel');
+    try { backdrop?.getAnimations?.().forEach((a) => a.cancel()); } catch (_) {}
+    try { panel?.getAnimations?.().forEach((a) => a.cancel()); } catch (_) {}
+  }
+
+  let _drawerSeq = 0;
+  function closeAccountDrawer(opts = {}) {
     state.drawerWalletId = null;
     state.drawerReqSeq += 1;
-    $('#account-detail-drawer')?.classList.add('hidden');
+    const backdrop = $('#account-detail-drawer');
+    const panel = $('#acct-drawer-panel');
+    if (!backdrop || backdrop.classList.contains('hidden')) return;
+
+    const seq = ++_drawerSeq;
+    const finish = () => {
+      if (_drawerSeq !== seq) return;
+      _cancelDrawerAnims();
+      backdrop.classList.add('hidden');
+      backdrop.style.opacity = '';
+      if (panel) {
+        panel.style.opacity = '';
+        panel.style.transform = '';
+      }
+    };
+
+    if (opts.immediate || Motion.prefersReducedMotion?.()) {
+      finish();
+      return;
+    }
+    _cancelDrawerAnims();
+    const bAnim = Motion.safeAnimate?.(backdrop, [{ opacity: 1 }, { opacity: 0 }], { duration: 190, easing: 'ease-in', fill: 'forwards' });
+    const pAnim = panel
+      ? Motion.safeAnimate?.(
+          panel,
+          [
+            { opacity: 1, transform: 'translateX(0)' },
+            { opacity: 0, transform: 'translateX(100%)' },
+          ],
+          { duration: 210, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'forwards' }
+        )
+      : null;
+    if (pAnim) pAnim.onfinish = finish;
+    else if (bAnim) bAnim.onfinish = finish;
+    else finish();
   }
 
   async function openAccountDrawer(walletId) {
     const wid = Number(walletId);
     const reqId = ++state.drawerReqSeq;
+    const seq = ++_drawerSeq;
     state.drawerWalletId = wid;
     state.drawerTab = 'details';
     state.drawerTxs = [];
-    $('#account-detail-drawer')?.classList.remove('hidden');
+    const backdrop = $('#account-detail-drawer');
+    const panel = $('#acct-drawer-panel');
+    _cancelDrawerAnims();
+    backdrop?.classList.remove('hidden');
+    if (backdrop && !Motion.prefersReducedMotion?.()) {
+      Motion.safeAnimate?.(backdrop, [{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: 'ease-out' });
+      if (panel) {
+        Motion.safeAnimate?.(
+          panel,
+          [
+            { opacity: 0, transform: 'translateX(100%)' },
+            { opacity: 1, transform: 'translateX(0)' },
+          ],
+          { duration: 260, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+        );
+      }
+    }
     renderAccountDrawer();
     try {
       const txs = await api(`/api/transactions?wallet_id=${encodeURIComponent(wid)}&limit=1000`);
-      if (state.drawerReqSeq === reqId && state.drawerWalletId === wid) {
+      if (state.drawerReqSeq === reqId && state.drawerWalletId === wid && _drawerSeq === seq) {
         state.drawerTxs = Array.isArray(txs) ? txs : [];
         renderAccountDrawer();
       }
@@ -7217,6 +8547,7 @@
         ? 'drawer-tab-btn px-3.5 py-1.5 rounded-full text-xs font-semibold bg-slate-950 text-white dark:bg-[#F8FAFC] dark:text-[#0B1220] transition'
         : 'drawer-tab-btn px-3.5 py-1.5 rounded-full text-xs font-medium text-slate-500 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] transition';
     });
+    Motion.ElasticTabs?.syncAll(false);
 
     const bodyEl = $('#acct-drawer-body');
     if (activeTab === 'details') {
@@ -7299,19 +8630,29 @@
           </div>
         </div>`;
     } else {
-      bodyEl.innerHTML = txs.length === 0
+      const visibleDrawerTxs = txs.filter((t) => !undoQueue.isPendingKey(`tx:${t.id}`));
+      bodyEl.innerHTML = visibleDrawerTxs.length === 0
         ? `<div class="py-8 text-center text-xs text-slate-500 dark:text-[#94A3B8]">No recent transactions for ${esc(w.name)}.</div>`
         : `<div class="space-y-2">
-            ${txs.slice(0, 15).map((t) => {
+            ${visibleDrawerTxs.slice(0, 15).map((t) => {
               const val = _drawerTxSignedAmount(t, w.id);
               const isCredit = val > 0;
               return `
-                <div class="glass-subcard p-3 flex items-center justify-between gap-2 text-xs">
+                <div data-undo-key="tx:${t.id}" class="glass-subcard p-3 flex items-center justify-between gap-2 text-xs">
                   <div class="min-w-0">
                     <div class="font-semibold truncate">${esc(t.category_name || t.action_type)}</div>
                     <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] truncate">${esc(fmtShortDate(t.date))}${t.note ? ` &middot; ${esc(t.note)}` : ''}</div>
                   </div>
-                  <div class="font-bold shrink-0 tabular-nums">${moneySpan(val, isCredit ? 'text-emerald-600 dark:text-[#34D399]' : 'text-rose-600 dark:text-[#FB7185]', true)}</div>
+                  <div class="flex items-center gap-2 shrink-0">
+                    <div class="font-bold tabular-nums">${moneySpan(val, isCredit ? 'text-emerald-600 dark:text-[#34D399]' : 'text-rose-600 dark:text-[#FB7185]', true)}</div>
+                    ${holdBtnHtml({
+                      label: 'Delete',
+                      holdLabel: 'Hold...',
+                      cls: 'px-2 py-1 rounded-lg glass-btn-rose text-[10px] font-semibold',
+                      minWidthCls: 'min-w-[54px]',
+                      attrs: `data-delete-tx="${t.id}"`,
+                    })}
+                  </div>
                 </div>`;
             }).join('')}
           </div>`;
@@ -7389,25 +8730,17 @@
     } catch (_) {}
   });
 
-  $('#header-quick-search')?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      const q = e.target.value.trim();
-      $('#hist-search').value = q;
-      navigateTo('history');
-    }
-  });
-
-  $('#inv-quick-add-btn').addEventListener('click', () => {
+  $('#inv-quick-add-btn')?.addEventListener('click', () => {
     navigateTo('home', { skipScroll: true });
     state.qaTab = 'invest';
     renderQuickAddTabs();
-    $('#qa-form-container').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    $('#qa-form-container')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   });
 
   // Periodic 5-min IST Auto-Pay & Notification Sync while app is unlocked & visible (protects Blob quota)
   setInterval(() => {
     if (document.hidden || $('#app-shell').classList.contains('hidden')) return;
+    if (undoQueue.hasPending?.()) return;
     const activeEl = document.activeElement;
     const qaBox = $('#qa-form-container');
     const pwForm = $('#change-password-form');
