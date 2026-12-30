@@ -650,7 +650,6 @@ class FinanceAppTestSuite(unittest.TestCase):
             "login-user-id",
             "login-password",
             "app-shell",
-            "header-user-badge",
             "cp-user-id",
             "screen-home",
             "home-cc-reminders",
@@ -755,6 +754,7 @@ class FinanceAppTestSuite(unittest.TestCase):
         self.assertIn('id="bills-widgets-row"', html)
         self.assertIn('id="account-detail-drawer"', html)
         self.assertIn('id="header-quick-search"', html)
+        self.assertNotIn('id="header-user-badge"', html)
         self.assertIn('nav-rail-btn', html)
         for cp_css in ("cp-grad-card", "cp-seg-bar", "cp-dot-filled", "cp-month-check"):
             self.assertIn(cp_css, html)

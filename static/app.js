@@ -323,8 +323,8 @@
     $$('.nav-btn').forEach((btn) => {
       const active = btn.dataset.nav === screen;
       btn.className = active
-        ? 'nav-btn px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap bg-slate-950 text-white dark:bg-[#F8FAFC] dark:text-[#0B1220] shadow-sm transition'
-        : 'nav-btn px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] hover:bg-slate-900/[0.05] dark:hover:bg-white/[0.06] transition';
+        ? 'nav-btn h-full flex items-center px-3 xl:px-4 rounded-full text-xs xl:text-[13px] font-semibold whitespace-nowrap bg-slate-950 text-white dark:bg-[#F8FAFC] dark:text-[#0B1220] shadow-sm transition'
+        : 'nav-btn h-full flex items-center px-3 xl:px-4 rounded-full text-xs xl:text-[13px] font-semibold whitespace-nowrap text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] hover:bg-slate-900/[0.05] dark:hover:bg-white/[0.06] transition';
     });
 
     $$('.nav-rail-btn').forEach((btn) => {
@@ -491,7 +491,6 @@
     applyTheme(prefs.theme || 'dark');
     applyPrivacyBlur(prefs.privacy_blur);
 
-    $('#header-user-badge').textContent = `@${state.userId}`;
     const railAv = $('#rail-avatar-char');
     if (railAv) railAv.textContent = String(state.userId || 'A').charAt(0).toUpperCase();
     $('#pin-warning-pill').classList.toggle('hidden', state.defaultPinChanged);
@@ -6554,7 +6553,8 @@
       $('#cp-new').value = '';
       state.defaultPinChanged = true;
       $('#pin-warning-pill').classList.add('hidden');
-      $('#header-user-badge').textContent = `@${state.userId}`;
+      const railAv = $('#rail-avatar-char');
+      if (railAv && state.userId) railAv.textContent = String(state.userId).charAt(0).toUpperCase();
       showToast('Login credentials updated');
     } catch (err) {
       showToast(err.message, 'error');

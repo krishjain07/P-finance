@@ -963,42 +963,41 @@
     <div class="flex-1 lg:pl-[92px] flex flex-col min-h-screen pb-20 md:pb-10">
 
       <!-- Floating Top Pill Navigation Bar (z-30) -->
-      <header class="sticky top-0 z-30 py-3">
-        <div class="max-w-[1360px] w-full mx-auto px-4 sm:px-6 flex items-center justify-between gap-2.5">
-          <div class="flex items-center gap-2 min-w-0">
-            <div class="lg:hidden w-8 h-8 rounded-full bg-slate-950 text-white dark:bg-[#F8FAFC] dark:text-[#0B1220] flex items-center justify-center font-bold text-sm shrink-0">₹</div>
+      <header class="sticky top-0 z-30 py-3.5">
+        <div class="max-w-[1360px] w-full mx-auto px-4 sm:px-6 flex items-center justify-between gap-3 xl:gap-4">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="lg:hidden w-10 h-10 rounded-full bg-slate-950 text-white dark:bg-[#F8FAFC] dark:text-[#0B1220] flex items-center justify-center font-bold text-sm shrink-0">₹</div>
             <h2 id="page-title" class="md:hidden text-sm font-semibold tracking-tight truncate">Home &amp; Quick Add</h2>
 
             <!-- Floating Pill Nav Bar -->
-            <nav class="hidden md:flex items-center gap-1 p-1 rounded-full glass-base border shadow-sm overflow-x-auto no-scrollbar max-w-full" aria-label="Top navigation">
-              <button data-nav="home" class="nav-btn px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition">Dashboard</button>
-              <button data-nav="analytics" class="nav-btn px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition">Analytics</button>
-              <button data-nav="people" class="nav-btn px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition">People &amp; Dues</button>
-              <button data-nav="investments" class="nav-btn px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition">Investments</button>
-              <button data-nav="reserves" class="nav-btn px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition">Reserves</button>
-              <button data-nav="bills" class="nav-btn px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition">Bills &amp; Dues</button>
-              <button data-nav="history" class="nav-btn px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition">Transactions</button>
-              <button data-nav="settings" class="nav-btn px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition">Settings</button>
+            <nav class="hidden md:flex items-center gap-1 p-1.5 h-[46px] rounded-full glass-base border shadow-sm overflow-x-auto no-scrollbar max-w-full" aria-label="Top navigation">
+              <button data-nav="home" class="nav-btn h-full flex items-center px-3 xl:px-4 rounded-full text-xs xl:text-[13px] font-semibold whitespace-nowrap transition">Dashboard</button>
+              <button data-nav="analytics" class="nav-btn h-full flex items-center px-3 xl:px-4 rounded-full text-xs xl:text-[13px] font-semibold whitespace-nowrap transition">Analytics</button>
+              <button data-nav="people" class="nav-btn h-full flex items-center px-3 xl:px-4 rounded-full text-xs xl:text-[13px] font-semibold whitespace-nowrap transition">People &amp; Dues</button>
+              <button data-nav="investments" class="nav-btn h-full flex items-center px-3 xl:px-4 rounded-full text-xs xl:text-[13px] font-semibold whitespace-nowrap transition">Investments</button>
+              <button data-nav="reserves" class="nav-btn h-full flex items-center px-3 xl:px-4 rounded-full text-xs xl:text-[13px] font-semibold whitespace-nowrap transition">Reserves</button>
+              <button data-nav="bills" class="nav-btn h-full flex items-center px-3 xl:px-4 rounded-full text-xs xl:text-[13px] font-semibold whitespace-nowrap transition">Bills &amp; Dues</button>
+              <button data-nav="history" class="nav-btn h-full flex items-center px-3 xl:px-4 rounded-full text-xs xl:text-[13px] font-semibold whitespace-nowrap transition">Transactions</button>
+              <button data-nav="settings" class="nav-btn h-full flex items-center px-3 xl:px-4 rounded-full text-xs xl:text-[13px] font-semibold whitespace-nowrap transition">Settings</button>
             </nav>
           </div>
 
-          <div class="flex items-center gap-2 shrink-0">
+          <div class="flex items-center gap-2.5 shrink-0">
             <div class="hidden xl:flex items-center relative">
-              <svg class="w-3.5 h-3.5 text-slate-400 absolute left-3 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35m0 0A7.5 7.5 0 105.25 5.25a7.5 7.5 0 0011.4 11.4z"/></svg>
+              <svg class="w-4 h-4 text-slate-400 absolute left-3.5 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35m0 0A7.5 7.5 0 105.25 5.25a7.5 7.5 0 0011.4 11.4z"/></svg>
               <input id="header-quick-search" type="search" placeholder="Quick Search..."
-                class="w-40 focus:w-52 pl-8 pr-3 py-1.5 !rounded-full text-xs transition-all" />
+                class="w-52 2xl:w-64 focus:w-64 2xl:focus:w-72 h-[46px] pl-10 pr-4 !rounded-full text-[13px] transition-all" />
             </div>
-            <span id="header-user-badge" class="hidden 2xl:inline-flex text-xs font-medium px-2.5 py-1 rounded-full glass-subcard text-slate-600 dark:text-[#CBD5E1]"></span>
-            <button id="pin-warning-pill" class="hidden text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-500/35 text-amber-800 dark:text-amber-200 hover:bg-amber-500/25 transition">
+            <button id="pin-warning-pill" class="hidden h-[46px] text-xs font-semibold px-4 rounded-full bg-amber-500/15 border border-amber-500/35 text-amber-800 dark:text-amber-200 hover:bg-amber-500/25 transition whitespace-nowrap">
               Change Login (admin/1234)
             </button>
 
             <!-- Top-Bar Notifications Trigger & Anchored Popover (ONLY in Top Bar) -->
             <div id="header-notif-wrap" class="relative">
               <button id="header-notif-btn" type="button" title="Notifications" aria-label="Notifications"
-                class="relative w-9 h-9 rounded-full glass-btn-ghost flex items-center justify-center transition">
-                <svg class="w-[17px] h-[17px]" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/></svg>
-                <span id="header-notif-badge" class="hidden absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center tabular-nums shadow-sm ring-2 ring-white dark:ring-[#090E19]">0</span>
+                class="relative w-[46px] h-[46px] rounded-full glass-btn-ghost flex items-center justify-center transition">
+                <svg class="w-[18px] h-[18px]" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/></svg>
+                <span id="header-notif-badge" class="hidden absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center tabular-nums shadow-sm ring-2 ring-white dark:ring-[#090E19]">0</span>
               </button>
 
               <!-- Anchored Popover (z-40) -->
@@ -1030,13 +1029,13 @@
             </div>
 
             <button id="header-privacy-btn" title="Toggle Privacy Blur" aria-label="Toggle Privacy Blur"
-              class="w-9 h-9 rounded-full glass-btn-ghost flex items-center justify-center transition">
-              <svg class="w-[17px] h-[17px]" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
+              class="w-[46px] h-[46px] rounded-full glass-btn-ghost flex items-center justify-center transition">
+              <svg class="w-[18px] h-[18px]" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
             </button>
 
             <button id="header-lock-btn"
-              class="h-9 flex items-center gap-1.5 px-3.5 rounded-full glass-btn-ghost text-xs font-semibold">
-              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>
+              class="h-[46px] flex items-center gap-2 px-5 rounded-full glass-btn-ghost text-[13px] font-semibold whitespace-nowrap">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>
               <span class="hidden sm:inline">Lock</span>
             </button>
           </div>
@@ -1044,7 +1043,7 @@
       </header>
 
       <!-- Toast Container (z-[60]) -->
-      <div id="toast-container" class="fixed top-[72px] right-5 z-[60] space-y-2 pointer-events-none"></div>
+      <div id="toast-container" class="fixed top-[76px] right-5 z-[60] space-y-2 pointer-events-none"></div>
 
       <!-- ==================== PAGE VIEWS ==================== -->
       <main class="max-w-[1360px] w-full mx-auto px-4 sm:px-6 py-4 sm:py-5 space-y-6">
@@ -2379,6 +2378,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=46"></script>
+  <script src="/static/app.js?v=47"></script>
 </body>
 </html>
