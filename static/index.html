@@ -1022,41 +1022,76 @@
         </section>
 
         <!-- SCREEN 3C: RECURRING MONTHLY BILLS & DUES -->
-        <section id="screen-bills" class="screen-section hidden space-y-8">
-          <div class="space-y-5">
-            <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-              <div class="min-w-0">
-                <div class="flex flex-wrap items-center gap-2.5">
-                  <h3 class="text-lg font-semibold tracking-tight">Recurring Monthly Bills &amp; Dues</h3>
-                  <span class="px-2.5 py-0.5 rounded-full glass-pill-active text-[11px] font-semibold">Auto-Tracked Cycles</span>
-                </div>
-                <p class="text-xs text-slate-500 dark:text-[#94A3B8] mt-1">
-                  Manage rent, broadband, auto-pay mandates, and recurring income with IST reminders and ledger posting.
-                </p>
+        <section id="screen-bills" class="screen-section hidden space-y-5">
+          <!-- Compact Header & Quick-Action Bar -->
+          <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-2.5">
+                <h3 class="text-lg font-semibold tracking-tight">Recurring Bills &amp; Dues</h3>
+                <span class="px-2.5 py-0.5 rounded-full glass-pill-active text-[11px] font-semibold">Auto-Tracked Cycles</span>
+                <span id="bills-ist-clock" class="px-2.5 py-0.5 rounded-full glass-subcard text-[11px] font-mono text-slate-500 dark:text-[#94A3B8] tabular-nums">IST Clock: —</span>
               </div>
-              <div class="flex flex-wrap items-center gap-2 shrink-0">
-                <button id="rec-income-new-btn" type="button" class="px-3.5 py-2 rounded-xl glass-btn-emerald text-xs sm:text-[13px] font-semibold">
-                  + Recurring Income
-                </button>
-                <button id="autopay-new-btn" type="button" class="px-3.5 py-2 rounded-xl glass-btn-ghost text-xs sm:text-[13px] font-semibold">
-                  + Auto-Pay
-                </button>
-                <button id="bills-new-btn" type="button" class="px-3.5 py-2 rounded-xl glass-btn-primary text-xs sm:text-[13px] font-semibold">
-                  + Recurring Bill
-                </button>
-              </div>
+              <p class="text-xs text-slate-500 dark:text-[#94A3B8] mt-1">
+                Unified monthly bills, scheduled IST auto-pays, recurring income &amp; fixed-flow history.
+              </p>
             </div>
+            <div class="flex flex-wrap items-center gap-2 shrink-0">
+              <button id="rec-income-new-btn" type="button" class="px-3.5 py-2 rounded-xl glass-btn-emerald text-xs sm:text-[13px] font-semibold whitespace-nowrap">
+                + Recurring Income
+              </button>
+              <button id="autopay-new-btn" type="button" class="px-3.5 py-2 rounded-xl glass-btn-ghost text-xs sm:text-[13px] font-semibold whitespace-nowrap">
+                + Auto-Pay
+              </button>
+              <button id="bills-new-btn" type="button" class="px-3.5 py-2 rounded-xl glass-btn-primary text-xs sm:text-[13px] font-semibold whitespace-nowrap">
+                + Recurring Bill
+              </button>
+            </div>
+          </div>
 
-            <div id="bills-summary-strip" class="grid grid-cols-1 sm:grid-cols-3 gap-3.5"></div>
+          <!-- Unified 4-Card Equal-Height KPI Summary Strip -->
+          <div id="bills-unified-kpi-strip" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 items-stretch"></div>
+
+          <!-- Liquid Glass Sub-Tab Pills -->
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div id="bills-subtab-bar" class="inline-flex flex-wrap items-center gap-1 p-1 rounded-2xl glass-subcard">
+              <button type="button" data-bills-subtab="overview" class="bills-subtab-btn px-3.5 py-1.5 rounded-xl text-xs font-semibold glass-pill-active whitespace-nowrap transition">
+                Overview
+              </button>
+              <button type="button" data-bills-subtab="bills" class="bills-subtab-btn px-3.5 py-1.5 rounded-xl text-xs font-medium text-slate-600 dark:text-[#94A3B8] whitespace-nowrap transition inline-flex items-center gap-1.5">
+                <span>Bills</span>
+                <span id="bills-tab-count-bills" class="px-1.5 py-0.2 rounded-full bg-slate-900/10 dark:bg-white/10 text-[10px] font-bold tabular-nums">0</span>
+              </button>
+              <button type="button" data-bills-subtab="autopay" class="bills-subtab-btn px-3.5 py-1.5 rounded-xl text-xs font-medium text-slate-600 dark:text-[#94A3B8] whitespace-nowrap transition inline-flex items-center gap-1.5">
+                <span>Auto-Pay</span>
+                <span id="bills-tab-count-autopay" class="px-1.5 py-0.2 rounded-full bg-slate-900/10 dark:bg-white/10 text-[10px] font-bold tabular-nums">0</span>
+              </button>
+              <button type="button" data-bills-subtab="income" class="bills-subtab-btn px-3.5 py-1.5 rounded-xl text-xs font-medium text-slate-600 dark:text-[#94A3B8] whitespace-nowrap transition inline-flex items-center gap-1.5">
+                <span>Income</span>
+                <span id="bills-tab-count-income" class="px-1.5 py-0.2 rounded-full bg-slate-900/10 dark:bg-white/10 text-[10px] font-bold tabular-nums">0</span>
+              </button>
+              <button type="button" data-bills-subtab="history" class="bills-subtab-btn px-3.5 py-1.5 rounded-xl text-xs font-medium text-slate-600 dark:text-[#94A3B8] whitespace-nowrap transition inline-flex items-center gap-1.5">
+                <span>History</span>
+                <span id="bills-tab-count-history" class="px-1.5 py-0.2 rounded-full bg-slate-900/10 dark:bg-white/10 text-[10px] font-bold tabular-nums">0</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Sub-Tab 1: Overview (3-Column Single-Viewport Schedule) -->
+          <div id="bills-panel-overview" class="bills-subpanel space-y-4">
+            <div id="bills-overview-grid" class="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch"></div>
+          </div>
+
+          <!-- Sub-Tab 2: Recurring Monthly Bills -->
+          <div id="bills-panel-bills" class="bills-subpanel hidden space-y-4">
             <div id="bills-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
 
             <div class="glass-card overflow-hidden">
-              <div class="px-5 py-4 border-b border-slate-900/[0.07] dark:border-white/[0.07] flex items-center justify-between gap-2">
+              <div class="px-5 py-3.5 border-b border-slate-900/[0.07] dark:border-white/[0.07] flex items-center justify-between gap-2">
                 <div>
                   <h3 class="text-[15px] font-semibold tracking-tight">Bill Payment History</h3>
                   <span class="text-xs text-slate-500 dark:text-[#94A3B8]">Paid cycles automatically advance to next month</span>
                 </div>
-                <span id="bills-payments-count" class="text-xs text-slate-500 dark:text-[#94A3B8]"></span>
+                <span id="bills-payments-count" class="text-xs text-slate-500 dark:text-[#94A3B8] tabular-nums"></span>
               </div>
               <div class="overflow-x-auto">
                 <table class="w-full text-left text-xs sm:text-[13px]">
@@ -1075,33 +1110,17 @@
             </div>
           </div>
 
-          <!-- AUTO-PAY MANDATES -->
-          <div id="bills-autopay-section" class="space-y-4 pt-6 border-t border-slate-900/[0.08] dark:border-white/[0.08]">
-            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div>
-                <div class="flex flex-wrap items-center gap-2.5">
-                  <h3 class="text-base font-semibold tracking-tight">Auto-Pay Mandates</h3>
-                  <span class="px-2.5 py-0.5 rounded-full bg-emerald-500/12 border border-emerald-500/30 text-emerald-700 dark:text-[#34D399] text-[11px] font-semibold">
-                    Scheduled IST Debits
-                  </span>
-                </div>
-                <p class="text-xs text-slate-500 dark:text-[#94A3B8] mt-1">
-                  SIPs, EMIs, and subscriptions with start date, IST time, duration, pause, and cancel controls.
-                </p>
-              </div>
-              <span id="autopay-ist-clock" class="text-[11px] font-mono text-slate-500 dark:text-[#94A3B8]"></span>
-            </div>
-
-            <div id="autopay-summary-strip" class="grid grid-cols-1 sm:grid-cols-3 gap-3.5"></div>
+          <!-- Sub-Tab 3: Auto-Pay Mandates -->
+          <div id="bills-panel-autopay" class="bills-subpanel hidden space-y-4">
             <div id="autopays-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
 
             <div class="glass-card overflow-hidden">
-              <div class="px-5 py-4 border-b border-slate-900/[0.07] dark:border-white/[0.07] flex items-center justify-between gap-2">
+              <div class="px-5 py-3.5 border-b border-slate-900/[0.07] dark:border-white/[0.07] flex items-center justify-between gap-2">
                 <div>
                   <h3 class="text-[15px] font-semibold tracking-tight">Auto-Pay Execution History</h3>
                   <span class="text-xs text-slate-500 dark:text-[#94A3B8]">Automatic debits posted to your selected Bank / Card</span>
                 </div>
-                <span id="autopay-exec-count" class="text-xs text-slate-500 dark:text-[#94A3B8]"></span>
+                <span id="autopay-exec-count" class="text-xs text-slate-500 dark:text-[#94A3B8] tabular-nums"></span>
               </div>
               <div class="overflow-x-auto">
                 <table class="w-full text-left text-xs sm:text-[13px]">
@@ -1120,31 +1139,17 @@
             </div>
           </div>
 
-          <!-- RECURRING INCOME SCHEDULES -->
-          <div id="bills-rec-income-section" class="space-y-4 pt-6 border-t border-slate-900/[0.08] dark:border-white/[0.08]">
-            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div>
-                <div class="flex flex-wrap items-center gap-2.5">
-                  <h3 class="text-base font-semibold tracking-tight">Recurring Income &amp; Investment Redemptions</h3>
-                  <span class="px-2.5 py-0.5 rounded-full glass-pill-active text-[11px] font-semibold">Auto-Credits &amp; Syncs</span>
-                </div>
-                <p class="text-xs text-slate-500 dark:text-[#94A3B8] mt-1">
-                  Schedule salary, SWP redemptions, dividends, or retainers—auto-credits your bank and updates Analytics by IST date.
-                </p>
-              </div>
-              <span id="rec-income-ist-clock" class="text-[11px] font-mono text-slate-500 dark:text-[#94A3B8]"></span>
-            </div>
-
-            <div id="rec-income-summary-strip" class="grid grid-cols-1 sm:grid-cols-3 gap-3.5"></div>
+          <!-- Sub-Tab 4: Recurring Income & Investment Redemptions -->
+          <div id="bills-panel-income" class="bills-subpanel hidden space-y-4">
             <div id="rec-incomes-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
 
             <div class="glass-card overflow-hidden">
-              <div class="px-5 py-4 border-b border-slate-900/[0.07] dark:border-white/[0.07] flex items-center justify-between gap-2">
+              <div class="px-5 py-3.5 border-b border-slate-900/[0.07] dark:border-white/[0.07] flex items-center justify-between gap-2">
                 <div>
                   <h3 class="text-[15px] font-semibold tracking-tight">Recurring Income Credit History</h3>
                   <span class="text-xs text-slate-500 dark:text-[#94A3B8]">Automatic income credits posted to your selected Bank / Cash</span>
                 </div>
-                <span id="rec-income-exec-count" class="text-xs text-slate-500 dark:text-[#94A3B8]"></span>
+                <span id="rec-income-exec-count" class="text-xs text-slate-500 dark:text-[#94A3B8] tabular-nums"></span>
               </div>
               <div class="overflow-x-auto">
                 <table class="w-full text-left text-xs sm:text-[13px]">
@@ -1158,6 +1163,42 @@
                     </tr>
                   </thead>
                   <tbody id="rec-income-exec-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- Sub-Tab 5: Unified Chronological History -->
+          <div id="bills-panel-history" class="bills-subpanel hidden space-y-4">
+            <div class="glass-card overflow-hidden">
+              <div class="px-5 py-3.5 border-b border-slate-900/[0.07] dark:border-white/[0.07] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div>
+                  <h3 class="text-[15px] font-semibold tracking-tight">Unified Fixed-Flow History</h3>
+                  <span class="text-xs text-slate-500 dark:text-[#94A3B8]">Combined chronological log of bill payments, auto-pay debits, and recurring income credits</span>
+                </div>
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <div class="inline-flex items-center gap-1 p-0.5 rounded-xl glass-subcard">
+                    <button type="button" data-bills-hist-filter="all" class="bills-hist-filter-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold glass-pill-active transition">All</button>
+                    <button type="button" data-bills-hist-filter="bill" class="bills-hist-filter-btn px-2.5 py-1 rounded-lg text-[11px] font-medium text-slate-600 dark:text-[#94A3B8] transition">Bills</button>
+                    <button type="button" data-bills-hist-filter="autopay" class="bills-hist-filter-btn px-2.5 py-1 rounded-lg text-[11px] font-medium text-slate-600 dark:text-[#94A3B8] transition">Auto-Pay</button>
+                    <button type="button" data-bills-hist-filter="income" class="bills-hist-filter-btn px-2.5 py-1 rounded-lg text-[11px] font-medium text-slate-600 dark:text-[#94A3B8] transition">Income</button>
+                  </div>
+                  <span id="bills-unified-hist-count" class="text-xs text-slate-500 dark:text-[#94A3B8] tabular-nums ml-1"></span>
+                </div>
+              </div>
+              <div class="overflow-x-auto">
+                <table class="w-full text-left text-xs sm:text-[13px]">
+                  <thead class="bg-slate-900/[0.03] dark:bg-white/[0.03] text-slate-500 dark:text-[#94A3B8] text-[11px] font-semibold uppercase tracking-wider">
+                    <tr class="border-b border-slate-900/[0.07] dark:border-white/[0.07]">
+                      <th class="px-5 py-3">Date / Scheduled (IST)</th>
+                      <th class="px-3 py-3">Item</th>
+                      <th class="px-3 py-3">Type</th>
+                      <th class="px-3 py-3">Cycle / Installment</th>
+                      <th class="px-3 py-3">Account</th>
+                      <th class="px-5 py-3 text-right">Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody id="bills-unified-hist-tbody"></tbody>
                 </table>
               </div>
             </div>
@@ -2097,6 +2138,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=42"></script>
+  <script src="/static/app.js?v=44"></script>
 </body>
 </html>

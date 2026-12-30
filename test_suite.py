@@ -672,7 +672,10 @@ class FinanceAppTestSuite(unittest.TestCase):
             "chart-expenses",
             "screen-bills",
             "bills-new-btn",
-            "bills-summary-strip",
+            "bills-unified-kpi-strip",
+            "bills-subtab-bar",
+            "bills-overview-grid",
+            "bills-unified-hist-tbody",
             "bills-grid",
             "bills-payments-tbody",
             "bill-modal",
@@ -741,6 +744,14 @@ class FinanceAppTestSuite(unittest.TestCase):
 
         for st in ("overview", "spending", "wealth"):
             self.assertIn(f'data-an-subtab="{st}"', html)
+
+        for bt in ("overview", "bills", "autopay", "income", "history"):
+            self.assertIn(f'data-bills-subtab="{bt}"', html)
+            self.assertIn(f'id="bills-panel-{bt}"', html)
+        for bhf in ("all", "bill", "autopay", "income"):
+            self.assertIn(f'data-bills-hist-filter="{bhf}"', html)
+        self.assertIn('id="bills-unified-kpi-strip"', html)
+        self.assertIn('id="bills-overview-grid"', html)
 
         for panel in ("profile", "appearance", "wallets", "people", "groups", "categories", "backup"):
             self.assertIn(f'data-settings-open="{panel}"', html, f"Missing Settings menu item {panel}")

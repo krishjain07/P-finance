@@ -24,6 +24,8 @@
     analyticsSpendView: 'month',
     analyticsSubTab: 'overview',
     analyticsRhythm: 'weekday',
+    billsSubTab: 'overview',
+    billsHistoryFilter: 'all',
     analyticsCache: {},
     analyticsData: null,
     theme: localStorage.getItem('pf_theme') || 'dark',
@@ -3129,29 +3131,9 @@
   function renderAutoPaysSection() {
     const ov = state.autopays;
     if (!ov) return;
-    const { summary, autopays, recent_executions } = ov;
+    const { autopays, recent_executions } = ov;
 
-    const clkEl = $('#autopay-ist-clock');
-    if (clkEl && summary.now_ist) {
-      clkEl.textContent = `IST Clock: ${summary.now_ist}`;
-    }
-
-    $('#autopay-summary-strip').innerHTML = `
-      <div class="glass-card p-4 border-emerald-400/30">
-        <div class="text-xs font-medium text-emerald-700 dark:text-[#10B981]">Active Monthly Auto-Pay</div>
-        <div class="text-xl sm:text-2xl font-bold mt-1">${moneySpan(summary.monthly_autopay_total)}</div>
-        <div class="text-[11px] text-slate-400 dark:text-[#94A3B8] mt-0.5">${summary.active_count} active mandate(s)</div>
-      </div>
-      <div class="glass-card p-4 border-sky-400/30">
-        <div class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Mandate States</div>
-        <div class="text-sm sm:text-base font-bold mt-1.5 tabular-nums">${summary.paused_count} Paused • ${summary.completed_count} Completed</div>
-        <div class="text-[11px] text-slate-400 dark:text-[#94A3B8] mt-0.5">${summary.cancelled_count} cancelled mandate(s)</div>
-      </div>
-      <div class="glass-card p-4">
-        <div class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Auto-Executed Cycles</div>
-        <div class="text-xl sm:text-2xl font-bold mt-1 text-sky-600 dark:text-[#38BDF8] tabular-nums">${recent_executions.length}</div>
-        <div class="text-[11px] text-slate-400 dark:text-[#94A3B8] mt-0.5">Posted automatically in IST</div>
-      </div>`;
+    renderBillsUnifiedOverview();
 
     const grid = $('#autopays-grid');
     if (autopays.length === 0) {
@@ -3394,32 +3376,361 @@
   // -------------------------------------------------------------------------
   // SCREEN 3C: RECURRING MONTHLY BILLS & DUES
   // -------------------------------------------------------------------------
+  function renderBillsUnifiedOverview() {
+    const billsOv = state.bills;
+    const apOv = state.autopays;
+    const riOv = state.recurringIncomes;
+
+    const billsSum = billsOv?.summary || {};
+    const apSum = apOv?.summary || {};
+    const riSum = riOv?.summary || {};
+    const billsList = billsOv?.bills || [];
+    const apList = apOv?.autopays || [];
+    const riList = riOv?.recurring_incomes || [];
+    const billPays = billsOv?.recent_payments || [];
+    const apExecs = apOv?.recent_executions || [];
+    const riExecs = riOv?.recent_executions || [];
+
+    const nowIst = apSum.now_ist || riSum.now_ist || '';
+    const clkEl = $('#bills-ist-clock');
+    if (clkEl) {
+      clkEl.textContent = nowIst ? (nowIst.endsWith('IST') ? `IST Clock: ${nowIst}` : `IST Clock: ${nowIst} IST`) : `IST: ${todayISO()}`;
+    }
+
+    // Update live sub-tab badges
+    const cBills = $('#bills-tab-count-bills');
+    const cAp = $('#bills-tab-count-autopay');
+    const cInc = $('#bills-tab-count-income');
+    const cHist = $('#bills-tab-count-history');
+    if (cBills) cBills.textContent = String(billsList.length);
+    if (cAp) cAp.textContent = String(apList.length);
+    if (cInc) cInc.textContent = String(riList.length);
+    if (cHist) cHist.textContent = String(billPays.length + apExecs.length + riExecs.length);
+
+    // Sync sub-tab pill highlight & visible panel
+    const activeTab = state.billsSubTab || 'overview';
+    $$('.bills-subtab-btn').forEach((btn) => {
+      const isAct = btn.dataset.billsSubtab === activeTab;
+      btn.className = isAct
+        ? 'bills-subtab-btn px-3.5 py-1.5 rounded-xl text-xs font-semibold glass-pill-active whitespace-nowrap transition inline-flex items-center gap-1.5'
+        : 'bills-subtab-btn px-3.5 py-1.5 rounded-xl text-xs font-medium text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] whitespace-nowrap transition inline-flex items-center gap-1.5';
+    });
+    ['overview', 'bills', 'autopay', 'income', 'history'].forEach((t) => {
+      const panel = $(`#bills-panel-${t}`);
+      if (panel) panel.classList.toggle('hidden', t !== activeTab);
+    });
+
+    // 1. Unified 4-Card KPI Strip
+    const dueNow = round2(billsSum.total_due_now || 0);
+    const billsMonthly = round2(billsSum.total_monthly_commitment || 0);
+    const apTotal = round2(apSum.monthly_autopay_total || 0);
+    const incTotal = round2(riSum.monthly_recurring_income_total || 0);
+    const fixedOut = round2(billsMonthly + apTotal);
+    const netFixed = round2(incTotal - fixedOut);
+    const nextRi = riList
+      .filter((r) => r.status === 'active' && r.next_credit_label)
+      .sort((a, b) => String(a.next_credit_at_ist || a.next_credit_label).localeCompare(String(b.next_credit_at_ist || b.next_credit_label)))[0];
+
+    const kpiStrip = $('#bills-unified-kpi-strip');
+    if (kpiStrip) {
+      kpiStrip.innerHTML = `
+        <div class="glass-card p-4 flex flex-col justify-between ${dueNow > 0 ? 'border-rose-500/35' : 'border-emerald-500/30'}">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Due &amp; Overdue Now</span>
+            ${(billsSum.overdue_count || 0) > 0 ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-500/20 border border-rose-400/40 text-rose-700 dark:text-[#FB7185] tabular-nums">${billsSum.overdue_count} Overdue</span>` : ''}
+          </div>
+          <div class="text-xl sm:text-2xl font-bold mt-1.5 tabular-nums">${moneySpan(dueNow, dueNow > 0 ? 'text-rose-600 dark:text-[#FB7185]' : 'text-emerald-600 dark:text-[#34D399]')}</div>
+          <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-1 tabular-nums">${billsSum.pending_count || 0} awaiting &middot; ${moneySpan(billsSum.upcoming_total || 0)} upcoming / ${billsSum.paid_count || 0} paid</div>
+        </div>
+
+        <div class="glass-card p-4 flex flex-col justify-between border-sky-400/25">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Active Auto-Pay</span>
+            <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full glass-subcard text-sky-600 dark:text-[#38BDF8] tabular-nums">${apSum.active_count || 0} active</span>
+          </div>
+          <div class="text-xl sm:text-2xl font-bold mt-1.5 tabular-nums">${moneySpan(apTotal, 'text-sky-600 dark:text-[#38BDF8]')}</div>
+          <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-1 tabular-nums">${apSum.paused_count || 0} paused &middot; ${apSum.completed_count || 0} done &middot; ${apSum.cancelled_count || 0} cancelled</div>
+        </div>
+
+        <div class="glass-card p-4 flex flex-col justify-between border-emerald-400/28">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Monthly Recurring Income</span>
+            <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 dark:text-[#34D399] tabular-nums">${riSum.active_count || 0} active</span>
+          </div>
+          <div class="text-xl sm:text-2xl font-bold mt-1.5 text-emerald-600 dark:text-[#34D399] tabular-nums">${moneySpan(incTotal, 'text-emerald-600 dark:text-[#34D399]', true)}</div>
+          <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-1 truncate tabular-nums">${nextRi ? `Next: ${esc(nextRi.next_credit_label)}` : 'No active scheduled credit'}</div>
+        </div>
+
+        <div class="glass-card p-4 flex flex-col justify-between ${netFixed >= 0 ? 'border-emerald-400/30 bg-emerald-500/[0.04]' : 'border-rose-500/30 bg-rose-500/[0.04]'}">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Net Fixed Monthly Flow</span>
+            <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full glass-subcard tabular-nums">${netFixed >= 0 ? 'Surplus' : 'Deficit'}</span>
+          </div>
+          <div class="text-xl sm:text-2xl font-bold mt-1.5 tabular-nums ${netFixed >= 0 ? 'text-emerald-600 dark:text-[#34D399]' : 'text-rose-600 dark:text-[#FB7185]'}">${moneySpan(netFixed, netFixed >= 0 ? 'text-emerald-600 dark:text-[#34D399]' : 'text-rose-600 dark:text-[#FB7185]', true)}</div>
+          <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-1 tabular-nums">Income ${moneySpan(incTotal)} &minus; Fixed ${moneySpan(fixedOut)}</div>
+        </div>
+      `;
+    }
+
+    // 2. Overview 3-Column Schedule Strip
+    const ovGrid = $('#bills-overview-grid');
+    if (ovGrid) {
+      const badgeStyles = {
+        overdue: 'bg-rose-500/20 border border-rose-400/40 text-rose-700 dark:text-[#FB7185]',
+        due: 'bg-amber-500/20 border border-amber-400/40 text-amber-800 dark:text-amber-300',
+        upcoming: 'glass-pill-active',
+        paid: 'bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 dark:text-[#34D399]',
+        paused: 'bg-slate-500/15 border border-slate-400/30 text-slate-600 dark:text-[#94A3B8]',
+      };
+      const apBadge = {
+        active: 'bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 dark:text-[#34D399]',
+        paused: 'bg-amber-500/20 border border-amber-400/40 text-amber-800 dark:text-amber-300',
+        cancelled: 'bg-rose-500/15 border border-rose-500/30 text-rose-700 dark:text-[#FB7185]',
+        completed: 'glass-pill-active',
+      };
+
+      const billsColRows = billsList.length === 0
+        ? `<div class="py-8 px-4 text-center space-y-2.5">
+            <div class="text-xs text-slate-500 dark:text-[#94A3B8]">No recurring bills added yet.</div>
+            <button type="button" data-bills-quick-add="bill" class="px-3 py-1.5 rounded-xl glass-btn-primary text-xs font-semibold">+ Add Recurring Bill</button>
+           </div>`
+        : billsList.map((b) => {
+            const bCls = badgeStyles[b.status] || badgeStyles.upcoming;
+            const canPay = !b.is_paused && !b.is_paid_cycle;
+            const payCls = b.status === 'overdue' ? 'glass-btn-rose' : b.status === 'due' ? 'glass-btn-emerald' : 'glass-btn-primary';
+            const payLbl = b.status === 'upcoming' ? 'Pay Early' : 'Pay Now';
+            return `
+              <div class="px-4 py-3 border-b border-slate-900/[0.06] dark:border-white/[0.06] last:border-b-0 space-y-2">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-1.5">
+                      <span class="text-sm font-semibold truncate">${esc(b.name)}</span>
+                      <span class="px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${bCls}">${esc(b.status_badge)}</span>
+                    </div>
+                    <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-0.5">${esc(b.category_name)}${b.default_wallet_name ? ` &middot; ${esc(b.default_wallet_name)}` : ''}</div>
+                  </div>
+                  <div class="text-sm font-bold shrink-0 tabular-nums">${moneySpan(b.amount)}</div>
+                </div>
+                <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] flex flex-wrap items-center justify-between gap-1.5">
+                  <span class="truncate">Cycle ${esc(b.cycle_key)} &middot; Due ${esc(fmtShortDate(b.due_date))}</span>
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    ${canPay ? `<button type="button" data-bill-pay="${b.id}" class="px-2.5 py-1 rounded-lg ${payCls} text-[11px] font-semibold">${payLbl}</button>` : `<span class="text-[10px] font-semibold text-emerald-600 dark:text-[#34D399]">${b.is_paused ? 'Paused' : 'Paid ✓'}</span>`}
+                    <button type="button" data-bill-toggle-pause="${b.id}" class="px-2 py-1 rounded-lg glass-btn-ghost text-[11px] font-semibold">${b.is_paused ? 'Resume' : 'Pause'}</button>
+                    <button type="button" data-bill-edit="${b.id}" class="px-2 py-1 rounded-lg glass-btn-ghost text-[11px] font-semibold">Edit</button>
+                  </div>
+                </div>
+              </div>`;
+          }).join('');
+
+      const apColRows = apList.length === 0
+        ? `<div class="py-8 px-4 text-center space-y-2.5">
+            <div class="text-xs text-slate-500 dark:text-[#94A3B8]">No auto-pay mandates scheduled.</div>
+            <button type="button" data-bills-quick-add="autopay" class="px-3 py-1.5 rounded-xl glass-btn-ghost text-xs font-semibold">+ Add Auto-Pay</button>
+           </div>`
+        : apList.map((a) => {
+            const bCls = apBadge[a.status] || apBadge.paused;
+            const canCtrl = a.status !== 'cancelled' && a.status !== 'completed';
+            return `
+              <div class="px-4 py-3 border-b border-slate-900/[0.06] dark:border-white/[0.06] last:border-b-0 space-y-2">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-1.5">
+                      <span class="text-sm font-semibold truncate">${esc(a.name)}</span>
+                      <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase shrink-0 ${bCls}">${esc(a.status)}</span>
+                    </div>
+                    <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-0.5">${esc(a.wallet_name)} &middot; Every ${esc(ordinalDay(a.debit_day))} (${esc(a.debit_time)} IST)</div>
+                  </div>
+                  <div class="text-sm font-bold shrink-0 tabular-nums">${moneySpan(a.amount)}</div>
+                </div>
+                <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] flex flex-wrap items-center justify-between gap-1.5">
+                  <span class="truncate">${a.next_debit_label ? `Next: ${esc(a.next_debit_label)}` : esc(a.status)}</span>
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    ${canCtrl ? `<button type="button" data-autopay-toggle="${a.id}" class="px-2 py-1 rounded-lg glass-btn-ghost text-[11px] font-semibold">${a.status === 'paused' ? 'Resume' : 'Pause'}</button>` : ''}
+                    <button type="button" data-autopay-edit="${a.id}" class="px-2 py-1 rounded-lg glass-btn-ghost text-[11px] font-semibold">Edit</button>
+                  </div>
+                </div>
+              </div>`;
+          }).join('');
+
+      const riColRows = riList.length === 0
+        ? `<div class="py-8 px-4 text-center space-y-2.5">
+            <div class="text-xs text-slate-500 dark:text-[#94A3B8]">No recurring income schedules yet.</div>
+            <button type="button" data-bills-quick-add="income" class="px-3 py-1.5 rounded-xl glass-btn-emerald text-xs font-semibold">+ Add Recurring Income</button>
+           </div>`
+        : riList.map((ri) => {
+            const bCls = apBadge[ri.status] || apBadge.paused;
+            const canCtrl = ri.status === 'active' || ri.status === 'paused';
+            return `
+              <div class="px-4 py-3 border-b border-slate-900/[0.06] dark:border-white/[0.06] last:border-b-0 space-y-2">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-1.5">
+                      <span class="text-sm font-semibold truncate">${esc(ri.name)}</span>
+                      <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase shrink-0 ${bCls}">${esc(ri.status)}</span>
+                    </div>
+                    <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-0.5">${esc(ri.category_name)} &rarr; ${esc(ri.wallet_name)} &middot; Every ${esc(ordinalDay(ri.credit_day))}</div>
+                  </div>
+                  <div class="text-sm font-bold text-emerald-600 dark:text-[#34D399] shrink-0 tabular-nums">${moneySpan(ri.amount, 'text-emerald-600 dark:text-[#34D399]', true)}</div>
+                </div>
+                ${ri.next_adjustment_reason ? `<div class="text-[10px] font-semibold text-amber-600 dark:text-amber-300">${esc(ri.next_adjustment_reason)}</div>` : ''}
+                <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] flex flex-wrap items-center justify-between gap-1.5">
+                  <span class="truncate">${ri.next_credit_label ? `Next: ${esc(ri.next_credit_label)}` : `Started ${esc(fmtShortDate(ri.start_date))}`}</span>
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    ${canCtrl ? `<button type="button" data-ri-toggle="${ri.id}" class="px-2 py-1 rounded-lg glass-btn-ghost text-[11px] font-semibold">${ri.status === 'paused' ? 'Resume' : 'Pause'}</button>` : ''}
+                    <button type="button" data-ri-edit="${ri.id}" class="px-2 py-1 rounded-lg glass-btn-ghost text-[11px] font-semibold">Edit</button>
+                  </div>
+                </div>
+              </div>`;
+          }).join('');
+
+      ovGrid.innerHTML = `
+        <div class="glass-card flex flex-col justify-between overflow-hidden">
+          <div>
+            <div class="px-4 py-3 border-b border-slate-900/[0.07] dark:border-white/[0.07] flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="w-2 h-2 rounded-full bg-amber-400 shrink-0"></span>
+                <h4 class="text-sm font-semibold tracking-tight truncate">Recurring Bills</h4>
+                <span class="px-2 py-0.5 rounded-full glass-subcard text-[10px] font-bold tabular-nums">${billsList.length}</span>
+              </div>
+              <button type="button" data-bills-subtab="bills" class="text-[11px] font-semibold text-sky-600 dark:text-[#38BDF8] hover:underline shrink-0">Manage &amp; History &rarr;</button>
+            </div>
+            <div>${billsColRows}</div>
+          </div>
+          <div class="px-4 py-2.5 bg-slate-900/[0.02] dark:bg-white/[0.02] border-t border-slate-900/[0.06] dark:border-white/[0.06] flex items-center justify-between text-[11px] text-slate-500 dark:text-[#94A3B8]">
+            <span>Monthly Commitment</span>
+            <span class="font-bold text-slate-900 dark:text-[#F8FAFC] tabular-nums">${moneySpan(billsMonthly)}</span>
+          </div>
+        </div>
+
+        <div class="glass-card flex flex-col justify-between overflow-hidden">
+          <div>
+            <div class="px-4 py-3 border-b border-slate-900/[0.07] dark:border-white/[0.07] flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="w-2 h-2 rounded-full bg-[#38BDF8] shrink-0"></span>
+                <h4 class="text-sm font-semibold tracking-tight truncate">Auto-Pay Mandates</h4>
+                <span class="px-2 py-0.5 rounded-full glass-subcard text-[10px] font-bold tabular-nums">${apList.length}</span>
+              </div>
+              <button type="button" data-bills-subtab="autopay" class="text-[11px] font-semibold text-sky-600 dark:text-[#38BDF8] hover:underline shrink-0">All &amp; History &rarr;</button>
+            </div>
+            <div>${apColRows}</div>
+          </div>
+          <div class="px-4 py-2.5 bg-slate-900/[0.02] dark:bg-white/[0.02] border-t border-slate-900/[0.06] dark:border-white/[0.06] flex items-center justify-between text-[11px] text-slate-500 dark:text-[#94A3B8]">
+            <span>Active Monthly Mandate</span>
+            <span class="font-bold tabular-nums">${moneySpan(apTotal, 'text-sky-600 dark:text-[#38BDF8]')}</span>
+          </div>
+        </div>
+
+        <div class="glass-card flex flex-col justify-between overflow-hidden">
+          <div>
+            <div class="px-4 py-3 border-b border-slate-900/[0.07] dark:border-white/[0.07] flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="w-2 h-2 rounded-full bg-[#34D399] shrink-0"></span>
+                <h4 class="text-sm font-semibold tracking-tight truncate">Recurring Income</h4>
+                <span class="px-2 py-0.5 rounded-full glass-subcard text-[10px] font-bold tabular-nums">${riList.length}</span>
+              </div>
+              <button type="button" data-bills-subtab="income" class="text-[11px] font-semibold text-sky-600 dark:text-[#38BDF8] hover:underline shrink-0">All &amp; History &rarr;</button>
+            </div>
+            <div>${riColRows}</div>
+          </div>
+          <div class="px-4 py-2.5 bg-slate-900/[0.02] dark:bg-white/[0.02] border-t border-slate-900/[0.06] dark:border-white/[0.06] flex items-center justify-between text-[11px] text-slate-500 dark:text-[#94A3B8]">
+            <span>Scheduled Monthly Credit</span>
+            <span class="font-bold tabular-nums">${moneySpan(incTotal, 'text-emerald-600 dark:text-[#34D399]', true)}</span>
+          </div>
+        </div>
+      `;
+    }
+
+    // 3. Unified Chronological History Table
+    renderBillsUnifiedHistory();
+  }
+
+  function renderBillsUnifiedHistory() {
+    const billPays = (state.bills?.recent_payments || []).map((p) => ({
+      sortKey: `${p.paid_date} 23:59`,
+      when: p.paid_date,
+      name: p.bill_name,
+      kind: 'bill',
+      kindLabel: 'Bill',
+      cycle: p.cycle_key,
+      account: p.wallet_name || '—',
+      amount: round2(p.paid_amount),
+      isIncome: false,
+    }));
+    const apExecs = (state.autopays?.recent_executions || []).map((ex) => ({
+      sortKey: ex.scheduled_at_ist || '',
+      when: `${ex.scheduled_at_ist} IST`,
+      name: ex.autopay_name,
+      kind: 'autopay',
+      kindLabel: 'Auto-Pay',
+      cycle: `#${ex.cycle_index} (${ex.cycle_key})`,
+      account: ex.wallet_name || '—',
+      amount: round2(ex.amount),
+      isIncome: false,
+    }));
+    const riExecs = (state.recurringIncomes?.recent_executions || []).map((ex) => ({
+      sortKey: ex.scheduled_at_ist || '',
+      when: `${ex.scheduled_at_ist} IST`,
+      name: ex.income_name,
+      kind: 'income',
+      kindLabel: 'Income',
+      cycle: `#${ex.cycle_index} (${ex.cycle_key})`,
+      account: ex.wallet_name || '—',
+      amount: round2(ex.amount),
+      isIncome: true,
+    }));
+
+    const filter = state.billsHistoryFilter || 'all';
+    $$('.bills-hist-filter-btn').forEach((btn) => {
+      const act = btn.dataset.billsHistFilter === filter;
+      btn.className = act
+        ? 'bills-hist-filter-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold glass-pill-active transition'
+        : 'bills-hist-filter-btn px-2.5 py-1 rounded-lg text-[11px] font-medium text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] transition';
+    });
+
+    const combined = [...billPays, ...apExecs, ...riExecs]
+      .filter((item) => filter === 'all' || item.kind === filter)
+      .sort((a, b) => b.sortKey.localeCompare(a.sortKey));
+
+    const cntEl = $('#bills-unified-hist-count');
+    if (cntEl) cntEl.textContent = `${combined.length} record(s)`;
+
+    const tbody = $('#bills-unified-hist-tbody');
+    if (!tbody) return;
+    if (combined.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="6" class="px-4 py-8 text-center text-xs text-slate-400 dark:text-[#94A3B8]">No fixed-flow payments, auto-pay executions, or recurring income credits match this filter yet.</td></tr>`;
+      return;
+    }
+
+    const kindBadgeCls = {
+      bill: 'bg-amber-500/15 border border-amber-500/30 text-amber-800 dark:text-amber-300',
+      autopay: 'bg-sky-500/15 border border-sky-500/30 text-sky-700 dark:text-[#38BDF8]',
+      income: 'bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 dark:text-[#34D399]',
+    };
+
+    tbody.innerHTML = combined
+      .map((item) => {
+        const amtHtml = item.isIncome
+          ? moneySpan(item.amount, 'text-emerald-600 dark:text-[#34D399]', true)
+          : moneySpan(-item.amount, 'text-rose-600 dark:text-[#FB7185]', true);
+        return `
+          <tr class="glass-table-row">
+            <td class="px-5 py-2.5 whitespace-nowrap font-mono text-xs tabular-nums">${esc(item.when)}</td>
+            <td class="px-3 py-2.5 font-semibold">${esc(item.name)}</td>
+            <td class="px-3 py-2.5"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${kindBadgeCls[item.kind]}">${esc(item.kindLabel)}</span></td>
+            <td class="px-3 py-2.5 text-xs"><span class="px-2 py-0.5 rounded-full glass-subcard font-mono">${esc(item.cycle)}</span></td>
+            <td class="px-3 py-2.5 text-xs text-slate-500 dark:text-[#94A3B8]">${esc(item.account)}</td>
+            <td class="px-5 py-2.5 text-right font-bold tabular-nums">${amtHtml}</td>
+          </tr>`;
+      })
+      .join('');
+  }
+
   function renderBillsScreen() {
     const overview = state.bills;
     if (!overview) return;
-    const { summary, bills, recent_payments } = overview;
+    const { bills, recent_payments } = overview;
 
-    $('#bills-summary-strip').innerHTML = `
-      <div class="glass-card p-4 border-rose-400/30">
-        <div class="flex items-center justify-between gap-2">
-          <span class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Due &amp; Overdue Now</span>
-          ${summary.overdue_count > 0 ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-500/20 border border-rose-400/40 text-rose-700 dark:text-[#F43F5E]">${summary.overdue_count} Overdue</span>` : ''}
-        </div>
-        <div class="text-xl sm:text-2xl font-bold mt-1">${moneySpan(summary.total_due_now, summary.total_due_now > 0 ? 'text-rose-600 dark:text-[#F43F5E]' : 'text-emerald-600 dark:text-[#10B981]')}</div>
-        <div class="text-[11px] text-slate-400 dark:text-[#94A3B8] mt-0.5">${summary.pending_count} active bill(s) awaiting payment</div>
-      </div>
-
-      <div class="glass-card p-4 border-sky-400/30">
-        <div class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Upcoming This Cycle</div>
-        <div class="text-xl sm:text-2xl font-bold mt-1">${moneySpan(summary.upcoming_total, 'text-sky-600 dark:text-[#38BDF8]')}</div>
-        <div class="text-[11px] text-slate-400 dark:text-[#94A3B8] mt-0.5">${summary.upcoming_count} upcoming • ${summary.paid_count} paid this cycle</div>
-      </div>
-
-      <div class="glass-card p-4 bg-gradient-to-br from-emerald-500/20 via-sky-500/10 to-transparent border-emerald-400/35">
-        <div class="text-xs font-medium text-emerald-700 dark:text-[#10B981]">Monthly Fixed Bills</div>
-        <div class="text-xl sm:text-2xl font-bold mt-1">${moneySpan(summary.total_monthly_commitment)}</div>
-        <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-0.5">${summary.active_count} active • ${summary.paused_count} paused</div>
-      </div>`;
+    renderBillsUnifiedOverview();
 
     const grid = $('#bills-grid');
     if (bills.length === 0) {
@@ -3820,28 +4131,9 @@
   function renderRecurringIncomesSection() {
     const ov = state.recurringIncomes;
     if (!ov) return;
-    const { summary, recurring_incomes: incomes, recent_executions } = ov;
+    const { recurring_incomes: incomes, recent_executions } = ov;
 
-    const clkEl = $('#rec-income-ist-clock');
-    if (clkEl && summary.now_ist) clkEl.textContent = `IST Clock: ${summary.now_ist}`;
-
-    $('#rec-income-summary-strip').innerHTML = `
-      <div class="glass-card p-3.5">
-        <div class="text-[11px] font-medium text-slate-500 dark:text-[#94A3B8]">Active Monthly Recurring Income</div>
-        <div class="text-lg font-bold mt-1">${moneySpan(summary.monthly_recurring_income_total, 'text-emerald-600 dark:text-[#10B981]', true)}</div>
-        <div class="text-[11px] text-slate-400 dark:text-[#94A3B8] mt-0.5">${summary.active_count} active schedule(s)</div>
-      </div>
-      <div class="glass-card p-3.5">
-        <div class="text-[11px] font-medium text-slate-500 dark:text-[#94A3B8]">Paused / Completed</div>
-        <div class="text-lg font-bold mt-1 text-sky-600 dark:text-[#38BDF8] tabular-nums">${summary.paused_count} / ${summary.completed_count}</div>
-        <div class="text-[11px] text-slate-400 dark:text-[#94A3B8] mt-0.5">${summary.cancelled_count} cancelled</div>
-      </div>
-      <div class="glass-card p-3.5">
-        <div class="text-[11px] font-medium text-slate-500 dark:text-[#94A3B8]">Auto-Credits Recorded</div>
-        <div class="text-lg font-bold mt-1 tabular-nums">${recent_executions.length}</div>
-        <div class="text-[11px] text-slate-400 dark:text-[#94A3B8] mt-0.5">Synced to Analytics by IST date</div>
-      </div>
-    `;
+    renderBillsUnifiedOverview();
 
     const grid = $('#rec-incomes-grid');
     if (!incomes.length) {
@@ -4150,6 +4442,27 @@
       } catch (err) {
         showToast(err.message, 'error');
       }
+      return;
+    }
+    const bTabBtn = e.target.closest('[data-bills-subtab]');
+    if (bTabBtn) {
+      state.billsSubTab = bTabBtn.dataset.billsSubtab || 'overview';
+      renderBillsUnifiedOverview();
+      return;
+    }
+    const bHistFilterBtn = e.target.closest('[data-bills-hist-filter]');
+    if (bHistFilterBtn) {
+      state.billsHistoryFilter = bHistFilterBtn.dataset.billsHistFilter || 'all';
+      renderBillsUnifiedHistory();
+      return;
+    }
+    const bQuickAdd = e.target.closest('[data-bills-quick-add]');
+    if (bQuickAdd) {
+      const kind = bQuickAdd.dataset.billsQuickAdd;
+      if (kind === 'bill') openBillModal(null);
+      else if (kind === 'autopay') openAutoPayModal(null);
+      else if (kind === 'income') openRecurringIncomeModal(null);
+      return;
     }
   });
 
