@@ -26,6 +26,10 @@
     analyticsRhythm: 'weekday',
     billsSubTab: 'overview',
     billsHistoryFilter: 'all',
+    drawerWalletId: null,
+    drawerTab: 'details',
+    drawerTxs: [],
+    drawerReqSeq: 0,
     analyticsCache: {},
     analyticsData: null,
     theme: localStorage.getItem('pf_theme') || 'dark',
@@ -167,6 +171,7 @@
   // Auth / Lock Screen
   // -------------------------------------------------------------------------
   function showLockScreen() {
+    closeAccountDrawer();
     $('#app-shell').classList.add('hidden');
     $('#lock-screen').classList.remove('hidden');
     $('#default-pin-hint').classList.toggle('hidden', state.defaultPinChanged);
@@ -318,8 +323,15 @@
     $$('.nav-btn').forEach((btn) => {
       const active = btn.dataset.nav === screen;
       btn.className = active
-        ? 'nav-btn w-full flex items-center gap-3 px-3 py-2 rounded-xl text-[13.5px] font-semibold glass-pill-active transition'
-        : 'nav-btn w-full flex items-center gap-3 px-3 py-2 rounded-xl text-[13.5px] font-medium text-slate-600 dark:text-[#94A3B8] hover:bg-slate-900/[0.04] dark:hover:bg-white/[0.05] hover:text-slate-900 dark:hover:text-[#F8FAFC] border border-transparent transition';
+        ? 'nav-btn px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap bg-slate-950 text-white dark:bg-[#F8FAFC] dark:text-[#0B1220] shadow-sm transition'
+        : 'nav-btn px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] hover:bg-slate-900/[0.05] dark:hover:bg-white/[0.06] transition';
+    });
+
+    $$('.nav-rail-btn').forEach((btn) => {
+      const active = btn.dataset.nav === screen;
+      btn.className = active
+        ? 'nav-rail-btn rail-tip-btn w-10 h-10 rounded-full flex items-center justify-center bg-slate-950 text-white dark:bg-[#F8FAFC] dark:text-[#0B1220] shadow-md transition'
+        : 'nav-rail-btn rail-tip-btn w-10 h-10 rounded-full flex items-center justify-center text-slate-500 dark:text-[#94A3B8] hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.08] hover:text-slate-900 dark:hover:text-[#F8FAFC] transition';
     });
 
     $$('.nav-btn-mobile').forEach((btn) => {
@@ -480,9 +492,12 @@
     applyPrivacyBlur(prefs.privacy_blur);
 
     $('#header-user-badge').textContent = `@${state.userId}`;
+    const railAv = $('#rail-avatar-char');
+    if (railAv) railAv.textContent = String(state.userId || 'A').charAt(0).toUpperCase();
     $('#pin-warning-pill').classList.toggle('hidden', state.defaultPinChanged);
 
     renderHomeScreen();
+    if (state.drawerWalletId) renderAccountDrawer();
     renderPeopleScreen();
     renderInvestmentsScreen();
     renderReservesScreen();
@@ -682,85 +697,101 @@
       })
       .join('');
 
+    function _walletGradCls(w, idx) {
+      if (w.wallet_type === 'credit_card') return 'cp-grad-card-cc';
+      const nm = String(w.name || '').toLowerCase();
+      if (nm.includes('icici')) return 'cp-grad-olive';
+      if (nm.includes('sbi')) return 'cp-grad-bronze';
+      if (nm.includes('sbm')) return 'cp-grad-slate';
+      if (w.wallet_type === 'cash' || nm.includes('cash')) return 'cp-grad-gold';
+      return ['cp-grad-olive', 'cp-grad-bronze', 'cp-grad-slate', 'cp-grad-gold'][idx % 4];
+    }
+
     $('#home-wallets-grid').innerHTML = wallets
-      .map((w) => {
+      .map((w, idx) => {
         const isCard = w.wallet_type === 'credit_card';
         const cc = w.credit_card;
-        const badge = isCard ? 'Card' : w.wallet_type === 'cash' ? 'Cash' : 'Bank';
-        const badgeCls = isCard
-          ? 'bg-rose-500/15 text-rose-700 dark:text-[#F43F5E] border border-rose-500/25'
-          : w.wallet_type === 'cash'
-          ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/25'
-          : 'bg-sky-500/15 text-sky-700 dark:text-[#38BDF8] border border-sky-500/25';
-        const valCls =
-          w.balance < -0.005
-            ? 'text-rose-600 dark:text-[#F43F5E]'
-            : 'text-slate-900 dark:text-[#F8FAFC]';
+        const gradCls = _walletGradCls(w, idx);
+        const badge = isCard ? 'Credit Card' : w.wallet_type === 'cash' ? 'Cash' : 'Bank';
 
         if (isCard && cc) {
           const hasDue = cc.total_outstanding >= 0.01;
           const payAmt = cc.billed_due >= 0.01 ? cc.billed_due : cc.total_outstanding;
           const payKind = cc.billed_due >= 0.01 ? 'billed' : 'total';
           const hasLimit = cc.credit_limit > 0;
-          const limitBar = hasLimit
-            ? `<div class="mt-2">
-                <div class="w-full h-1.5 rounded-full bg-slate-200/70 dark:bg-white/10 overflow-hidden">
-                  <div class="h-full rounded-full ${cc.utilization_pct > 75 ? 'bg-[#F43F5E]' : 'bg-[#38BDF8]'}" style="width:${cc.utilization_pct}%"></div>
-                </div>
-              </div>`
-            : '';
+          const limitPct = hasLimit ? Math.min(100, Math.max(0, Number(cc.utilization_pct || 0))) : 0;
           const dueLabel =
             cc.billed_due >= 0.01
-              ? `Due ${fmtShortDate(cc.due_date)} • ${cc.days_until_due >= 0 ? cc.days_until_due + ' days left' : 'Overdue ' + (-cc.days_until_due) + 'd'}`
+              ? `Due ${fmtShortDate(cc.due_date)} • ${cc.days_until_due >= 0 ? cc.days_until_due + 'd left' : 'Overdue ' + (-cc.days_until_due) + 'd'}`
               : `Bill ${cc.billing_day}th • Next ${fmtShortDate(cc.next_bill_date)}`;
 
           const dueText =
             cc.credit_surplus >= 0.01
-              ? `<span class="text-emerald-600 dark:text-[#10B981]">Surplus ${moneySpan(cc.credit_surplus, '', true)}</span>`
-              : `<span class="text-[11px] font-medium text-slate-400 dark:text-[#94A3B8] mr-1">Total Due</span>${moneySpan(cc.total_outstanding, cc.total_outstanding > 0 ? 'text-rose-600 dark:text-[#F43F5E]' : 'text-emerald-600 dark:text-[#10B981]')}`;
+              ? `<span class="text-[#C4F135]">+${moneySpan(cc.credit_surplus)}</span>`
+              : `${moneySpan(cc.total_outstanding, 'text-white')}`;
 
           return `
-            <div data-wallet-card="${w.id}" class="wallet-card glass-card glass-card-interactive cursor-pointer p-3.5">
-              <div class="flex items-center justify-between gap-1">
-                <span class="text-xs font-bold truncate">${esc(w.name)}</span>
-                <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full ${badgeCls}">${badge}</span>
+            <div data-wallet-card="${w.id}" class="wallet-card cp-grad-card ${gradCls} cursor-pointer p-4 flex flex-col justify-between gap-2.5">
+              <div class="flex items-start justify-between gap-2">
+                <div class="min-w-0">
+                  <span class="inline-block px-2 py-0.5 rounded-full bg-white/15 text-white/90 text-[10px] font-semibold">${badge}</span>
+                  <div class="text-sm font-bold text-white truncate mt-1.5">${esc(w.name)}</div>
+                </div>
+                <span aria-hidden="true" class="w-7 h-7 rounded-full bg-black/40 border border-white/25 text-white flex items-center justify-center text-xs shrink-0">↗</span>
               </div>
-              <div class="text-base sm:text-lg font-bold mt-1.5">${dueText}</div>
-              <div class="grid grid-cols-2 gap-1.5 mt-2 text-[10px]">
-                <div class="glass-subcard px-2 py-1 rounded-lg">
-                  <div class="text-slate-500 dark:text-[#94A3B8]">Total Limit</div>
-                  <div class="font-bold">${hasLimit ? moneySpan(cc.credit_limit) : '<span class="text-slate-400 dark:text-[#94A3B8]">Not set</span>'}</div>
+
+              <div>
+                <div class="text-[10px] uppercase tracking-wider text-white/70">${cc.credit_surplus >= 0.01 ? 'Surplus Balance' : 'Total Outstanding'}</div>
+                <div class="kpi-figure text-xl font-bold text-white mt-0.5">${dueText}</div>
+              </div>
+
+              <div class="grid grid-cols-2 gap-1.5 text-[10px]">
+                <div class="rounded-xl bg-black/22 border border-white/12 px-2.5 py-1.5">
+                  <div class="text-white/65">Billed Due</div>
+                  <div class="font-bold text-white tabular-nums">${moneySpan(cc.billed_due, 'text-white')}</div>
                 </div>
-                <div class="glass-subcard px-2 py-1 rounded-lg">
-                  <div class="text-slate-500 dark:text-[#94A3B8]">Remaining Limit</div>
-                  <div class="font-bold text-emerald-600 dark:text-[#10B981]">${hasLimit ? moneySpan(cc.available_limit) : '<span class="text-slate-400 dark:text-[#94A3B8]">Not set</span>'}</div>
+                <div class="rounded-xl bg-black/22 border border-white/12 px-2.5 py-1.5">
+                  <div class="text-white/65">Unbilled</div>
+                  <div class="font-bold text-white tabular-nums">${moneySpan(cc.unbilled_amount, 'text-white')}</div>
                 </div>
-                <div class="glass-subcard px-2 py-1 rounded-lg">
-                  <div class="text-slate-500 dark:text-[#94A3B8]">Billed Amount</div>
-                  <div class="font-bold ${cc.billed_due > 0 ? 'text-rose-600 dark:text-[#F43F5E]' : ''}">${moneySpan(cc.billed_due)}</div>
+                <div class="rounded-xl bg-black/22 border border-white/12 px-2.5 py-1.5">
+                  <div class="text-white/65">Total Limit</div>
+                  <div class="font-bold text-white tabular-nums">${hasLimit ? moneySpan(cc.credit_limit, 'text-white') : 'Not set'}</div>
                 </div>
-                <div class="glass-subcard px-2 py-1 rounded-lg">
-                  <div class="text-slate-500 dark:text-[#94A3B8]">Unbilled Amount</div>
-                  <div class="font-bold">${moneySpan(cc.unbilled_amount)}</div>
+                <div class="rounded-xl bg-black/22 border border-white/12 px-2.5 py-1.5">
+                  <div class="text-white/65">Remaining</div>
+                  <div class="font-bold text-[#C4F135] tabular-nums">${hasLimit ? moneySpan(cc.available_limit, 'text-[#C4F135]') : 'Not set'}</div>
                 </div>
               </div>
-              ${limitBar}
-              <div class="flex items-center justify-between gap-1 mt-1.5">
-                <span class="text-[10px] font-medium ${cc.billed_due > 0 ? 'text-amber-600 dark:text-amber-300' : 'text-slate-400 dark:text-[#94A3B8]'} truncate">${esc(dueLabel)}</span>
-                ${hasDue ? `<button type="button" data-pay-card="${w.id}" data-pay-amount="${payAmt.toFixed(2)}" data-pay-kind="${payKind}" class="text-[10px] font-bold text-sky-600 dark:text-[#38BDF8] hover:underline shrink-0">Pay →</button>` : ''}
+
+              <div class="space-y-1.5">
+                ${hasLimit ? `<div class="w-full h-1.5 rounded-full bg-white/20 overflow-hidden"><div class="h-full rounded-full ${limitPct > 70 ? 'bg-rose-400' : 'bg-[#C4F135]'}" style="width:${limitPct}%"></div></div>` : '<div class="cp-tick-strip"></div>'}
+                <div class="flex items-center justify-between gap-1.5 text-[10px]">
+                  <span class="text-white/80 font-medium truncate">${esc(dueLabel)}</span>
+                  ${hasDue ? `<button type="button" data-pay-card="${w.id}" data-pay-amount="${payAmt.toFixed(2)}" data-pay-kind="${payKind}" class="px-2.5 py-0.5 rounded-full bg-white text-slate-950 font-bold hover:bg-white/90 shrink-0 transition">Pay →</button>` : ''}
+                </div>
               </div>
             </div>`;
         }
 
         return `
-          <div data-wallet-card="${w.id}" class="wallet-card glass-card glass-card-interactive cursor-pointer p-3.5">
-            <div class="flex items-center justify-between gap-1">
-              <span class="text-xs font-bold truncate">${esc(w.name)}</span>
-              <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full ${badgeCls}">${badge}</span>
+          <div data-wallet-card="${w.id}" class="wallet-card cp-grad-card ${gradCls} cursor-pointer p-4 flex flex-col justify-between gap-3">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <span class="inline-block px-2 py-0.5 rounded-full bg-white/15 text-white/90 text-[10px] font-semibold">${badge}</span>
+                <div class="text-sm font-bold text-white truncate mt-1.5">${esc(w.name)}</div>
+              </div>
+              <span aria-hidden="true" class="w-7 h-7 rounded-full bg-black/40 border border-white/25 text-white flex items-center justify-center text-xs shrink-0">↗</span>
             </div>
-            <div class="text-base sm:text-lg font-bold mt-1.5">${moneySpan(w.balance, valCls)}</div>
-            <div class="flex items-center justify-between gap-1 mt-0.5">
-              <span class="text-[11px] text-slate-400 dark:text-[#94A3B8] truncate">${esc(w.description)}</span>
+
+            <div>
+              <div class="text-[10px] uppercase tracking-wider text-white/70">Available Balance</div>
+              <div class="kpi-figure text-xl sm:text-[22px] font-bold text-white mt-0.5">${moneySpan(w.balance, w.balance < -0.005 ? 'text-rose-200' : 'text-white')}</div>
+            </div>
+
+            <div class="space-y-2">
+              <div class="cp-tick-strip"></div>
+              <div class="text-[11px] text-white/75 truncate">${esc(w.description || `${badge} account`)}</div>
             </div>
           </div>`;
       })
@@ -3640,6 +3671,96 @@
       `;
     }
 
+    // 2b. CreditPros Visual Widgets: On-Time Payments Dot Tracker & 12-Month Checkmark Timeline
+    const widgetsRow = $('#bills-widgets-row');
+    if (widgetsRow) {
+      const refYear = Number(String(todayISO()).slice(0, 4)) || 2026;
+      const curYm = String(todayISO()).slice(0, 7);
+      const billPayDateMap = {};
+      billPays.forEach((p) => {
+        billPayDateMap[`${p.bill_id}:${p.cycle_key}`] = String(p.paid_date || '').slice(0, 10);
+      });
+      const eligibleBills = billsList.filter((b) => !b.is_paused);
+      const paidBillsOnTimeCount = eligibleBills.filter((b) => {
+        if (!b.is_paid_cycle) return false;
+        const pDate = billPayDateMap[`${b.id}:${b.cycle_key}`];
+        const dueDate = String(b.due_date || '').slice(0, 10);
+        return !pDate || !dueDate || pDate <= dueDate;
+      }).length;
+      const eligibleAp = apList.filter(
+        (a) =>
+          a.status === 'active' ||
+          (a.status === 'completed' && apExecs.some((ex) => ex.autopay_id === a.id && String(ex.cycle_key || '').startsWith(curYm)))
+      );
+      const eligibleApIds = new Set(eligibleAp.map((a) => a.id));
+      const apDoneThisMo = new Set(
+        apExecs.filter((ex) => eligibleApIds.has(ex.autopay_id) && String(ex.cycle_key || '').startsWith(curYm)).map((ex) => ex.autopay_id)
+      ).size;
+      const totalCycleItems = eligibleBills.length + eligibleAp.length;
+      const settledCycleItems = Math.min(totalCycleItems, paidBillsOnTimeCount + apDoneThisMo);
+      const dotTotal = Math.max(totalCycleItems, 12);
+      const dotsHtml = Array.from({ length: dotTotal }, (_, idx) => {
+        const isFilled = idx < settledCycleItems;
+        return `<span class="cp-dot ${isFilled ? 'cp-dot-filled' : 'cp-dot-hollow'}" title="${isFilled ? 'Paid on time / Auto-executed' : 'Pending this cycle'}"></span>`;
+      }).join('');
+
+      const settledMonths = new Set();
+      billPays.forEach((p) => {
+        const ym = String(p.paid_date || '').slice(0, 7);
+        if (ym.startsWith(`${refYear}-`)) settledMonths.add(Number(ym.slice(5, 7)));
+      });
+      apExecs.forEach((ex) => {
+        const ym = String(ex.cycle_key || '').slice(0, 7);
+        if (ym.startsWith(`${refYear}-`)) settledMonths.add(Number(ym.slice(5, 7)));
+      });
+      riExecs.forEach((ex) => {
+        const ym = String(ex.cycle_key || '').slice(0, 7);
+        if (ym.startsWith(`${refYear}-`)) settledMonths.add(Number(ym.slice(5, 7)));
+      });
+
+      const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      const timelineGridHtml = monthNames
+        .map((mName, idx) => {
+          const mNum = idx + 1;
+          const ok = settledMonths.has(mNum);
+          return `
+            <div class="cp-month-tile" title="${mName} ${refYear}: ${ok ? 'Fixed cycles recorded' : 'No settled cycles yet'}">
+              <span class="text-[11px] font-semibold text-slate-600 dark:text-[#CBD5E1]">${mName}</span>
+              <span class="${ok ? 'cp-month-check' : 'cp-month-x'}">${ok ? '✓' : '×'}</span>
+            </div>`;
+        })
+        .join('');
+
+      widgetsRow.innerHTML = `
+        <div class="lg:col-span-4 glass-card p-5 flex flex-col justify-between gap-4">
+          <div class="flex items-start justify-between gap-2">
+            <div>
+              <div class="text-sm font-semibold tracking-tight">Payments on Time</div>
+              <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-0.5">Active bills &amp; auto-pays settled on time in ${esc(curYm)}</div>
+            </div>
+            ${(billsSum.overdue_count || 0) > 0 ? `<span class="px-2 py-0.5 rounded-full bg-rose-500/15 border border-rose-500/35 text-[10px] font-bold text-rose-600 dark:text-[#FB7185]">${billsSum.overdue_count} Due</span>` : `<span class="w-7 h-7 rounded-full glass-subcard flex items-center justify-center text-xs">✓</span>`}
+          </div>
+          <div class="flex items-end justify-between gap-3">
+            <div class="tabular-nums leading-none">
+              <span class="text-3xl font-bold tracking-tight">${settledCycleItems}</span><span class="text-lg font-semibold text-slate-400 dark:text-[#94A3B8]">/${totalCycleItems}</span>
+            </div>
+            <div class="grid grid-cols-6 gap-1.5">${dotsHtml}</div>
+          </div>
+        </div>
+
+        <div class="lg:col-span-8 glass-card p-5 flex flex-col justify-between gap-3.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div class="text-sm font-semibold tracking-tight">${refYear} Cycle Activity Timeline</div>
+              <div class="text-[11px] text-slate-500 dark:text-[#94A3B8]">Monthly checkmark record across bill payments, auto-pays &amp; recurring credits</div>
+            </div>
+            <span class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full glass-subcard tabular-nums">${settledMonths.size}/12 Active Months</span>
+          </div>
+          <div class="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-12 gap-2">${timelineGridHtml}</div>
+        </div>
+      `;
+    }
+
     // 3. Unified Chronological History Table
     renderBillsUnifiedHistory();
   }
@@ -5498,8 +5619,16 @@
                 </div>
               </div>
 
-              <div class="w-full h-2 rounded-full bg-slate-900/10 dark:bg-white/10 overflow-hidden">
-                <div class="h-full rounded-full ${c1BarCls} transition-all duration-300" style="width:${c1CovPct}%"></div>
+              <div class="cp-seg-bar" aria-label="Cycle 1 coverage gauge">
+                <div class="cp-seg-pin" style="left:${Math.min(98, Math.max(2, c1CovPct))}%"></div>
+                <div class="cp-seg-pill cp-seg-rose"></div>
+                <div class="cp-seg-pill cp-seg-amber"></div>
+                <div class="cp-seg-pill cp-seg-emerald"></div>
+              </div>
+              <div class="flex items-center justify-between text-[10px] text-slate-400 dark:text-[#94A3B8] tabular-nums -mt-1">
+                <span>Shortfall (0%)</span>
+                <span>Partial (50%)</span>
+                <span>Covered (100%)</span>
               </div>
 
               <div class="space-y-2 pt-1 text-xs tabular-nums">
@@ -5674,15 +5803,18 @@
           ${Number(k.expected_income_in_period || 0) > 0 ? `Scheduled: +${moneySpan(k.expected_income_in_period)} (Proj ${moneySpan(k.projected_period_income)})` : 'All scheduled income realized'}
         </div>
       </div>
-      <div class="glass-card p-4 flex flex-col justify-between min-h-[118px]">
+      <div class="glass-card p-4 flex flex-col justify-between min-h-[126px]">
         <div class="flex items-center justify-between gap-2">
           <span class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Credit Utilization</span>
           <span class="text-[10px] font-semibold ${utilCls}">${esc(utilBand)}</span>
         </div>
-        <div class="space-y-1.5">
+        <div class="space-y-1">
           <div class="text-xl font-bold tabular-nums ${utilCls}">${k.total_credit_limit > 0 ? `${util.toFixed(1)}%` : '0.0%'}</div>
-          <div class="w-full h-1.5 rounded-full bg-slate-900/10 dark:bg-white/10 overflow-hidden">
-            <div class="h-full rounded-full ${utilBarCls} transition-all duration-300" style="width:${Math.min(100, Math.max(0, util))}%"></div>
+          <div class="cp-seg-bar !pt-2" aria-label="Credit utilization range gauge">
+            <div class="cp-seg-pin" style="left:${Math.min(98, Math.max(2, util))}%"></div>
+            <div class="cp-seg-pill cp-seg-emerald"></div>
+            <div class="cp-seg-pill cp-seg-amber"></div>
+            <div class="cp-seg-pill cp-seg-rose"></div>
           </div>
         </div>
         <div class="text-[11px] text-slate-400 dark:text-[#94A3B8] tabular-nums">
@@ -6903,13 +7035,14 @@
     const walletCard = e.target.closest('.wallet-card');
     if (walletCard) {
       if (e.target.closest('.money-val') && state.privacyBlur) return;
-      const wid = walletCard.dataset.walletCard;
-      $('#hist-filter-wallet').value = wid;
-      $('#hist-filter-action').value = '';
-      $('#hist-filter-person').value = '';
-      $('#hist-filter-category').value = '';
-      $('#hist-splits-only').checked = false;
-      navigateTo('history');
+      openAccountDrawer(Number(walletCard.dataset.walletCard));
+      return;
+    }
+
+    const drawerTabBtn = e.target.closest('[data-drawer-tab]');
+    if (drawerTabBtn) {
+      state.drawerTab = drawerTabBtn.dataset.drawerTab || 'details';
+      renderAccountDrawer();
       return;
     }
 
@@ -6917,6 +7050,351 @@
     if (kpiNav) {
       if (e.target.closest('.money-val') && state.privacyBlur) return;
       navigateTo(kpiNav.dataset.kpiNav);
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // CREDITPROS ACCOUNT & CREDIT CARD SLIDE-OVER DETAIL DRAWER
+  // -------------------------------------------------------------------------
+  function _buildSparklineSvg(txs, isCard) {
+    const pts = (Array.isArray(txs) ? txs : [])
+      .slice(0, 12)
+      .reverse()
+      .map((t) => Number(t.amount || 0))
+      .filter((n) => n > 0);
+    const series = pts.length >= 2 ? pts : [18, 26, 22, 30, 25, 34];
+    const minV = Math.min(...series);
+    const maxV = Math.max(...series);
+    const span = Math.max(1, maxV - minV);
+    const coords = series.map((v, i) => {
+      const x = Math.round((i / (series.length - 1)) * 108) + 6;
+      const y = Math.round(30 - ((v - minV) / span) * 22);
+      return [x, y];
+    });
+    const dPath = coords.map(([x, y], idx) => `${idx === 0 ? 'M' : 'L'}${x},${y}`).join(' ');
+    const [lx, ly] = coords[coords.length - 1];
+    const stroke = isCard ? '#C4F135' : '#A7F3D0';
+    return `
+      <svg viewBox="0 0 120 38" class="w-28 h-10 shrink-0" aria-hidden="true">
+        <path d="${dPath}" fill="none" stroke="${stroke}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
+        <circle cx="${lx}" cy="${ly}" r="3.5" fill="${stroke}" />
+      </svg>`;
+  }
+
+  function _drawerTxSignedAmount(t, wid) {
+    const amt = Number(t.amount || 0);
+    if (t.action_type === 'income' || t.action_type === 'invest_sell') return amt;
+    if (t.action_type === 'expense' || t.action_type === 'invest_buy') return -amt;
+    if (t.action_type === 'transfer') {
+      if (t.to_type === 'wallet' && Number(t.to_id) === wid) return amt;
+      if (t.from_type === 'wallet' && Number(t.from_id) === wid) return -amt;
+    }
+    return 0;
+  }
+
+  function closeAccountDrawer() {
+    state.drawerWalletId = null;
+    state.drawerReqSeq += 1;
+    $('#account-detail-drawer')?.classList.add('hidden');
+  }
+
+  async function openAccountDrawer(walletId) {
+    const wid = Number(walletId);
+    const reqId = ++state.drawerReqSeq;
+    state.drawerWalletId = wid;
+    state.drawerTab = 'details';
+    state.drawerTxs = [];
+    $('#account-detail-drawer')?.classList.remove('hidden');
+    renderAccountDrawer();
+    try {
+      const txs = await api(`/api/transactions?wallet_id=${encodeURIComponent(wid)}&limit=1000`);
+      if (state.drawerReqSeq === reqId && state.drawerWalletId === wid) {
+        state.drawerTxs = Array.isArray(txs) ? txs : [];
+        renderAccountDrawer();
+      }
+    } catch (_) {}
+  }
+
+  function renderAccountDrawer() {
+    const wid = Number(state.drawerWalletId);
+    const wallets = state.dashboard?.wallets || [];
+    const idx = wallets.findIndex((x) => Number(x.id) === wid);
+    const w = idx >= 0 ? wallets[idx] : null;
+    if (!w) {
+      closeAccountDrawer();
+      return;
+    }
+    const isCard = w.wallet_type === 'credit_card';
+    const cc = w.credit_card;
+    const txs = state.drawerTxs || [];
+    const nm = String(w.name || '').toLowerCase();
+    const heroGrad = isCard
+      ? 'cp-grad-card-cc'
+      : nm.includes('icici')
+      ? 'cp-grad-olive'
+      : nm.includes('sbi')
+      ? 'cp-grad-bronze'
+      : nm.includes('sbm')
+      ? 'cp-grad-slate'
+      : 'cp-grad-gold';
+
+    let heroPrimaryLabel = 'Available Balance';
+    let heroPrimaryHtml = moneySpan(w.balance, 'text-white');
+    let heroMetaRight = w.wallet_type === 'cash' ? 'Cash Wallet' : 'Bank Account';
+    let leftCapLbl = 'Recent Inflow';
+    let leftCapVal = round2(txs.reduce((s, t) => { const v = _drawerTxSignedAmount(t, wid); return v > 0 ? s + v : s; }, 0));
+    let rightCapLbl = 'Recent Outflow';
+    let rightCapVal = round2(txs.reduce((s, t) => { const v = _drawerTxSignedAmount(t, wid); return v < 0 ? s + (-v) : s; }, 0));
+    let dateLeft = `${txs.length} recent entries`;
+    let dateRight = esc(w.description || 'Active account');
+
+    if (isCard && cc) {
+      heroPrimaryLabel = cc.credit_surplus >= 0.01 ? 'Credit Surplus' : 'Total Outstanding';
+      heroPrimaryHtml = cc.credit_surplus >= 0.01 ? moneySpan(cc.credit_surplus, 'text-[#C4F135]', true) : moneySpan(cc.total_outstanding, 'text-white');
+      heroMetaRight = cc.credit_limit > 0 ? `${cc.utilization_pct.toFixed(1)}% Used` : `Bill ${cc.billing_day}th`;
+      leftCapLbl = 'Remaining Limit';
+      leftCapVal = round2(cc.available_limit || 0);
+      rightCapLbl = 'Billed Due';
+      rightCapVal = round2(cc.billed_due || 0);
+      dateLeft = cc.due_date ? `Due ${fmtShortDate(cc.due_date)}` : `Bill ${cc.billing_day}th`;
+      dateRight = cc.next_bill_date ? `Next Bill ${fmtShortDate(cc.next_bill_date)}` : '';
+    }
+
+    const totalCap = Math.max(1, leftCapVal + rightCapVal);
+    const leftPct = Math.round((leftCapVal / totalCap) * 100);
+    const sparkSvg = _buildSparklineSvg(txs, isCard);
+
+    $('#acct-drawer-hero').innerHTML = `
+      <div class="cp-grad-card ${heroGrad} p-5 space-y-4">
+        <div class="flex items-center justify-between gap-3">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span class="w-8 h-8 rounded-full bg-white/15 border border-white/25 flex items-center justify-center text-xs font-bold shrink-0">${isCard ? '💳' : '🏦'}</span>
+            <div class="min-w-0">
+              <div class="text-sm font-bold text-white truncate">${esc(w.name)}</div>
+              <div class="text-[11px] text-white/75 truncate">${esc(heroMetaRight)}</div>
+            </div>
+          </div>
+          <button id="acct-drawer-close-btn" type="button" aria-label="Close drawer"
+            class="w-8 h-8 rounded-full bg-black/45 hover:bg-black/65 border border-white/25 text-white flex items-center justify-center text-xs font-bold shrink-0 transition">✕</button>
+        </div>
+
+        <div class="flex items-end justify-between gap-3">
+          <div>
+            <div class="text-[11px] text-white/75 font-medium">${esc(heroPrimaryLabel)}</div>
+            <div class="kpi-figure text-2xl sm:text-3xl font-bold text-white mt-0.5 tabular-nums">${heroPrimaryHtml}</div>
+          </div>
+          ${sparkSvg}
+        </div>
+
+        <div class="space-y-2">
+          <div class="flex items-center justify-between text-[11px] text-white/80 tabular-nums">
+            <span>${esc(dateLeft)}</span>
+            <span>${dateRight}</span>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <div class="rounded-full bg-white/18 border border-white/25 px-3 py-1.5 flex items-center justify-between text-[11px] tabular-nums">
+              <span class="inline-flex items-center gap-1.5 text-white/85"><span class="w-2 h-2 rounded-full bg-[#C4F135]"></span>${esc(leftCapLbl)}</span>
+              <span class="font-bold text-white">${moneySpan(leftCapVal, 'text-white')}</span>
+            </div>
+            <div class="rounded-full bg-black/25 border border-white/15 px-3 py-1.5 flex items-center justify-between text-[11px] tabular-nums">
+              <span class="text-white/80">${esc(rightCapLbl)}</span>
+              <span class="font-bold text-white">${moneySpan(rightCapVal, 'text-white')}</span>
+            </div>
+          </div>
+          <div class="w-full h-1.5 rounded-full bg-white/15 overflow-hidden">
+            <div class="h-full rounded-full bg-[#C4F135] transition-all duration-300" style="width:${leftPct}%"></div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    $('#acct-drawer-close-btn')?.addEventListener('click', closeAccountDrawer);
+
+    const activeTab = state.drawerTab || 'details';
+    $$('.drawer-tab-btn').forEach((btn) => {
+      const act = btn.dataset.drawerTab === activeTab;
+      btn.className = act
+        ? 'drawer-tab-btn px-3.5 py-1.5 rounded-full text-xs font-semibold bg-slate-950 text-white dark:bg-[#F8FAFC] dark:text-[#0B1220] transition'
+        : 'drawer-tab-btn px-3.5 py-1.5 rounded-full text-xs font-medium text-slate-500 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] transition';
+    });
+
+    const bodyEl = $('#acct-drawer-body');
+    if (activeTab === 'details') {
+      if (isCard && cc) {
+        bodyEl.innerHTML = `
+          <div class="space-y-2.5 text-xs tabular-nums">
+            <div class="glass-subcard p-3.5 flex items-center justify-between">
+              <span class="text-slate-500 dark:text-[#94A3B8]">Total Credit Limit</span>
+              <span class="font-bold">${cc.credit_limit > 0 ? moneySpan(cc.credit_limit) : 'Not set'}</span>
+            </div>
+            <div class="glass-subcard p-3.5 flex items-center justify-between">
+              <span class="text-slate-500 dark:text-[#94A3B8]">Remaining Available Limit</span>
+              <span class="font-bold text-emerald-600 dark:text-[#34D399]">${cc.credit_limit > 0 ? moneySpan(cc.available_limit, 'text-emerald-600 dark:text-[#34D399]') : 'Not set'}</span>
+            </div>
+            <div class="glass-subcard p-3.5 flex items-center justify-between">
+              <span class="text-slate-500 dark:text-[#94A3B8]">Billed Amount (Statement Due)</span>
+              <span class="font-bold ${cc.billed_due > 0 ? 'text-rose-600 dark:text-[#FB7185]' : ''}">${moneySpan(cc.billed_due)}</span>
+            </div>
+            <div class="glass-subcard p-3.5 flex items-center justify-between">
+              <span class="text-slate-500 dark:text-[#94A3B8]">Unbilled Amount (Current Cycle)</span>
+              <span class="font-bold">${moneySpan(cc.unbilled_amount)}</span>
+            </div>
+            <div class="glass-subcard p-3.5 flex items-center justify-between">
+              <span class="text-slate-500 dark:text-[#94A3B8]">Billing Day &amp; Payment Window</span>
+              <span class="font-semibold">${ordinalDay(cc.billing_day)} &middot; ${cc.due_days}d due window</span>
+            </div>
+            <div class="glass-subcard p-3.5 flex items-center justify-between">
+              <span class="text-slate-500 dark:text-[#94A3B8]">Due Status</span>
+              <span class="font-semibold ${cc.billed_due > 0 && cc.days_until_due <= 5 ? 'text-amber-600 dark:text-amber-300' : ''}">${esc(cc.reminder_text || `Next bill ${fmtShortDate(cc.next_bill_date)}`)}</span>
+            </div>
+          </div>`;
+      } else {
+        bodyEl.innerHTML = `
+          <div class="space-y-2.5 text-xs tabular-nums">
+            <div class="glass-subcard p-3.5 flex items-center justify-between">
+              <span class="text-slate-500 dark:text-[#94A3B8]">Current Balance</span>
+              <span class="font-bold">${moneySpan(w.balance)}</span>
+            </div>
+            <div class="glass-subcard p-3.5 flex items-center justify-between">
+              <span class="text-slate-500 dark:text-[#94A3B8]">Account Type</span>
+              <span class="font-semibold uppercase">${esc(w.wallet_type)}</span>
+            </div>
+            <div class="glass-subcard p-3.5 flex items-center justify-between">
+              <span class="text-slate-500 dark:text-[#94A3B8]">Opening Balance</span>
+              <span class="font-semibold">${moneySpan(w.opening_balance || 0)}</span>
+            </div>
+            <div class="glass-subcard p-3.5 flex items-center justify-between gap-3">
+              <span class="text-slate-500 dark:text-[#94A3B8]">Notes</span>
+              <span class="font-medium text-right">${esc(w.description || '—')}</span>
+            </div>
+          </div>`;
+      }
+    } else if (activeTab === 'timeline') {
+      const refY = Number(String(todayISO()).slice(0, 4)) || 2026;
+      const mSet = new Set();
+      txs.forEach((t) => {
+        const dStr = String(t.date || '');
+        if (dStr.startsWith(`${refY}-`)) {
+          if (!isCard || _drawerTxSignedAmount(t, w.id) > 0) {
+            mSet.add(Number(dStr.slice(5, 7)));
+          }
+        }
+      });
+      const mNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      bodyEl.innerHTML = `
+        <div class="space-y-3">
+          <div class="flex items-center justify-between text-xs">
+            <span class="font-semibold">${refY} ${isCard ? 'Statement &amp; Payment' : 'Monthly Activity'} Grid</span>
+            <span class="text-slate-500 dark:text-[#94A3B8] tabular-nums">${mSet.size}/12 months${txs.length >= 1000 ? ' (latest 1,000)' : ''}</span>
+          </div>
+          <div class="grid grid-cols-4 gap-2">
+            ${mNames.map((mn, i) => {
+              const ok = mSet.has(i + 1);
+              return `
+                <div class="cp-month-tile">
+                  <span class="text-[11px] font-semibold">${mn}</span>
+                  <span class="${ok ? 'cp-month-check' : 'cp-month-x'}">${ok ? '✓' : '×'}</span>
+                </div>`;
+            }).join('')}
+          </div>
+        </div>`;
+    } else {
+      bodyEl.innerHTML = txs.length === 0
+        ? `<div class="py-8 text-center text-xs text-slate-500 dark:text-[#94A3B8]">No recent transactions for ${esc(w.name)}.</div>`
+        : `<div class="space-y-2">
+            ${txs.slice(0, 15).map((t) => {
+              const val = _drawerTxSignedAmount(t, w.id);
+              const isCredit = val > 0;
+              return `
+                <div class="glass-subcard p-3 flex items-center justify-between gap-2 text-xs">
+                  <div class="min-w-0">
+                    <div class="font-semibold truncate">${esc(t.category_name || t.action_type)}</div>
+                    <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] truncate">${esc(fmtShortDate(t.date))}${t.note ? ` &middot; ${esc(t.note)}` : ''}</div>
+                  </div>
+                  <div class="font-bold shrink-0 tabular-nums">${moneySpan(val, isCredit ? 'text-emerald-600 dark:text-[#34D399]' : 'text-rose-600 dark:text-[#FB7185]', true)}</div>
+                </div>`;
+            }).join('')}
+          </div>`;
+    }
+
+    const payAmt = isCard && cc ? (cc.billed_due >= 0.01 ? cc.billed_due : cc.total_outstanding) : 0;
+    const payKind = isCard && cc && cc.billed_due >= 0.01 ? 'billed' : 'total';
+    $('#acct-drawer-actions').innerHTML = `
+      ${isCard && cc && cc.total_outstanding >= 0.01 ? `<button id="acct-drawer-pay-btn" type="button" class="flex-1 px-4 py-2 rounded-full glass-btn-primary text-xs font-semibold">Make a Payment</button>` : ''}
+      <button id="acct-drawer-expense-btn" type="button" class="px-4 py-2 rounded-full glass-btn-ghost text-xs font-semibold">Quick Expense</button>
+      <button id="acct-drawer-ledger-btn" type="button" class="px-4 py-2 rounded-full glass-btn-ghost text-xs font-semibold">Full Ledger &rarr;</button>
+    `;
+
+    $('#acct-drawer-pay-btn')?.addEventListener('click', () => {
+      const defaultBank = state.meta?.wallets.find((x) => x.wallet_type === 'bank') || state.meta?.wallets[0];
+      closeAccountDrawer();
+      if (!defaultBank) return;
+      navigateTo('home', { skipScroll: true });
+      state.qaTab = 'transfer';
+      renderQuickAddTabs();
+      renderTransactionForm($('#qa-form-container'), {
+        mode: 'create',
+        initialTab: 'transfer',
+        prefill: {
+          fromVal: `wallet:${defaultBank.id}`,
+          toVal: `wallet:${w.id}`,
+          amount: payAmt.toFixed(2),
+          note: payKind === 'billed' ? `${w.name} Statement Bill Payment` : `${w.name} Bill Payment`,
+        },
+        onSuccess: () => refreshAll(),
+      });
+      $('#qa-form-container')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+
+    $('#acct-drawer-expense-btn')?.addEventListener('click', () => {
+      closeAccountDrawer();
+      navigateTo('home', { skipScroll: true });
+      state.qaTab = 'expense';
+      renderQuickAddTabs();
+      const paidSel = $('#qa-form-container select[name="paid_by"]');
+      if (paidSel) {
+        paidSel.value = `wallet:${w.id}`;
+        paidSel.dispatchEvent(new Event('change'));
+      }
+      $('#qa-form-container')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+
+    $('#acct-drawer-ledger-btn')?.addEventListener('click', () => {
+      const targetId = String(w.id);
+      closeAccountDrawer();
+      $('#hist-search').value = '';
+      $('#hist-filter-wallet').value = targetId;
+      $('#hist-filter-action').value = '';
+      $('#hist-filter-person').value = '';
+      $('#hist-filter-category').value = '';
+      $('#hist-splits-only').checked = false;
+      navigateTo('history');
+    });
+  }
+
+  $('#account-detail-drawer')?.addEventListener('click', (e) => {
+    if (e.target === $('#account-detail-drawer')) closeAccountDrawer();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !$('#account-detail-drawer')?.classList.contains('hidden')) {
+      closeAccountDrawer();
+    }
+  });
+
+  $('#rail-theme-btn')?.addEventListener('click', async () => {
+    const nextTheme = document.documentElement.classList.contains('dark') ? 'light' : 'dark';
+    applyTheme(nextTheme);
+    try {
+      await api('/api/settings/preferences', { method: 'PATCH', body: { theme: nextTheme } });
+    } catch (_) {}
+  });
+
+  $('#header-quick-search')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const q = e.target.value.trim();
+      $('#hist-search').value = q;
+      navigateTo('history');
     }
   });
 

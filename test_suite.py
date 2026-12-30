@@ -752,6 +752,13 @@ class FinanceAppTestSuite(unittest.TestCase):
             self.assertIn(f'data-bills-hist-filter="{bhf}"', html)
         self.assertIn('id="bills-unified-kpi-strip"', html)
         self.assertIn('id="bills-overview-grid"', html)
+        self.assertIn('id="bills-widgets-row"', html)
+        self.assertIn('id="account-detail-drawer"', html)
+        self.assertIn('id="header-quick-search"', html)
+        self.assertIn('nav-rail-btn', html)
+        for cp_css in ("cp-grad-card", "cp-seg-bar", "cp-dot-filled", "cp-month-check"):
+            self.assertIn(cp_css, html)
+            self.assertIn(cp_css, js)
 
         for panel in ("profile", "appearance", "wallets", "people", "groups", "categories", "backup"):
             self.assertIn(f'data-settings-open="{panel}"', html, f"Missing Settings menu item {panel}")

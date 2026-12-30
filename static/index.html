@@ -36,60 +36,60 @@
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <style>
     /* =====================================================================
-       FINLEDGER DESIGN SYSTEM — OBSIDIAN VAULT / PORCELAIN DAYLIGHT
-       Synthesized from ui-ux-pro-max + apple-design + impeccable
+       FINLEDGER DESIGN SYSTEM — CREDITPROS FROSTED GLASS & GRADIENT CARDS
+       Warm Frosted Porcelain (Light) + Deep Obsidian & Olive-Emerald (Dark)
        ===================================================================== */
     :root {
-      --fl-bg: #F2F6FB;
-      --fl-chrome: rgba(255, 255, 255, 0.78);
-      --fl-surface: rgba(255, 255, 255, 0.86);
-      --fl-surface-hover: rgba(255, 255, 255, 0.98);
-      --fl-well: rgba(241, 245, 249, 0.85);
-      --fl-modal: rgba(255, 255, 255, 0.95);
-      --fl-border: rgba(15, 23, 42, 0.085);
-      --fl-border-strong: rgba(15, 23, 42, 0.16);
-      --fl-rim: rgba(255, 255, 255, 0.95);
-      --fl-text: #0B1220;
+      --fl-bg: #F4F2EE;
+      --fl-chrome: rgba(255, 255, 255, 0.74);
+      --fl-surface: rgba(255, 255, 255, 0.76);
+      --fl-surface-hover: rgba(255, 255, 255, 0.94);
+      --fl-well: rgba(236, 232, 226, 0.66);
+      --fl-modal: rgba(255, 255, 255, 0.94);
+      --fl-border: rgba(15, 23, 42, 0.065);
+      --fl-border-strong: rgba(15, 23, 42, 0.14);
+      --fl-rim: rgba(255, 255, 255, 0.96);
+      --fl-text: #0F172A;
       --fl-text-2: #334155;
-      --fl-muted: #526075;
+      --fl-muted: #64748B;
       --fl-accent: #0369A1;
-      --fl-accent-soft: rgba(3, 105, 161, 0.10);
-      --fl-accent-border: rgba(3, 105, 161, 0.28);
-      --fl-pos: #047857;
-      --fl-neg: #BE123C;
-      --fl-warn: #B45309;
+      --fl-accent-soft: rgba(15, 23, 42, 0.08);
+      --fl-accent-border: rgba(15, 23, 42, 0.22);
+      --fl-pos: #059669;
+      --fl-neg: #E11D48;
+      --fl-warn: #D97706;
       --fl-teal: #0F766E;
-      --fl-shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 12px 28px -14px rgba(15, 23, 42, 0.10);
-      --fl-shadow-card-hover: 0 4px 10px rgba(15, 23, 42, 0.06), 0 18px 34px -14px rgba(15, 23, 42, 0.14);
-      --fl-shadow-modal: 0 24px 64px -16px rgba(15, 23, 42, 0.26), 0 0 0 1px rgba(15, 23, 42, 0.06);
+      --fl-shadow-card: 0 2px 6px rgba(15, 23, 42, 0.03), 0 18px 40px -22px rgba(15, 23, 42, 0.12);
+      --fl-shadow-card-hover: 0 6px 14px rgba(15, 23, 42, 0.05), 0 24px 48px -20px rgba(15, 23, 42, 0.16);
+      --fl-shadow-modal: 0 28px 72px -18px rgba(15, 23, 42, 0.28), 0 0 0 1px rgba(15, 23, 42, 0.06);
       --fl-ease: cubic-bezier(0.22, 1, 0.36, 1);
-      --fl-scrollbar: rgba(15, 23, 42, 0.18);
-      --fl-scrollbar-hover: rgba(15, 23, 42, 0.30);
+      --fl-scrollbar: rgba(15, 23, 42, 0.16);
+      --fl-scrollbar-hover: rgba(15, 23, 42, 0.28);
     }
 
     html.dark {
-      --fl-bg: #060A12;
-      --fl-chrome: rgba(9, 14, 25, 0.78);
-      --fl-surface: rgba(15, 23, 38, 0.66);
-      --fl-surface-hover: rgba(21, 31, 49, 0.78);
-      --fl-well: rgba(4, 9, 18, 0.52);
-      --fl-modal: rgba(12, 19, 33, 0.90);
-      --fl-border: rgba(255, 255, 255, 0.085);
-      --fl-border-strong: rgba(255, 255, 255, 0.17);
+      --fl-bg: #080B12;
+      --fl-chrome: rgba(11, 15, 25, 0.78);
+      --fl-surface: rgba(16, 22, 34, 0.68);
+      --fl-surface-hover: rgba(23, 31, 48, 0.80);
+      --fl-well: rgba(6, 10, 19, 0.56);
+      --fl-modal: rgba(13, 19, 32, 0.92);
+      --fl-border: rgba(255, 255, 255, 0.095);
+      --fl-border-strong: rgba(255, 255, 255, 0.18);
       --fl-rim: rgba(255, 255, 255, 0.18);
       --fl-text: #F8FAFC;
       --fl-text-2: #CBD5E1;
       --fl-muted: #94A3B8;
       --fl-accent: #38BDF8;
-      --fl-accent-soft: rgba(56, 189, 248, 0.14);
+      --fl-accent-soft: rgba(56, 189, 248, 0.15);
       --fl-accent-border: rgba(56, 189, 248, 0.36);
       --fl-pos: #34D399;
       --fl-neg: #FB7185;
       --fl-warn: #FBBF24;
       --fl-teal: #2DD4BF;
-      --fl-shadow-card: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 16px 36px -18px rgba(0, 0, 0, 0.68);
-      --fl-shadow-card-hover: 0 1px 0 rgba(255, 255, 255, 0.08) inset, 0 22px 44px -16px rgba(0, 0, 0, 0.78);
-      --fl-shadow-modal: 0 1px 0 rgba(255, 255, 255, 0.16) inset, 0 32px 72px -16px rgba(0, 0, 0, 0.86);
+      --fl-shadow-card: 0 1px 0 rgba(255, 255, 255, 0.05) inset, 0 20px 44px -20px rgba(0, 0, 0, 0.72);
+      --fl-shadow-card-hover: 0 1px 0 rgba(255, 255, 255, 0.10) inset, 0 26px 52px -18px rgba(0, 0, 0, 0.84);
+      --fl-shadow-modal: 0 1px 0 rgba(255, 255, 255, 0.16) inset, 0 36px 80px -18px rgba(0, 0, 0, 0.88);
       --fl-scrollbar: rgba(255, 255, 255, 0.16);
       --fl-scrollbar-hover: rgba(255, 255, 255, 0.28);
     }
@@ -135,48 +135,48 @@
     }
     ::-webkit-scrollbar-thumb:hover { background-color: var(--fl-scrollbar-hover); }
 
-    /* Static compositor-friendly atmospheric light field (zero laggy blur animation) */
+    /* Static compositor-friendly atmospheric light field (warm CreditPros mesh + obsidian emerald) */
     #ambient-canvas {
       position: fixed;
       inset: 0;
       pointer-events: none;
       z-index: 0;
       background:
-        radial-gradient(65% 55% at 10% 0%, rgba(14, 165, 233, 0.10) 0%, transparent 60%),
-        radial-gradient(50% 50% at 92% 14%, rgba(16, 185, 129, 0.08) 0%, transparent 58%),
-        radial-gradient(55% 45% at 50% 100%, rgba(20, 184, 166, 0.06) 0%, transparent 60%);
+        radial-gradient(58% 52% at 14% 8%, rgba(217, 168, 128, 0.18) 0%, transparent 62%),
+        radial-gradient(48% 50% at 86% 18%, rgba(121, 152, 74, 0.14) 0%, transparent 58%),
+        radial-gradient(55% 48% at 52% 94%, rgba(190, 146, 114, 0.12) 0%, transparent 62%);
     }
 
     html.dark #ambient-canvas {
       background:
-        radial-gradient(58% 48% at 12% 0%, rgba(14, 165, 233, 0.14) 0%, transparent 62%),
-        radial-gradient(45% 45% at 88% 8%, rgba(16, 185, 129, 0.10) 0%, transparent 58%),
-        radial-gradient(60% 45% at 55% 100%, rgba(15, 118, 110, 0.08) 0%, transparent 62%);
+        radial-gradient(54% 48% at 14% 6%, rgba(88, 128, 42, 0.17) 0%, transparent 62%),
+        radial-gradient(48% 46% at 88% 14%, rgba(56, 189, 248, 0.12) 0%, transparent 58%),
+        radial-gradient(56% 45% at 52% 96%, rgba(158, 99, 73, 0.12) 0%, transparent 62%);
     }
 
     /* ==================== TRANSLUCENT MATERIAL LAYERS ==================== */
-    /* Chrome Layer: Sidebar, Top Bar, Mobile Bottom Nav */
+    /* Chrome Layer: Slim Left Rail, Top Pill Bar, Mobile Bottom Nav */
     .glass-base {
       background: var(--fl-chrome);
-      -webkit-backdrop-filter: blur(20px) saturate(165%);
-      backdrop-filter: blur(20px) saturate(165%);
+      -webkit-backdrop-filter: blur(22px) saturate(165%);
+      backdrop-filter: blur(22px) saturate(165%);
       border-color: var(--fl-border);
     }
 
-    /* Primary Card Layer */
+    /* Primary Card Layer (CreditPros airy frosted rounded-3xl cards) */
     .glass-card {
       background: var(--fl-surface);
-      -webkit-backdrop-filter: blur(18px) saturate(155%);
-      backdrop-filter: blur(18px) saturate(155%);
-      border-radius: 18px;
+      -webkit-backdrop-filter: blur(22px) saturate(160%);
+      backdrop-filter: blur(22px) saturate(160%);
+      border-radius: 24px;
       border: 1px solid var(--fl-border);
       box-shadow: var(--fl-shadow-card);
-      transition: background 0.16s ease, border-color 0.16s ease, box-shadow 0.18s ease, transform 0.14s var(--fl-ease);
+      transition: background 0.16s ease, border-color 0.16s ease, box-shadow 0.18s ease, transform 0.16s var(--fl-ease);
     }
 
     html.dark .glass-card {
-      background: linear-gradient(180deg, rgba(22, 32, 50, 0.68) 0%, rgba(12, 19, 32, 0.64) 100%);
-      border-top-color: rgba(255, 255, 255, 0.14);
+      background: linear-gradient(180deg, rgba(22, 30, 46, 0.72) 0%, rgba(11, 16, 28, 0.68) 100%);
+      border-top-color: rgba(255, 255, 255, 0.13);
     }
 
     .glass-card-interactive {
@@ -186,19 +186,227 @@
       background: var(--fl-surface-hover);
       border-color: var(--fl-border-strong);
       box-shadow: var(--fl-shadow-card-hover);
-      transform: translateY(-1px);
+      transform: translateY(-2px);
     }
     .glass-card-interactive:active {
-      transform: translateY(0) scale(0.99);
-      transition-duration: 85ms;
+      transform: translateY(0) scale(0.988);
+      transition-duration: 90ms;
     }
 
     /* Subtle Recessed Well / Row */
     .glass-subcard {
       background: var(--fl-well);
       border: 1px solid var(--fl-border);
-      border-radius: 12px;
+      border-radius: 14px;
       transition: border-color 0.14s ease, background 0.14s ease;
+    }
+
+    /* ==================== CREDITPROS HERO GRADIENT CARDS & WIDGETS ==================== */
+    .cp-grad-card {
+      position: relative;
+      overflow: hidden;
+      border-radius: 24px;
+      color: #F8FAFC;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 18px 36px -18px rgba(15, 23, 42, 0.45);
+      transition: transform 0.18s var(--fl-ease), box-shadow 0.18s ease, filter 0.16s ease;
+    }
+    .cp-grad-card:hover {
+      transform: translateY(-2px);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36), 0 24px 44px -16px rgba(15, 23, 42, 0.56);
+    }
+    .cp-grad-card:active {
+      transform: scale(0.985);
+    }
+    .cp-grad-olive {
+      background: radial-gradient(circle at 82% 20%, rgba(196, 241, 53, 0.30) 0%, transparent 45%),
+                  linear-gradient(135deg, #273C15 0%, #58762B 54%, #354719 100%);
+    }
+    .cp-grad-bronze {
+      background: radial-gradient(circle at 80% 18%, rgba(251, 191, 36, 0.24) 0%, transparent 45%),
+                  linear-gradient(135deg, #5C3022 0%, #9E6349 58%, #6D4C33 100%);
+    }
+    .cp-grad-slate {
+      background: radial-gradient(circle at 82% 20%, rgba(56, 189, 248, 0.28) 0%, transparent 46%),
+                  linear-gradient(135deg, #172133 0%, #344D6D 58%, #1E2B40 100%);
+    }
+    .cp-grad-gold {
+      background: radial-gradient(circle at 82% 20%, rgba(251, 191, 36, 0.26) 0%, transparent 45%),
+                  linear-gradient(135deg, #423316 0%, #866A31 58%, #4F3E1C 100%);
+    }
+    .cp-grad-card-cc {
+      background: radial-gradient(circle at 85% 22%, rgba(173, 214, 70, 0.26) 0%, transparent 46%),
+                  radial-gradient(circle at 18% 85%, rgba(168, 92, 66, 0.38) 0%, transparent 52%),
+                  linear-gradient(135deg, #3D2B24 0%, #7B503E 48%, #4A5A2A 100%);
+    }
+    .cp-tick-strip {
+      height: 18px;
+      background-image: repeating-linear-gradient(
+        to right,
+        rgba(255, 255, 255, 0.26) 0 1px,
+        transparent 1px 10px
+      );
+      mask-image: linear-gradient(to bottom, transparent, black 35%, black);
+      -webkit-mask-image: linear-gradient(to bottom, transparent, black 35%, black);
+    }
+
+    /* Segmented Range Gauge */
+    .cp-seg-bar {
+      position: relative;
+      display: grid;
+      grid-template-columns: 3fr 4fr 3fr;
+      gap: 6px;
+      padding-top: 14px;
+    }
+    .cp-seg-pill {
+      position: relative;
+      height: 22px;
+      border-radius: 9999px;
+      overflow: hidden;
+      border: 1px solid rgba(15, 23, 42, 0.08);
+    }
+    html.dark .cp-seg-pill {
+      border-color: rgba(255, 255, 255, 0.12);
+    }
+    .cp-seg-emerald {
+      background: linear-gradient(90deg, rgba(16, 185, 129, 0.16), rgba(132, 204, 22, 0.26));
+      background-image: radial-gradient(rgba(16, 185, 129, 0.55) 1.5px, transparent 1.5px), linear-gradient(90deg, rgba(16, 185, 129, 0.14), rgba(132, 204, 22, 0.24));
+      background-size: 16px 16px, 100% 100%;
+    }
+    .cp-seg-amber {
+      background: linear-gradient(90deg, rgba(245, 158, 11, 0.16), rgba(251, 191, 36, 0.26));
+      background-image: radial-gradient(rgba(245, 158, 11, 0.55) 1.5px, transparent 1.5px), linear-gradient(90deg, rgba(245, 158, 11, 0.14), rgba(251, 191, 36, 0.24));
+      background-size: 16px 16px, 100% 100%;
+    }
+    .cp-seg-rose {
+      background: linear-gradient(90deg, rgba(244, 63, 94, 0.16), rgba(251, 113, 133, 0.26));
+      background-image: radial-gradient(rgba(244, 63, 94, 0.55) 1.5px, transparent 1.5px), linear-gradient(90deg, rgba(244, 63, 94, 0.14), rgba(251, 113, 133, 0.24));
+      background-size: 16px 16px, 100% 100%;
+    }
+    .cp-seg-pin {
+      position: absolute;
+      top: 0;
+      bottom: -2px;
+      width: 2px;
+      transform: translateX(-50%);
+      background: var(--fl-text);
+      z-index: 4;
+      pointer-events: none;
+    }
+    .cp-seg-pin::before {
+      content: "";
+      position: absolute;
+      top: -2px;
+      left: 50%;
+      transform: translateX(-50%);
+      border-left: 5px solid transparent;
+      border-right: 5px solid transparent;
+      border-top: 6px solid var(--fl-text);
+    }
+
+    /* Monthly Checkmark Timeline Grid */
+    .cp-month-tile {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.4rem;
+      padding: 0.5rem 0.35rem;
+      border-radius: 14px;
+      background: var(--fl-well);
+      border: 1px solid var(--fl-border);
+      transition: transform 0.14s ease, border-color 0.14s ease;
+    }
+    .cp-month-tile:hover {
+      border-color: var(--fl-border-strong);
+      transform: translateY(-1px);
+    }
+    .cp-month-check {
+      width: 24px;
+      height: 24px;
+      border-radius: 9999px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: #C4F135;
+      color: #0F172A;
+      font-weight: 800;
+      font-size: 11px;
+      box-shadow: 0 0 12px rgba(196, 241, 53, 0.42);
+    }
+    .cp-month-x {
+      width: 24px;
+      height: 24px;
+      border-radius: 9999px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(100, 116, 139, 0.14);
+      border: 1px solid rgba(100, 116, 139, 0.24);
+      color: var(--fl-muted);
+      font-size: 10px;
+      font-weight: 700;
+    }
+
+    /* On-Time Payments Dot Tracker */
+    .cp-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 9999px;
+      display: inline-block;
+    }
+    .cp-dot-filled {
+      background: #0F172A;
+      box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.15);
+    }
+    html.dark .cp-dot-filled {
+      background: #C4F135;
+      box-shadow: 0 0 8px rgba(196, 241, 53, 0.45);
+    }
+    .cp-dot-hollow {
+      background: transparent;
+      border: 1.5px solid rgba(100, 116, 139, 0.45);
+    }
+
+    /* Slim Rail Tooltips */
+    .rail-tip-btn {
+      position: relative;
+    }
+    .rail-tip-btn::after {
+      content: attr(data-tooltip);
+      position: absolute;
+      left: calc(100% + 12px);
+      top: 50%;
+      transform: translateY(-50%) translateX(-4px);
+      padding: 4px 10px;
+      border-radius: 9999px;
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+      pointer-events: none;
+      opacity: 0;
+      background: #0F172A;
+      color: #FFFFFF;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
+      transition: opacity 0.14s ease, transform 0.14s ease;
+      z-index: 60;
+    }
+    html.dark .rail-tip-btn::after {
+      background: #F8FAFC;
+      color: #0F172A;
+    }
+    .rail-tip-btn:hover::after {
+      opacity: 1;
+      transform: translateY(-50%) translateX(0);
+    }
+
+    /* Slide-over Frosted Drawer */
+    @keyframes cp-drawer-in {
+      from { opacity: 0; transform: translateX(28px); }
+      to { opacity: 1; transform: translateX(0); }
+    }
+    #account-detail-drawer:not(.hidden) > #acct-drawer-panel {
+      animation: cp-drawer-in 220ms var(--fl-ease);
     }
 
     /* Floating Popover / Modal Layer */
@@ -691,81 +899,96 @@
   </div>
 
   <!-- ==================== MAIN APP SHELL ==================== -->
-  <div id="app-shell" class="hidden relative z-10 min-h-screen flex flex-col md:flex-row">
+  <div id="app-shell" class="hidden relative z-10 min-h-screen flex flex-col">
 
-    <!-- Desktop Sidebar (248px Translucent Chrome Layer — NO Notifications link here) -->
-    <aside class="hidden md:flex md:flex-col md:w-[248px] md:fixed md:inset-y-0 glass-base border-r z-30">
-      <div class="h-[60px] px-5 flex items-center gap-3 border-b border-slate-900/[0.07] dark:border-white/[0.07] shrink-0">
-        <div class="w-8 h-8 rounded-xl glass-pill-active flex items-center justify-center font-bold text-sm shrink-0">₹</div>
-        <div class="min-w-0">
-          <div class="font-bold text-[15px] leading-tight tracking-tight truncate">FinLedger</div>
-          <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] leading-tight">Personal Vault</div>
-        </div>
-      </div>
+    <!-- Slim Desktop Vertical Icon Rail (68px floating pill rail — CreditPros Rhythm) -->
+    <aside class="hidden lg:flex lg:flex-col lg:w-[68px] lg:fixed lg:inset-y-3 lg:left-3 rounded-[28px] glass-base border z-30 items-center py-3.5 justify-between shadow-lg">
+      <button type="button" data-nav="home" title="FinLedger Dashboard"
+        class="w-10 h-10 rounded-2xl bg-slate-950 text-white dark:bg-[#F8FAFC] dark:text-[#0B1220] flex items-center justify-center font-bold text-base shadow-md shrink-0 transition hover:scale-105">
+        ₹
+      </button>
 
-      <nav class="flex-1 overflow-y-auto px-3 py-3 space-y-0.5" aria-label="Main navigation">
-        <div class="nav-group-label !pt-1">Overview</div>
-        <button data-nav="home" class="nav-btn w-full flex items-center gap-3 px-3 py-2 rounded-xl text-[13.5px] font-medium transition">
-          <svg class="w-[18px] h-[18px] shrink-0" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10.5L12 3l9 7.5V20a1 1 0 01-1 1h-5v-6.5a1 1 0 00-1-1h-4a1 1 0 00-1 1V21H4a1 1 0 01-1-1v-9.5z"/></svg>
-          <span>Dashboard</span>
+      <nav class="flex flex-col items-center gap-1.5" aria-label="Quick icon rail">
+        <button data-nav="home" data-tooltip="Dashboard" aria-label="Dashboard"
+          class="nav-rail-btn rail-tip-btn w-10 h-10 rounded-full flex items-center justify-center transition">
+          <svg class="w-[18px] h-[18px]" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10.5L12 3l9 7.5V20a1 1 0 01-1 1h-5v-6.5a1 1 0 00-1-1h-4a1 1 0 00-1 1V21H4a1 1 0 01-1-1v-9.5z"/></svg>
         </button>
-        <button data-nav="analytics" class="nav-btn w-full flex items-center gap-3 px-3 py-2 rounded-xl text-[13.5px] font-medium transition">
-          <svg class="w-[18px] h-[18px] shrink-0" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 19h16M7 16v-5m5 5V7m5 9v-3"/></svg>
-          <span>Analytics &amp; Insights</span>
+        <button data-nav="analytics" data-tooltip="Analytics & Insights" aria-label="Analytics & Insights"
+          class="nav-rail-btn rail-tip-btn w-10 h-10 rounded-full flex items-center justify-center transition">
+          <svg class="w-[18px] h-[18px]" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 19h16M7 16v-5m5 5V7m5 9v-3"/></svg>
         </button>
-
-        <div class="nav-group-label">Money</div>
-        <button data-nav="people" class="nav-btn w-full flex items-center gap-3 px-3 py-2 rounded-xl text-[13.5px] font-medium transition">
-          <svg class="w-[18px] h-[18px] shrink-0" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16 19v-1a4 4 0 00-4-4H7a4 4 0 00-4 4v1m15 0v-1a4 4 0 00-3-3.87M13 7a3.5 3.5 0 11-7 0 3.5 3.5 0 017 0zm5 1a2.5 2.5 0 11-5 0"/></svg>
-          <span>People &amp; Dues</span>
+        <button data-nav="people" data-tooltip="People & Dues" aria-label="People & Dues"
+          class="nav-rail-btn rail-tip-btn w-10 h-10 rounded-full flex items-center justify-center transition">
+          <svg class="w-[18px] h-[18px]" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16 19v-1a4 4 0 00-4-4H7a4 4 0 00-4 4v1m15 0v-1a4 4 0 00-3-3.87M13 7a3.5 3.5 0 11-7 0 3.5 3.5 0 017 0zm5 1a2.5 2.5 0 11-5 0"/></svg>
         </button>
-        <button data-nav="investments" class="nav-btn w-full flex items-center gap-3 px-3 py-2 rounded-xl text-[13.5px] font-medium transition">
-          <svg class="w-[18px] h-[18px] shrink-0" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 17l6-6 4 4 8-8m0 0h-5m5 0v5"/></svg>
-          <span>Investments</span>
+        <button data-nav="investments" data-tooltip="Investments" aria-label="Investments"
+          class="nav-rail-btn rail-tip-btn w-10 h-10 rounded-full flex items-center justify-center transition">
+          <svg class="w-[18px] h-[18px]" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 17l6-6 4 4 8-8m0 0h-5m5 0v5"/></svg>
         </button>
-        <button data-nav="reserves" class="nav-btn w-full flex items-center gap-3 px-3 py-2 rounded-xl text-[13.5px] font-medium transition">
-          <svg class="w-[18px] h-[18px] shrink-0" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 3a9 9 0 100 18 9 9 0 000-18zm0 5v8m-2.5-6.25C9.5 8.78 10.62 8 12 8s2.5.78 2.5 1.75S13.38 11.5 12 11.5s-2.5.78-2.5 1.75S10.62 15 12 15s2.5-.78 2.5-1.75"/></svg>
-          <span>Savings &amp; Reserves</span>
+        <button data-nav="reserves" data-tooltip="Savings & Reserves" aria-label="Savings & Reserves"
+          class="nav-rail-btn rail-tip-btn w-10 h-10 rounded-full flex items-center justify-center transition">
+          <svg class="w-[18px] h-[18px]" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 3a9 9 0 100 18 9 9 0 000-18zm0 5v8m-2.5-6.25C9.5 8.78 10.62 8 12 8s2.5.78 2.5 1.75S13.38 11.5 12 11.5s-2.5.78-2.5 1.75S10.62 15 12 15s2.5-.78 2.5-1.75"/></svg>
         </button>
-
-        <div class="nav-group-label">Planning</div>
-        <button data-nav="bills" class="nav-btn w-full flex items-center gap-3 px-3 py-2 rounded-xl text-[13.5px] font-medium transition">
-          <svg class="w-[18px] h-[18px] shrink-0" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
-          <span>Bills &amp; Dues</span>
+        <button data-nav="bills" data-tooltip="Bills & Dues" aria-label="Bills & Dues"
+          class="nav-rail-btn rail-tip-btn w-10 h-10 rounded-full flex items-center justify-center transition">
+          <svg class="w-[18px] h-[18px]" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
         </button>
-        <button data-nav="history" class="nav-btn w-full flex items-center gap-3 px-3 py-2 rounded-xl text-[13.5px] font-medium transition">
-          <svg class="w-[18px] h-[18px] shrink-0" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 2m6-2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-          <span>Transactions</span>
+        <button data-nav="history" data-tooltip="Transactions" aria-label="Transactions"
+          class="nav-rail-btn rail-tip-btn w-10 h-10 rounded-full flex items-center justify-center transition">
+          <svg class="w-[18px] h-[18px]" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 2m6-2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
         </button>
-
-        <div class="nav-group-label">System</div>
-        <button data-nav="settings" class="nav-btn w-full flex items-center gap-3 px-3 py-2 rounded-xl text-[13.5px] font-medium transition">
-          <svg class="w-[18px] h-[18px] shrink-0" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><circle cx="12" cy="12" r="3"/></svg>
-          <span>Settings</span>
+        <button data-nav="settings" data-tooltip="Settings" aria-label="Settings"
+          class="nav-rail-btn rail-tip-btn w-10 h-10 rounded-full flex items-center justify-center transition">
+          <svg class="w-[18px] h-[18px]" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><circle cx="12" cy="12" r="3"/></svg>
         </button>
       </nav>
 
-      <div class="p-3.5 border-t border-slate-900/[0.07] dark:border-white/[0.07] shrink-0">
-        <button id="sidebar-export-btn" class="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl glass-btn-emerald text-xs font-semibold">
-          <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3"/></svg>
-          <span>Export Excel (.xlsx)</span>
+      <div class="flex flex-col items-center gap-2 shrink-0">
+        <button id="sidebar-export-btn" data-tooltip="Export Excel (.xlsx)" aria-label="Export Excel (.xlsx)"
+          class="rail-tip-btn w-10 h-10 rounded-full glass-btn-emerald flex items-center justify-center">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3"/></svg>
+        </button>
+        <button id="rail-theme-btn" type="button" data-tooltip="Toggle Light / Dark" aria-label="Toggle Light or Dark theme"
+          class="rail-tip-btn w-10 h-10 rounded-full glass-btn-ghost flex items-center justify-center">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 3v1m0 16v1m8.66-10h-1M4.34 12h-1m15.07 6.07l-.7-.7M6.34 6.34l-.7-.7m12.73 0l-.7.7M6.34 17.66l-.7.7M12 8a4 4 0 100 8 4 4 0 000-8z"/></svg>
+        </button>
+        <button id="rail-avatar-btn" type="button" data-nav="settings" data-tooltip="Vault Profile & Lock" aria-label="Vault Profile"
+          class="rail-tip-btn w-10 h-10 rounded-full bg-slate-900 text-white dark:bg-white/15 dark:text-white text-xs font-bold flex items-center justify-center border border-slate-900/15 dark:border-white/20">
+          <span id="rail-avatar-char">A</span>
         </button>
       </div>
     </aside>
 
     <!-- Main Content Column -->
-    <div class="flex-1 md:pl-[248px] flex flex-col min-h-screen pb-20 md:pb-10">
+    <div class="flex-1 lg:pl-[92px] flex flex-col min-h-screen pb-20 md:pb-10">
 
-      <!-- Sticky Top Header (z-30, minimal & crisp) -->
-      <header class="sticky top-0 z-30 h-[60px] glass-base border-b flex items-center">
-        <div class="max-w-[1320px] w-full mx-auto px-4 sm:px-6 flex items-center justify-between gap-3">
-          <div class="flex items-center gap-2.5 min-w-0">
-            <div class="md:hidden w-8 h-8 rounded-lg glass-pill-active flex items-center justify-center font-bold text-sm shrink-0">₹</div>
-            <h2 id="page-title" class="text-base sm:text-[17px] font-semibold tracking-tight truncate">Home &amp; Quick Add</h2>
+      <!-- Floating Top Pill Navigation Bar (z-30) -->
+      <header class="sticky top-0 z-30 py-3">
+        <div class="max-w-[1360px] w-full mx-auto px-4 sm:px-6 flex items-center justify-between gap-2.5">
+          <div class="flex items-center gap-2 min-w-0">
+            <div class="lg:hidden w-8 h-8 rounded-full bg-slate-950 text-white dark:bg-[#F8FAFC] dark:text-[#0B1220] flex items-center justify-center font-bold text-sm shrink-0">₹</div>
+            <h2 id="page-title" class="md:hidden text-sm font-semibold tracking-tight truncate">Home &amp; Quick Add</h2>
+
+            <!-- Floating Pill Nav Bar -->
+            <nav class="hidden md:flex items-center gap-1 p-1 rounded-full glass-base border shadow-sm overflow-x-auto no-scrollbar max-w-full" aria-label="Top navigation">
+              <button data-nav="home" class="nav-btn px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition">Dashboard</button>
+              <button data-nav="analytics" class="nav-btn px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition">Analytics</button>
+              <button data-nav="people" class="nav-btn px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition">People &amp; Dues</button>
+              <button data-nav="investments" class="nav-btn px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition">Investments</button>
+              <button data-nav="reserves" class="nav-btn px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition">Reserves</button>
+              <button data-nav="bills" class="nav-btn px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition">Bills &amp; Dues</button>
+              <button data-nav="history" class="nav-btn px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition">Transactions</button>
+              <button data-nav="settings" class="nav-btn px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition">Settings</button>
+            </nav>
           </div>
 
           <div class="flex items-center gap-2 shrink-0">
-            <span id="header-user-badge" class="hidden sm:inline-flex text-xs font-medium px-2.5 py-1 rounded-full glass-subcard text-slate-600 dark:text-[#CBD5E1]"></span>
+            <div class="hidden xl:flex items-center relative">
+              <svg class="w-3.5 h-3.5 text-slate-400 absolute left-3 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35m0 0A7.5 7.5 0 105.25 5.25a7.5 7.5 0 0011.4 11.4z"/></svg>
+              <input id="header-quick-search" type="search" placeholder="Quick Search..."
+                class="w-40 focus:w-52 pl-8 pr-3 py-1.5 !rounded-full text-xs transition-all" />
+            </div>
+            <span id="header-user-badge" class="hidden 2xl:inline-flex text-xs font-medium px-2.5 py-1 rounded-full glass-subcard text-slate-600 dark:text-[#CBD5E1]"></span>
             <button id="pin-warning-pill" class="hidden text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-500/35 text-amber-800 dark:text-amber-200 hover:bg-amber-500/25 transition">
               Change Login (admin/1234)
             </button>
@@ -773,7 +996,7 @@
             <!-- Top-Bar Notifications Trigger & Anchored Popover (ONLY in Top Bar) -->
             <div id="header-notif-wrap" class="relative">
               <button id="header-notif-btn" type="button" title="Notifications" aria-label="Notifications"
-                class="relative w-9 h-9 rounded-xl glass-btn-ghost flex items-center justify-center transition">
+                class="relative w-9 h-9 rounded-full glass-btn-ghost flex items-center justify-center transition">
                 <svg class="w-[17px] h-[17px]" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/></svg>
                 <span id="header-notif-badge" class="hidden absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center tabular-nums shadow-sm ring-2 ring-white dark:ring-[#090E19]">0</span>
               </button>
@@ -807,12 +1030,12 @@
             </div>
 
             <button id="header-privacy-btn" title="Toggle Privacy Blur" aria-label="Toggle Privacy Blur"
-              class="w-9 h-9 rounded-xl glass-btn-ghost flex items-center justify-center transition">
+              class="w-9 h-9 rounded-full glass-btn-ghost flex items-center justify-center transition">
               <svg class="w-[17px] h-[17px]" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
             </button>
 
             <button id="header-lock-btn"
-              class="h-9 flex items-center gap-1.5 px-3 rounded-xl glass-btn-ghost text-xs font-semibold">
+              class="h-9 flex items-center gap-1.5 px-3.5 rounded-full glass-btn-ghost text-xs font-semibold">
               <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>
               <span class="hidden sm:inline">Lock</span>
             </button>
@@ -824,7 +1047,7 @@
       <div id="toast-container" class="fixed top-[72px] right-5 z-[60] space-y-2 pointer-events-none"></div>
 
       <!-- ==================== PAGE VIEWS ==================== -->
-      <main class="max-w-[1320px] w-full mx-auto px-4 sm:px-6 py-5 sm:py-6 space-y-6">
+      <main class="max-w-[1360px] w-full mx-auto px-4 sm:px-6 py-4 sm:py-5 space-y-6">
 
         <!-- SCREEN 1: HOME / DASHBOARD -->
         <section id="screen-home" class="screen-section space-y-6">
@@ -837,10 +1060,13 @@
           <!-- Wallets & Credit Card -->
           <div class="space-y-3">
             <div class="flex items-center justify-between">
-              <h3 class="text-[15px] font-semibold tracking-tight">Accounts &amp; Credit Card</h3>
+              <div class="flex items-center gap-2.5">
+                <h3 class="text-[15px] font-semibold tracking-tight">Accounts &amp; Credit Card</h3>
+                <span class="hidden sm:inline-block text-[11px] text-slate-500 dark:text-[#94A3B8]">Click any card for frosted statement drawer</span>
+              </div>
               <button data-nav-link="settings" class="text-xs font-semibold text-sky-700 dark:text-[#38BDF8] hover:underline underline-offset-4">Manage accounts</button>
             </div>
-            <div id="home-wallets-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5"></div>
+            <div id="home-wallets-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4"></div>
           </div>
 
           <!-- Quick-Add Transaction Dock -->
@@ -1076,9 +1302,10 @@
             </div>
           </div>
 
-          <!-- Sub-Tab 1: Overview (3-Column Single-Viewport Schedule) -->
+          <!-- Sub-Tab 1: Overview (3-Column Single-Viewport Schedule + Dot Tracker + 12-Month Timeline) -->
           <div id="bills-panel-overview" class="bills-subpanel space-y-4">
             <div id="bills-overview-grid" class="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch"></div>
+            <div id="bills-widgets-row" class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch"></div>
           </div>
 
           <!-- Sub-Tab 2: Recurring Monthly Bills -->
@@ -2138,6 +2365,20 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=44"></script>
+  <!-- Account & Credit Card Slide-Over Detail Drawer (CreditPros Frosted Panel) -->
+  <div id="account-detail-drawer" class="hidden fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-sm flex justify-end">
+    <div id="acct-drawer-panel" class="w-full sm:w-[440px] max-w-full h-full glass-modal !rounded-none sm:!rounded-l-[28px] flex flex-col overflow-hidden border-l border-white/20">
+      <div id="acct-drawer-hero" class="p-5 pb-4 shrink-0"></div>
+      <div class="px-5 pt-2 pb-2.5 border-b border-slate-900/[0.08] dark:border-white/[0.09] flex items-center gap-1.5 shrink-0">
+        <button type="button" data-drawer-tab="details" class="drawer-tab-btn px-3.5 py-1.5 rounded-full text-xs font-semibold transition">Details</button>
+        <button type="button" data-drawer-tab="timeline" class="drawer-tab-btn px-3.5 py-1.5 rounded-full text-xs font-semibold transition">Timeline</button>
+        <button type="button" data-drawer-tab="updates" class="drawer-tab-btn px-3.5 py-1.5 rounded-full text-xs font-semibold transition">Updates</button>
+      </div>
+      <div id="acct-drawer-body" class="p-5 overflow-y-auto flex-1 space-y-4"></div>
+      <div id="acct-drawer-actions" class="px-5 py-3.5 border-t border-slate-900/[0.08] dark:border-white/[0.09] flex flex-wrap items-center gap-2 shrink-0"></div>
+    </div>
+  </div>
+
+  <script src="/static/app.js?v=46"></script>
 </body>
 </html>
