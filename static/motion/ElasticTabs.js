@@ -71,9 +71,8 @@
         }
 
         const targetBtn = tabs[activeIdx];
-        const totalW = Math.max(containerEl.scrollWidth, containerEl.clientWidth);
         const left = targetBtn.offsetLeft;
-        const right = Math.max(0, totalW - (targetBtn.offsetLeft + targetBtn.offsetWidth));
+        const right = containerEl.clientWidth - (targetBtn.offsetLeft + targetBtn.offsetWidth);
         const top = targetBtn.offsetTop;
         const height = targetBtn.offsetHeight;
 

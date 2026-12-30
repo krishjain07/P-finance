@@ -149,9 +149,11 @@
     if (wired) return;
     wired = true;
 
+    const closestConfirmBtn = (target) => (target instanceof Element ? target.closest('[data-hold-confirm]') : null);
+
     document.addEventListener('pointerdown', (e) => {
       if (e.pointerType === 'mouse' && e.button !== 0) return;
-      const btn = e.target.closest('[data-hold-confirm]');
+      const btn = closestConfirmBtn(e.target);
       if (!btn || btn.disabled) return;
       e.stopPropagation();
       try {
@@ -163,7 +165,7 @@
     });
 
     const cancelFromPointer = (e) => {
-      const btn = e.target.closest('[data-hold-confirm]');
+      const btn = closestConfirmBtn(e.target);
       if (!btn) return;
       if (activeStates.has(btn)) {
         cancelHold(btn, true);
@@ -178,7 +180,7 @@
     document.addEventListener(
       'click',
       (e) => {
-        const btn = e.target.closest('[data-hold-confirm]');
+        const btn = closestConfirmBtn(e.target);
         if (!btn) return;
         e.preventDefault();
         e.stopPropagation();
@@ -189,7 +191,7 @@
     // Keyboard accessibility: hold Space or Enter for 1.3s
     document.addEventListener('keydown', (e) => {
       if (e.repeat || (e.key !== ' ' && e.key !== 'Enter')) return;
-      const btn = e.target.closest('[data-hold-confirm]');
+      const btn = closestConfirmBtn(e.target);
       if (!btn || btn.disabled) return;
       e.preventDefault();
       e.stopPropagation();
@@ -198,7 +200,7 @@
 
     document.addEventListener('keyup', (e) => {
       if (e.key !== ' ' && e.key !== 'Enter') return;
-      const btn = e.target.closest('[data-hold-confirm]');
+      const btn = closestConfirmBtn(e.target);
       if (!btn) return;
       if (activeStates.has(btn)) {
         cancelHold(btn, true);
@@ -206,7 +208,7 @@
     });
 
     document.addEventListener('focusout', (e) => {
-      const btn = e.target?.closest?.('[data-hold-confirm]');
+      const btn = closestConfirmBtn(e.target);
       if (!btn) return;
       const cur = activeStates.get(btn);
       if (cur && cur.keyHeld) {

@@ -106,7 +106,8 @@
       'pointerdown',
       (e) => {
         if (e.pointerType === 'mouse' && e.button !== 0) return;
-        const el = e.target.closest(TARGET_SELECTOR);
+        const target = e.target instanceof Element ? e.target : null;
+        const el = target?.closest(TARGET_SELECTOR);
         if (!el || el.disabled) return;
         squashElement(el);
       },
