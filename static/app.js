@@ -97,10 +97,10 @@
     const el = document.createElement('div');
     const colors =
       type === 'error'
-        ? 'bg-rose-500/85 border border-rose-300/40 text-white'
+        ? 'bg-[#E11D48]/95 border border-white/25 text-white'
         : type === 'info'
-        ? 'bg-slate-900/85 border border-white/25 text-white'
-        : 'bg-emerald-500/85 border border-emerald-300/40 text-white';
+        ? 'bg-[var(--pill-active-bg)] border border-[var(--border-strong)] text-[var(--pill-active-text)]'
+        : 'bg-[#059669]/95 border border-white/25 text-white';
     el.className = `pointer-events-auto px-4 py-2.5 rounded-2xl backdrop-blur-xl shadow-xl text-xs sm:text-sm font-semibold ${colors} transition-all`;
     el.textContent = msg;
     container.appendChild(el);
@@ -141,6 +141,14 @@
   // -------------------------------------------------------------------------
   // Theme & Privacy
   // -------------------------------------------------------------------------
+  function _syncAppearanceSublabel() {
+    const subApp = $('#settings-sub-appearance');
+    if (subApp) {
+      const themeName = state.theme.charAt(0).toUpperCase() + state.theme.slice(1);
+      subApp.textContent = `Theme: ${themeName} • Privacy Blur: ${state.privacyBlur ? 'On' : 'Off'}`;
+    }
+  }
+
   function applyTheme(theme) {
     state.theme = theme || 'dark';
     localStorage.setItem('pf_theme', state.theme);
@@ -154,6 +162,7 @@
         ? 'theme-opt-btn py-2 px-3 rounded-xl text-xs font-semibold glass-pill-active transition'
         : 'theme-opt-btn py-2 px-3 rounded-xl text-xs font-semibold glass-btn-ghost transition';
     });
+    _syncAppearanceSublabel();
     if (state.dashboard) renderCharts();
     if (state.analyticsData && state.currentScreen === 'analytics') renderAnalyticsScreen();
   }
@@ -168,6 +177,7 @@
     if (btn) {
       btn.classList.toggle('glass-pill-active', state.privacyBlur);
     }
+    _syncAppearanceSublabel();
   }
 
   document.addEventListener('click', (e) => {
@@ -541,6 +551,8 @@
   function showAppShell() {
     $('#lock-screen').classList.add('hidden');
     $('#app-shell').classList.remove('hidden');
+    _syncNavStates(state.currentScreen || 'home');
+    Motion.ElasticTabs?.syncAll(false);
   }
 
   async function initAuth() {
@@ -734,8 +746,7 @@
     settings: 'Settings & Backup',
   };
 
-  function navigateTo(screen, opts = {}) {
-    state.currentScreen = screen;
+  function _syncNavStates(screen) {
     $('#page-title').textContent = SCREEN_TITLES[screen] || 'FinLedger';
 
     $$('.screen-section').forEach((sec) => {
@@ -745,23 +756,28 @@
     $$('.nav-btn').forEach((btn) => {
       const active = btn.dataset.nav === screen;
       btn.className = active
-        ? 'nav-btn h-full flex items-center px-3 xl:px-4 rounded-full text-xs xl:text-[13px] font-semibold whitespace-nowrap bg-slate-950 text-white dark:bg-[#F8FAFC] dark:text-[#0B1220] shadow-sm transition'
-        : 'nav-btn h-full flex items-center px-3 xl:px-4 rounded-full text-xs xl:text-[13px] font-semibold whitespace-nowrap text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] hover:bg-slate-900/[0.05] dark:hover:bg-white/[0.06] transition';
+        ? 'nav-btn h-full flex items-center px-3 xl:px-4 rounded-full text-xs xl:text-[13px] font-semibold whitespace-nowrap bg-[var(--pill-active-bg)] text-[var(--pill-active-text)] shadow-sm transition'
+        : 'nav-btn h-full flex items-center px-3 xl:px-4 rounded-full text-xs xl:text-[13px] font-semibold whitespace-nowrap text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-row-hover)] transition';
     });
 
     $$('.nav-rail-btn').forEach((btn) => {
       const active = btn.dataset.nav === screen;
       btn.className = active
-        ? 'nav-rail-btn rail-tip-btn w-10 h-10 rounded-full flex items-center justify-center bg-slate-950 text-white dark:bg-[#F8FAFC] dark:text-[#0B1220] shadow-md transition'
-        : 'nav-rail-btn rail-tip-btn w-10 h-10 rounded-full flex items-center justify-center text-slate-500 dark:text-[#94A3B8] hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.08] hover:text-slate-900 dark:hover:text-[#F8FAFC] transition';
+        ? 'nav-rail-btn rail-tip-btn w-10 h-10 rounded-full flex items-center justify-center bg-[var(--pill-active-bg)] text-[var(--pill-active-text)] shadow-md transition'
+        : 'nav-rail-btn rail-tip-btn w-10 h-10 rounded-full flex items-center justify-center text-[var(--text-muted)] hover:bg-[var(--bg-row-hover)] hover:text-[var(--text-primary)] transition';
     });
 
     $$('.nav-btn-mobile').forEach((btn) => {
       const active = btn.dataset.nav === screen;
       btn.className = active
-        ? 'nav-btn-mobile flex flex-col items-center justify-center py-2 text-[10px] font-semibold text-sky-700 dark:text-[#38BDF8]'
-        : 'nav-btn-mobile flex flex-col items-center justify-center py-2 text-[10px] font-medium text-slate-500 dark:text-[#94A3B8]';
+        ? 'nav-btn-mobile flex flex-col items-center justify-center py-2 text-[10px] font-semibold text-[var(--accent)]'
+        : 'nav-btn-mobile flex flex-col items-center justify-center py-2 text-[10px] font-medium text-[var(--text-muted)]';
     });
+  }
+
+  function navigateTo(screen, opts = {}) {
+    state.currentScreen = screen;
+    _syncNavStates(screen);
 
     if (screen === 'analytics') loadAnalyticsScreen(state.analyticsTimeframe);
     if (screen === 'history') loadHistory();
@@ -973,21 +989,21 @@
           const urgent = c.reminder_level === 'overdue' || c.reminder_level === 'due_today';
           const soon = c.reminder_level === 'due_soon';
           const wrapCls = urgent
-            ? 'glass-card border-rose-400/40 bg-rose-500/10 text-rose-900 dark:text-rose-100'
+            ? 'glass-card border-[var(--neg-border)] bg-[var(--neg-soft)] text-[var(--neg-text)]'
             : soon
-            ? 'glass-card border-amber-400/40 bg-amber-500/10 text-amber-900 dark:text-amber-100'
-            : 'glass-card border-sky-400/35 bg-sky-500/10 text-slate-900 dark:text-[#F8FAFC]';
+            ? 'glass-card border-[var(--warn-border)] bg-[var(--warn-soft)] text-[var(--warn-text)]'
+            : 'glass-card border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--text-primary)]';
           const btnCls = urgent
             ? 'glass-btn-rose'
             : soon
-            ? 'bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-800 dark:text-amber-200'
+            ? 'bg-[var(--warn-soft)] hover:bg-[var(--warn-soft)] border border-[var(--warn-border)] text-[var(--warn-text)]'
             : 'glass-btn-primary';
           return `
             <div class="rounded-[18px] px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${wrapCls}">
               <div class="space-y-0.5">
                 <div class="text-xs sm:text-sm font-bold flex flex-wrap items-center gap-2">
                   <span>Credit Card Due: ${esc(c.name)}</span>
-                  <span class="px-2.5 py-0.5 rounded-full bg-white/60 dark:bg-white/10 border border-slate-200/60 dark:border-white/15 text-[11px] font-bold">Billed Due: ${moneySpan(c.billed_due)}</span>
+                  <span class="px-2.5 py-0.5 rounded-full bg-[var(--bg-well)] border border-[var(--border-strong)] text-[11px] font-bold">Billed Due: ${moneySpan(c.billed_due)}</span>
                 </div>
                 <div class="text-xs opacity-90">${esc(c.reminder_text)} • Unbilled (next bill ${esc(fmtShortDate(c.next_bill_date))}): ${moneySpan(c.unbilled_amount)}</div>
               </div>
@@ -1004,14 +1020,14 @@
           const isOverdue = b.status === 'overdue';
           const isDueToday = b.days_until_due === 0;
           const wrapCls = isOverdue
-            ? 'glass-card border-rose-400/40 bg-rose-500/10 text-rose-900 dark:text-rose-100'
+            ? 'glass-card border-[var(--neg-border)] bg-[var(--neg-soft)] text-[var(--neg-text)]'
             : isDueToday
-            ? 'glass-card border-amber-400/40 bg-amber-500/10 text-amber-900 dark:text-amber-100'
-            : 'glass-card border-sky-400/35 bg-sky-500/10 text-slate-900 dark:text-[#F8FAFC]';
+            ? 'glass-card border-[var(--warn-border)] bg-[var(--warn-soft)] text-[var(--warn-text)]'
+            : 'glass-card border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--text-primary)]';
           const badgeCls = isOverdue
-            ? 'bg-rose-500/20 border border-rose-400/40 text-rose-700 dark:text-[#F43F5E]'
+            ? 'bg-[var(--neg-soft)] border border-[var(--neg-border)] text-[var(--neg-text)]'
             : isDueToday
-            ? 'bg-amber-500/20 border border-amber-400/40 text-amber-800 dark:text-amber-300'
+            ? 'bg-[var(--warn-soft)] border border-[var(--warn-border)] text-[var(--warn-text)]'
             : 'glass-pill-active';
           const btnCls = isOverdue ? 'glass-btn-rose' : 'glass-btn-emerald';
           return `
@@ -1019,7 +1035,7 @@
               <div class="space-y-0.5">
                 <div class="text-xs sm:text-sm font-bold flex flex-wrap items-center gap-2">
                   <span>Monthly Bill: ${esc(b.name)}</span>
-                  <span class="px-2.5 py-0.5 rounded-full bg-white/60 dark:bg-white/10 border border-slate-200/60 dark:border-white/15 text-[11px] font-bold">${moneySpan(b.amount)}</span>
+                  <span class="px-2.5 py-0.5 rounded-full bg-[var(--bg-well)] border border-[var(--border-strong)] text-[11px] font-bold">${moneySpan(b.amount)}</span>
                   <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${badgeCls}">${esc(b.status_badge)}</span>
                 </div>
                 <div class="text-xs opacity-90">${esc(b.status_text)}${b.default_wallet_name ? ` • Default: ${esc(b.default_wallet_name)}` : ''}</div>
@@ -1036,22 +1052,22 @@
         ? `<div class="glass-subcard px-4 py-2.5 rounded-2xl flex flex-wrap items-center justify-between gap-2 text-xs">
             <div class="flex flex-wrap items-center gap-2 min-w-0">
               <span class="px-2 py-0.5 rounded-full glass-pill-active text-[10px] font-bold">Upcoming Bills (${upcomingBills.length})</span>
-              <span class="text-slate-600 dark:text-[#CBD5E1] truncate">
+              <span class="text-[var(--text-secondary)] truncate">
                 ${upcomingBills.slice(0, 3).map((b) => `${esc(b.name)} ${fmtINR(b.amount)} (Due ${esc(fmtShortDate(b.due_date))})`).join(' • ')}${upcomingBills.length > 3 ? ` +${upcomingBills.length - 3} more` : ''}
               </span>
             </div>
-            <button type="button" data-open-bills-tab="1" class="text-[11px] font-semibold text-sky-600 dark:text-[#38BDF8] hover:underline shrink-0">View All →</button>
+            <button type="button" data-open-bills-tab="1" class="text-[11px] font-semibold text-[var(--accent)] hover:underline shrink-0">View All →</button>
           </div>`
         : '';
 
       const headerBar = `
         <div class="flex flex-wrap items-center justify-between gap-2 px-1">
           <div class="flex flex-wrap items-center gap-2">
-            <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-[#94A3B8]">Upcoming &amp; Due Bills</h3>
-            ${unifiedDue > 0 ? `<span class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-rose-500/15 border border-rose-400/30 text-rose-700 dark:text-[#F43F5E]">Total Due Now: ${moneySpan(unifiedDue)}</span>` : ''}
-            ${bills_summary?.upcoming_count > 0 ? `<span class="text-[11px] font-medium text-slate-500 dark:text-[#94A3B8]">Upcoming: ${moneySpan(bills_summary.upcoming_total)}</span>` : ''}
+            <h3 class="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">Upcoming &amp; Due Bills</h3>
+            ${unifiedDue > 0 ? `<span class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[var(--neg-soft)] border border-[var(--neg-border)] text-[var(--neg-text)]">Total Due Now: ${moneySpan(unifiedDue)}</span>` : ''}
+            ${bills_summary?.upcoming_count > 0 ? `<span class="text-[11px] font-medium text-[var(--text-muted)]">Upcoming: ${moneySpan(bills_summary.upcoming_total)}</span>` : ''}
           </div>
-          <button type="button" data-open-bills-tab="1" class="text-xs text-sky-600 dark:text-[#38BDF8] font-semibold hover:underline">Manage Recurring Bills →</button>
+          <button type="button" data-open-bills-tab="1" class="text-xs text-[var(--accent)] font-semibold hover:underline">Manage Recurring Bills →</button>
         </div>`;
 
       remEl.innerHTML = `${headerBar}${ccHtml}${billHtml}${upcomingBanner}`;
@@ -1067,13 +1083,13 @@
         label: 'Total Bank & Cash',
         val: kpis.bank_cash_total,
         sub: 'Liquid accounts',
-        cls: 'text-slate-900 dark:text-[#F8FAFC]',
+        cls: 'text-[var(--text-primary)]',
       },
       {
         label: 'Axis Card Due',
         val: kpis.axis_card_due,
         sub: ccSub,
-        cls: kpis.axis_card_due > 0 ? 'text-rose-600 dark:text-[#F43F5E]' : 'text-emerald-600 dark:text-[#10B981]',
+        cls: kpis.axis_card_due > 0 ? 'text-[var(--neg-text)]' : 'text-[var(--pos-text)]',
       },
       {
         label: 'Net Friend Dues',
@@ -1083,24 +1099,24 @@
         navTarget: 'people',
         cls:
           kpis.net_friend_dues > 0.005
-            ? 'text-emerald-600 dark:text-[#10B981]'
+            ? 'text-[var(--pos-text)]'
             : kpis.net_friend_dues < -0.005
-            ? 'text-rose-600 dark:text-[#F43F5E]'
-            : 'text-slate-700 dark:text-[#F8FAFC]',
+            ? 'text-[var(--neg-text)]'
+            : 'text-[var(--text-primary)]',
       },
       {
         label: 'Investment Value',
         val: kpis.total_investment_value,
         sub: `Cost ${fmtINR(kpis.total_investment_cost)}`,
         navTarget: 'investments',
-        cls: 'text-sky-600 dark:text-[#38BDF8]',
+        cls: 'text-[var(--accent)]',
       },
       {
         label: 'True Net Worth',
         val: kpis.true_net_worth,
         sub: 'Assets − Liabilities',
         highlight: true,
-        cls: 'text-slate-900 dark:text-[#F8FAFC]',
+        cls: 'text-[var(--text-primary)]',
       },
     ];
 
@@ -1108,19 +1124,19 @@
       .map((c) => {
         if (c.highlight) {
           return `
-            <div class="col-span-2 sm:col-span-1 glass-card p-4 bg-gradient-to-br from-emerald-500/15 via-sky-500/10 to-transparent" style="border-color: rgba(16, 185, 129, 0.32);">
-              <div class="text-xs font-medium text-emerald-700 dark:text-[#34D399]">${esc(c.label)}</div>
+            <div class="col-span-2 sm:col-span-1 glass-card p-4 bg-[var(--pos-soft)]" style="border-color: var(--pos-border);">
+              <div class="text-xs font-medium text-[var(--pos-text)]">${esc(c.label)}</div>
               <div class="kpi-figure text-xl sm:text-[22px] font-bold mt-1.5">${moneySpan(c.val, c.cls, c.withSign)}</div>
-              <div class="text-[11px] text-slate-600 dark:text-[#94A3B8] mt-1">${esc(c.sub)}</div>
+              <div class="text-[11px] text-[var(--text-muted)] mt-1">${esc(c.sub)}</div>
             </div>`;
         }
         const navAttr = c.navTarget ? `data-kpi-nav="${c.navTarget}" role="button" tabindex="0"` : '';
         const hoverCls = c.navTarget ? 'glass-card-interactive cursor-pointer' : '';
         return `
           <div ${navAttr} class="glass-card p-4 ${hoverCls}">
-            <div class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">${esc(c.label)}</div>
+            <div class="text-xs font-medium text-[var(--text-muted)]">${esc(c.label)}</div>
             <div class="kpi-figure text-lg sm:text-[20px] font-bold mt-1.5">${moneySpan(c.val, c.cls, c.withSign)}</div>
-            <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-1 truncate">${esc(c.sub)}</div>
+            <div class="text-[11px] text-[var(--text-muted)] mt-1 truncate">${esc(c.sub)}</div>
           </div>`;
       })
       .join('');
@@ -1155,7 +1171,7 @@
 
           const dueText =
             cc.credit_surplus >= 0.01
-              ? `<span class="text-[#C4F135]">+${moneySpan(cc.credit_surplus)}</span>`
+              ? `<span class="text-[#D6C99A]">+${moneySpan(cc.credit_surplus)}</span>`
               : `${moneySpan(cc.total_outstanding, 'text-white')}`;
 
           return `
@@ -1188,15 +1204,15 @@
                 </div>
                 <div class="rounded-xl bg-black/22 border border-white/12 px-2.5 py-1.5">
                   <div class="text-white/65">Remaining</div>
-                  <div class="font-bold text-[#C4F135] tabular-nums">${hasLimit ? moneySpan(cc.available_limit, 'text-[#C4F135]') : 'Not set'}</div>
+                  <div class="font-bold text-[#D6C99A] tabular-nums">${hasLimit ? moneySpan(cc.available_limit, 'text-[#D6C99A]') : 'Not set'}</div>
                 </div>
               </div>
 
               <div class="space-y-1.5">
-                ${hasLimit ? `<div class="w-full h-1.5 rounded-full bg-white/20 overflow-hidden"><div class="h-full rounded-full ${limitPct > 70 ? 'bg-rose-400' : 'bg-[#C4F135]'}" style="width:${limitPct}%"></div></div>` : '<div class="cp-tick-strip"></div>'}
+                ${hasLimit ? `<div class="w-full h-1.5 rounded-full bg-white/20 overflow-hidden"><div class="h-full rounded-full ${limitPct > 70 ? 'bg-[#F43F5E]' : 'bg-[#D6C99A]'}" style="width:${limitPct}%"></div></div>` : '<div class="cp-tick-strip"></div>'}
                 <div class="flex items-center justify-between gap-1.5 text-[10px]">
                   <span class="text-white/80 font-medium truncate">${esc(dueLabel)}</span>
-                  ${hasDue ? `<button type="button" data-pay-card="${w.id}" data-pay-amount="${payAmt.toFixed(2)}" data-pay-kind="${payKind}" class="px-2.5 py-0.5 rounded-full bg-white text-slate-950 font-bold hover:bg-white/90 shrink-0 transition">Pay →</button>` : ''}
+                  ${hasDue ? `<button type="button" data-pay-card="${w.id}" data-pay-amount="${payAmt.toFixed(2)}" data-pay-kind="${payKind}" class="px-2.5 py-0.5 rounded-full bg-[#F1EBDD] text-[#17251F] font-bold hover:bg-white shrink-0 transition">Pay →</button>` : ''}
                 </div>
               </div>
             </div>`;
@@ -1234,7 +1250,7 @@
       const active = btn.dataset.qaTab === state.qaTab;
       btn.className = active
         ? 'qa-tab-btn py-2 px-2 rounded-xl text-xs sm:text-sm font-semibold glass-pill-active transition'
-        : 'qa-tab-btn py-2 px-2 rounded-xl text-xs sm:text-sm font-medium text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] border border-transparent transition';
+        : 'qa-tab-btn py-2 px-2 rounded-xl text-xs sm:text-sm font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] border border-transparent transition';
     });
     Motion.ElasticTabs?.syncAll(false);
     renderTransactionForm($('#qa-form-container'), {
@@ -1346,30 +1362,30 @@
         <form class="tx-expense-form space-y-4">
           <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
             <div>
-              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Date</label>
+              <label class="block text-xs font-medium text-[var(--text-muted)] mb-1">Date</label>
               <input name="date" type="date" value="${esc(expState.date)}" required
                 class="w-full px-3 py-2 rounded-xl border text-sm" />
             </div>
             <div>
-              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Paid By</label>
+              <label class="block text-xs font-medium text-[var(--text-muted)] mb-1">Paid By</label>
               <select name="paid_by" class="w-full px-3 py-2 rounded-xl border text-sm">
                 <optgroup label="My Wallets & Cards">${paidByWalletOpts}</optgroup>
                 <optgroup label="Paid by Friend / Family">${paidByPeopleOpts}</optgroup>
               </select>
             </div>
             <div>
-              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Total Amount (₹)</label>
+              <label class="block text-xs font-medium text-[var(--text-muted)] mb-1">Total Amount (₹)</label>
               <input name="amount" type="number" step="0.01" min="0.01" placeholder="0.00" value="${esc(expState.amount)}" required
                 class="w-full px-3 py-2 rounded-xl border text-sm font-semibold tabular-nums" />
             </div>
             <div>
-              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Category</label>
+              <label class="block text-xs font-medium text-[var(--text-muted)] mb-1">Category</label>
               <select name="category" class="w-full px-3 py-2 rounded-xl border text-sm">
                 ${catOpts}
               </select>
             </div>
             <div>
-              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Note</label>
+              <label class="block text-xs font-medium text-[var(--text-muted)] mb-1">Note</label>
               <input name="note" type="text" placeholder="Dinner, Groceries..." value="${esc(expState.note)}"
                 class="w-full px-3 py-2 rounded-xl border text-sm" />
             </div>
@@ -1379,23 +1395,23 @@
           <div class="glass-subcard flex items-center justify-between px-3.5 py-2.5 rounded-xl">
             <div>
               <div class="text-sm font-semibold">Split this transaction?</div>
-              <div class="text-[11px] text-slate-500 dark:text-[#94A3B8]">Off = 100% personal expense • On = split equally or by exact ₹</div>
+              <div class="text-[11px] text-[var(--text-muted)]">Off = 100% personal expense • On = split equally or by exact ₹</div>
             </div>
             <label data-squash-switch="1" class="squash-switch-label relative inline-flex items-center cursor-pointer">
               <input type="checkbox" class="split-toggle sr-only peer" ${expState.isSplit ? 'checked' : ''} />
-              <div class="w-11 h-6 bg-slate-300/70 dark:bg-white/15 border border-white/20 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#38BDF8]"></div>
+              <div class="w-11 h-6 bg-[var(--bg-well)] border border-white/20 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[var(--accent)]"></div>
             </label>
           </div>
 
           <!-- Expandable Smart Split Panel -->
-          <div class="split-panel ${expState.isSplit ? '' : 'hidden'} glass-subcard rounded-2xl border-sky-400/25 bg-sky-500/[0.06] p-3.5 sm:p-4 space-y-3.5">
+          <div class="split-panel ${expState.isSplit ? '' : 'hidden'} glass-subcard rounded-2xl border-[var(--accent-border)] bg-[var(--accent-soft)] p-3.5 sm:p-4 space-y-3.5">
             <!-- Quick-Group Pills + Inline Add Person -->
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="flex flex-wrap items-center gap-1.5">
-                <span class="text-[11px] font-semibold text-slate-500 dark:text-[#94A3B8] mr-1">Groups:</span>
+                <span class="text-[11px] font-semibold text-[var(--text-muted)] mr-1">Groups:</span>
                 ${groups
                   .map(
-                    (g) => `<button type="button" data-group-id="${g.id}" data-squash-toggle="1" class="quick-group-pill qa-group-pill-btn px-2.5 py-1 rounded-full glass-btn-ghost text-sky-600 dark:text-[#38BDF8] text-xs font-semibold transition">+ ${esc(g.name)}</button>`
+                    (g) => `<button type="button" data-group-id="${g.id}" data-squash-toggle="1" class="quick-group-pill qa-group-pill-btn px-2.5 py-1 rounded-full glass-btn-ghost text-[var(--accent)] text-xs font-semibold transition">+ ${esc(g.name)}</button>`
                   )
                   .join('')}
               </div>
@@ -1411,7 +1427,7 @@
                 <button type="button" data-split-mode="equal" data-squash-toggle="1" class="split-mode-btn qa-split-mode-btn px-3 py-1 rounded-lg text-xs font-semibold transition">Equal Split (1/N)</button>
                 <button type="button" data-split-mode="exact" data-squash-toggle="1" class="split-mode-btn qa-split-mode-btn px-3 py-1 rounded-lg text-xs font-semibold transition">Exact Amounts (₹)</button>
               </div>
-              <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] paid-by-split-hint"></div>
+              <div class="text-[11px] text-[var(--text-muted)] paid-by-split-hint"></div>
             </div>
 
             <!-- Participant Rows -->
@@ -1419,11 +1435,11 @@
               <!-- Me Row -->
               <div class="glass-subcard flex items-center justify-between gap-2 px-3 py-2 rounded-xl">
                 <label class="flex items-center gap-2 text-xs sm:text-sm font-semibold cursor-pointer">
-                  <input type="checkbox" class="include-me-check w-4 h-4 rounded text-[#38BDF8]" ${expState.includeMe ? 'checked' : ''} />
+                  <input type="checkbox" class="include-me-check w-4 h-4 rounded text-[var(--accent)]" ${expState.includeMe ? 'checked' : ''} />
                   <span>Me (My Share)</span>
                 </label>
                 <div class="flex items-center gap-1.5">
-                  <span class="text-xs text-slate-400 dark:text-[#94A3B8]">₹</span>
+                  <span class="text-xs text-[var(--text-muted)]">₹</span>
                   <input type="number" step="0.01" min="0" class="my-share-input w-24 px-2.5 py-1 rounded-lg border text-xs sm:text-sm text-right font-semibold tabular-nums" value="${expState.myShare.toFixed(2)}" />
                 </div>
               </div>
@@ -1494,7 +1510,7 @@
           const active = btn.dataset.splitMode === expState.splitMode;
           btn.className = active
             ? 'split-mode-btn px-3 py-1 rounded-lg text-xs font-semibold glass-pill-active transition'
-            : 'split-mode-btn px-3 py-1 rounded-lg text-xs font-semibold text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] border border-transparent transition';
+            : 'split-mode-btn px-3 py-1 rounded-lg text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text-primary)] border border-transparent transition';
         });
 
         if (!expState.isSplit) {
@@ -1544,7 +1560,7 @@
 
       function renderParticipantsRows() {
         if (expState.participants.length === 0) {
-          participantsList.innerHTML = `<div class="text-xs text-slate-400 italic px-1">Select a group pill above or add friends below.</div>`;
+          participantsList.innerHTML = `<div class="text-xs text-[var(--text-muted)] italic px-1">Select a group pill above or add friends below.</div>`;
         } else {
           participantsList.innerHTML = expState.participants
             .map(
@@ -1552,11 +1568,11 @@
               <div class="glass-subcard flex items-center justify-between gap-2 px-3 py-2 rounded-xl">
                 <span class="text-xs sm:text-sm font-medium truncate">${esc(p.name)}</span>
                 <div class="flex items-center gap-2">
-                  <span class="text-xs text-slate-400 dark:text-[#94A3B8]">₹</span>
+                  <span class="text-xs text-[var(--text-muted)]">₹</span>
                   <input type="number" step="0.01" min="0" data-part-idx="${idx}"
                     class="part-share-input w-24 px-2.5 py-1 rounded-lg border text-xs sm:text-sm text-right font-semibold tabular-nums ${expState.splitMode === 'equal' ? 'opacity-75' : ''}"
                     value="${Number(p.share_amount).toFixed(2)}" ${expState.splitMode === 'equal' ? 'readonly' : ''} />
-                  <button type="button" data-remove-idx="${idx}" class="remove-part-btn text-slate-400 hover:text-[#F43F5E] text-sm px-1">✕</button>
+                  <button type="button" data-remove-idx="${idx}" class="remove-part-btn text-[var(--text-muted)] hover:text-[var(--neg-text)] text-sm px-1">✕</button>
                 </div>
               </div>`
             )
@@ -1581,11 +1597,11 @@
 
         if (valid) {
           valBar.className =
-            'split-validation-bar flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold bg-emerald-500/15 border border-emerald-400/35 text-emerald-700 dark:text-[#10B981]';
+            'split-validation-bar flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold bg-[var(--pos-soft)] border border-[var(--pos-border)] text-[var(--pos-text)]';
           valBar.innerHTML = `<span>Remaining to allocate: ₹0.00</span><span>Ready ✓</span>`;
         } else {
           valBar.className =
-            'split-validation-bar flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold bg-amber-500/15 border border-amber-400/35 text-amber-800 dark:text-amber-300';
+            'split-validation-bar flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold bg-[var(--warn-soft)] border border-[var(--warn-border)] text-[var(--warn-text)]';
           valBar.innerHTML = `<span>Remaining to allocate: ${fmtINR(remaining)}</span><span>${
             total <= 0 ? 'Enter Total Amount' : !hasPeople ? 'Select participants' : 'Must equal Total'
           }</span>`;
@@ -1762,29 +1778,29 @@
         <form class="tx-income-form space-y-4">
           <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
             <div>
-              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Date</label>
+              <label class="block text-xs font-medium text-[var(--text-muted)] mb-1">Date</label>
               <input name="date" type="date" value="${esc(isEdit ? tx.date : todayISO())}" required
                 class="w-full px-3 py-2 rounded-xl border text-sm" />
             </div>
             <div>
-              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Wallet</label>
+              <label class="block text-xs font-medium text-[var(--text-muted)] mb-1">Wallet</label>
               <select name="wallet_id" class="w-full px-3 py-2 rounded-xl border text-sm">
                 ${walletOpts}
               </select>
             </div>
             <div>
-              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Amount (₹)</label>
+              <label class="block text-xs font-medium text-[var(--text-muted)] mb-1">Amount (₹)</label>
               <input name="amount" type="number" step="0.01" min="0.01" placeholder="0.00" value="${esc(isEdit ? tx.amount : '')}" required
                 class="w-full px-3 py-2 rounded-xl border text-sm font-semibold tabular-nums" />
             </div>
             <div>
-              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Category</label>
+              <label class="block text-xs font-medium text-[var(--text-muted)] mb-1">Category</label>
               <select name="category" class="w-full px-3 py-2 rounded-xl border text-sm">
                 ${catOpts}
               </select>
             </div>
             <div>
-              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Note</label>
+              <label class="block text-xs font-medium text-[var(--text-muted)] mb-1">Note</label>
               <input name="note" type="text" placeholder="Salary, Cashback..." value="${esc(isEdit ? tx.note : '')}"
                 class="w-full px-3 py-2 rounded-xl border text-sm" />
             </div>
@@ -1855,19 +1871,19 @@
         <form class="tx-transfer-form space-y-4">
           <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
             <div>
-              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Date</label>
+              <label class="block text-xs font-medium text-[var(--text-muted)] mb-1">Date</label>
               <input name="date" type="date" value="${esc(isEdit ? tx.date : todayISO())}" required
                 class="w-full px-3 py-2 rounded-xl border text-sm" />
             </div>
             <div>
-              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">From</label>
+              <label class="block text-xs font-medium text-[var(--text-muted)] mb-1">From</label>
               <select name="from_ref" class="w-full px-3 py-2 rounded-xl border text-sm">
                 <optgroup label="My Wallets & Cards">${walletOpts}</optgroup>
                 <optgroup label="Friends & Family">${peopleOpts}</optgroup>
               </select>
             </div>
             <div>
-              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">To</label>
+              <label class="block text-xs font-medium text-[var(--text-muted)] mb-1">To</label>
               <select name="to_ref" class="w-full px-3 py-2 rounded-xl border text-sm">
                 <optgroup label="My Wallets & Cards">${walletOpts}</optgroup>
                 <optgroup label="Friends & Family">${peopleOpts}</optgroup>
@@ -1875,7 +1891,7 @@
             </div>
             <div>
               <div class="flex items-center justify-between gap-1 mb-1">
-                <label class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Amount (₹)</label>
+                <label class="text-xs font-medium text-[var(--text-muted)]">Amount (₹)</label>
                 <div class="flex items-center gap-1">
                   <button type="button" class="billed-due-btn hidden text-[10px] font-bold px-2 py-0.5 rounded-full glass-btn-rose"></button>
                   <button type="button" class="full-due-btn hidden text-[10px] font-bold px-2 py-0.5 rounded-full glass-btn-primary"></button>
@@ -1885,7 +1901,7 @@
                 class="w-full px-3 py-2 rounded-xl border text-sm font-semibold tabular-nums" />
             </div>
             <div>
-              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Note</label>
+              <label class="block text-xs font-medium text-[var(--text-muted)] mb-1">Note</label>
               <input name="note" type="text" placeholder="Card bill, Settle up..." value="${esc(isEdit ? tx.note : prefill.note || '')}"
                 class="w-full px-3 py-2 rounded-xl border text-sm" />
             </div>
@@ -2004,19 +2020,19 @@
           <datalist id="asset-name-suggestions">${existingAssetNames}</datalist>
           <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <div>
-              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Date</label>
+              <label class="block text-xs font-medium text-[var(--text-muted)] mb-1">Date</label>
               <input name="date" type="date" value="${esc(isEdit ? tx.date : todayISO())}" required
                 class="w-full px-3 py-2 rounded-xl border text-sm" />
             </div>
             <div>
-              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Action</label>
+              <label class="block text-xs font-medium text-[var(--text-muted)] mb-1">Action</label>
               <select name="invest_action" class="w-full px-3 py-2 rounded-xl border text-sm">
                 <option value="invest_buy">Buy</option>
                 <option value="invest_sell">Sell / Redeem</option>
               </select>
             </div>
             <div>
-              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Asset Type</label>
+              <label class="block text-xs font-medium text-[var(--text-muted)] mb-1">Asset Type</label>
               <select name="asset_type" class="w-full px-3 py-2 rounded-xl border text-sm">
                 <option value="Silver">Silver</option>
                 <option value="Mutual Fund">Mutual Fund</option>
@@ -2024,28 +2040,28 @@
               </select>
             </div>
             <div>
-              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Asset Name / Symbol</label>
+              <label class="block text-xs font-medium text-[var(--text-muted)] mb-1">Asset Name / Symbol</label>
               <input name="asset_name" list="asset-name-suggestions" type="text" value="${esc(isEdit ? tx.asset_name : 'Silver')}" required
                 class="w-full px-3 py-2 rounded-xl border text-sm" />
             </div>
             <div>
-              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Wallet</label>
+              <label class="block text-xs font-medium text-[var(--text-muted)] mb-1">Wallet</label>
               <select name="wallet_id" class="w-full px-3 py-2 rounded-xl border text-sm">
                 ${walletOpts}
               </select>
             </div>
             <div>
-              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Amount (₹)</label>
+              <label class="block text-xs font-medium text-[var(--text-muted)] mb-1">Amount (₹)</label>
               <input name="amount" type="number" step="0.01" min="0.01" placeholder="0.00" value="${esc(isEdit ? tx.amount : '')}" required
                 class="w-full px-3 py-2 rounded-xl border text-sm font-semibold tabular-nums" />
             </div>
             <div>
-              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Quantity (Grams / Units)</label>
+              <label class="block text-xs font-medium text-[var(--text-muted)] mb-1">Quantity (Grams / Units)</label>
               <input name="quantity" type="number" step="0.0001" min="0.0001" placeholder="10.0" value="${esc(isEdit ? tx.quantity : '')}" required
                 class="w-full px-3 py-2 rounded-xl border text-sm tabular-nums" />
             </div>
             <div>
-              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Note</label>
+              <label class="block text-xs font-medium text-[var(--text-muted)] mb-1">Note</label>
               <input name="note" type="text" placeholder="SIP, Spot buy..." value="${esc(isEdit ? tx.note : '')}"
                 class="w-full px-3 py-2 rounded-xl border text-sm" />
             </div>
@@ -2150,12 +2166,12 @@
           <datalist id="lb-counterparty-list">${peopleListOpts}</datalist>
           <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
             <div>
-              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Date</label>
+              <label class="block text-xs font-medium text-[var(--text-muted)] mb-1">Date</label>
               <input name="date" type="date" value="${esc(isEdit ? tx.date : todayISO())}" required
                 class="w-full px-3 py-2 rounded-xl border text-sm" />
             </div>
             <div>
-              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Type</label>
+              <label class="block text-xs font-medium text-[var(--text-muted)] mb-1">Type</label>
               <select name="lb_kind" class="w-full px-3 py-2 rounded-xl border text-sm font-semibold">
                 <option value="lend">Lend (I Gave)</option>
                 <option value="borrow">Borrow (I Took)</option>
@@ -2163,34 +2179,34 @@
             </div>
             <div>
               <div class="flex items-center justify-between gap-1 mb-1">
-                <label class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Counterparty / Friend</label>
+                <label class="text-xs font-medium text-[var(--text-muted)]">Counterparty / Friend</label>
                 <span class="lb-person-hint text-[10px] font-semibold"></span>
               </div>
               <input name="counterparty" list="lb-counterparty-list" type="text" placeholder="Type or pick friend..." value="${esc(initCounterparty)}" required
                 class="w-full px-3 py-2 rounded-xl border text-sm" />
             </div>
             <div class="lb-wallet-wrap">
-              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Account / Bank</label>
+              <label class="block text-xs font-medium text-[var(--text-muted)] mb-1">Account / Bank</label>
               <select name="wallet_id" class="w-full px-3 py-2 rounded-xl border text-sm">
                 ${walletOpts}
               </select>
             </div>
             <div class="lb-category-wrap hidden">
               <div class="flex items-center justify-between gap-1 mb-1">
-                <label class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Category (Optional)</label>
-                <span class="text-[10px] font-semibold text-amber-600 dark:text-amber-300">No bank credit</span>
+                <label class="text-xs font-medium text-[var(--text-muted)]">Category (Optional)</label>
+                <span class="text-[10px] font-semibold text-[var(--warn-text)]">No bank credit</span>
               </div>
               <select name="category_name" class="w-full px-3 py-2 rounded-xl border text-sm">
                 ${expCatOpts || '<option value="Other">Other</option>'}
               </select>
             </div>
             <div>
-              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Amount (₹)</label>
+              <label class="block text-xs font-medium text-[var(--text-muted)] mb-1">Amount (₹)</label>
               <input name="amount" type="number" step="0.01" min="0.01" placeholder="0.00" value="${esc(isEdit ? tx.amount : '')}" required
                 class="w-full px-3 py-2 rounded-xl border text-sm font-semibold tabular-nums" />
             </div>
             <div>
-              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Note</label>
+              <label class="block text-xs font-medium text-[var(--text-muted)] mb-1">Note</label>
               <input name="note" type="text" placeholder="Reason, return date..." value="${esc(isEdit ? tx.note : '')}"
                 class="w-full px-3 py-2 rounded-xl border text-sm" />
             </div>
@@ -2199,31 +2215,31 @@
           <!-- Two Sub-Options Under Borrowed Money -->
           <div class="lb-borrow-mode-wrap hidden space-y-2">
             <div class="flex items-center justify-between gap-2">
-              <span class="text-xs font-semibold text-slate-600 dark:text-[#94A3B8]">How was this borrowed?</span>
-              <span class="lb-no-bank-pill hidden text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-700 dark:text-amber-300">
+              <span class="text-xs font-semibold text-[var(--text-muted)]">How was this borrowed?</span>
+              <span class="lb-no-bank-pill hidden text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-[var(--warn-soft)] border border-[var(--warn-border)] text-[var(--warn-text)]">
                 No bank account will be credited
               </span>
             </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <label class="lb-mode-card cursor-pointer glass-subcard p-3 flex items-start gap-2.5 transition" data-mode-card="cash_bank" data-squash-toggle="1">
-                <input type="radio" name="borrow_mode" value="cash_bank" class="mt-0.5 w-4 h-4 text-sky-400 shrink-0" />
+                <input type="radio" name="borrow_mode" value="cash_bank" class="mt-0.5 w-4 h-4 accent-[var(--accent)] shrink-0" />
                 <div class="min-w-0">
                   <div class="text-xs sm:text-sm font-semibold leading-snug">Cash / Bank Received (Credit Account)</div>
-                  <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-0.5">Credits selected Bank / Cash wallet &amp; increases friend payable.</div>
+                  <div class="text-[11px] text-[var(--text-muted)] mt-0.5">Credits selected Bank / Cash wallet &amp; increases friend payable.</div>
                 </div>
               </label>
               <label class="lb-mode-card cursor-pointer glass-subcard p-3 flex items-start gap-2.5 transition" data-mode-card="liability_only" data-squash-toggle="1">
-                <input type="radio" name="borrow_mode" value="liability_only" class="mt-0.5 w-4 h-4 text-sky-400 shrink-0" />
+                <input type="radio" name="borrow_mode" value="liability_only" class="mt-0.5 w-4 h-4 accent-[var(--accent)] shrink-0" />
                 <div class="min-w-0">
                   <div class="text-xs sm:text-sm font-semibold leading-snug">Friend Paid My Bill (Liability Only — No Bank Credit)</div>
-                  <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-0.5">Adds to friend payable only • Zero credit to Bank, Card, or Cash.</div>
+                  <div class="text-[11px] text-[var(--text-muted)] mt-0.5">Adds to friend payable only • Zero credit to Bank, Card, or Cash.</div>
                 </div>
               </label>
             </div>
           </div>
 
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <span class="lb-effect-hint text-xs text-slate-500 dark:text-[#94A3B8]"></span>
+            <span class="lb-effect-hint text-xs text-[var(--text-muted)]"></span>
             <div class="flex items-center gap-2">
               ${isEdit ? `<button type="button" class="cancel-edit-btn px-4 py-2.5 rounded-xl glass-btn-ghost text-sm font-semibold">Cancel</button>` : ''}
               <button type="submit" class="px-5 py-2.5 rounded-xl glass-btn-primary text-sm font-semibold transition">
@@ -2286,10 +2302,10 @@
         const match = state.people.find((p) => p.name.toLowerCase() === cname.toLowerCase());
         if (match && Math.abs(match.balance) >= 0.01) {
           personHint.textContent = match.balance > 0 ? `Owes ₹${match.balance.toFixed(0)}` : `You owe ₹${(-match.balance).toFixed(0)}`;
-          personHint.className = `lb-person-hint text-[10px] font-semibold ${match.balance > 0 ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]'}`;
+          personHint.className = `lb-person-hint text-[10px] font-semibold ${match.balance > 0 ? 'text-[var(--pos-text)]' : 'text-[var(--neg-text)]'}`;
         } else if (cname && !match) {
           personHint.textContent = 'New contact';
-          personHint.className = 'lb-person-hint text-[10px] font-semibold text-sky-600 dark:text-[#38BDF8]';
+          personHint.className = 'lb-person-hint text-[10px] font-semibold text-[var(--accent)]';
         } else {
           personHint.textContent = '';
         }
@@ -2389,44 +2405,44 @@
 
       container.innerHTML = `
         <form class="tx-reserve-form space-y-4">
-          <div class="glass-subcard px-3.5 py-2.5 rounded-xl flex flex-wrap items-center justify-between gap-2 border-emerald-400/25 bg-emerald-500/[0.06]">
-            <div class="text-xs text-slate-600 dark:text-[#CBD5E1]">
-              <span class="font-bold text-emerald-700 dark:text-[#10B981]">Transfer to Goal / Reserve:</span>
+          <div class="glass-subcard px-3.5 py-2.5 rounded-xl flex flex-wrap items-center justify-between gap-2 border-[var(--pos-border)] bg-[var(--pos-soft)]">
+            <div class="text-xs text-[var(--text-secondary)]">
+              <span class="font-bold text-[var(--pos-text)]">Transfer to Goal / Reserve:</span>
               Debits the selected <strong>Bank / Cash</strong> account so saved funds are immediately set aside, or choose <strong>Keep Isolated</strong>.
             </div>
             <button type="button" class="qa-new-reserve-btn px-2.5 py-1 rounded-lg glass-btn-ghost text-xs font-semibold shrink-0">+ New Goal</button>
           </div>
           <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
             <div>
-              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Date</label>
+              <label class="block text-xs font-medium text-[var(--text-muted)] mb-1">Date</label>
               <input name="date" type="date" value="${esc(todayISO())}" required
                 class="w-full px-3 py-2 rounded-xl border text-sm" />
             </div>
             <div>
-              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Select Goal / Reserve</label>
+              <label class="block text-xs font-medium text-[var(--text-muted)] mb-1">Select Goal / Reserve</label>
               <select name="reserve_id" required class="w-full px-3 py-2 rounded-xl border text-sm">
                 ${reserveOpts}
               </select>
             </div>
             <div>
-              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Debit From Account</label>
+              <label class="block text-xs font-medium text-[var(--text-muted)] mb-1">Debit From Account</label>
               <select name="wallet_id" class="w-full px-3 py-2 rounded-xl border text-sm">
                 ${walletOpts}
               </select>
             </div>
             <div>
-              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Amount (₹)</label>
+              <label class="block text-xs font-medium text-[var(--text-muted)] mb-1">Amount (₹)</label>
               <input name="amount" type="number" step="0.01" min="0.01" placeholder="0.00" required
                 class="w-full px-3 py-2 rounded-xl border text-sm font-semibold tabular-nums" />
             </div>
             <div>
-              <label class="block text-xs font-medium text-slate-500 dark:text-[#94A3B8] mb-1">Note / Description</label>
+              <label class="block text-xs font-medium text-[var(--text-muted)] mb-1">Note / Description</label>
               <input name="note" type="text" placeholder="Monthly saving, bonus stash..."
                 class="w-full px-3 py-2 rounded-xl border text-sm" />
             </div>
           </div>
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="qa-res-preview text-xs text-slate-500 dark:text-[#94A3B8] tabular-nums"></div>
+            <div class="qa-res-preview text-xs text-[var(--text-muted)] tabular-nums"></div>
             <button type="submit" ${reserves.length === 0 ? 'disabled' : ''} class="px-5 py-2.5 rounded-xl glass-btn-emerald disabled:opacity-45 disabled:cursor-not-allowed text-sm font-semibold transition">
               Add to Reserve
             </button>
@@ -2453,7 +2469,7 @@
         }
         const after = round2(Number(w.balance || 0) - amt);
         prev.innerHTML = amt > 0
-          ? `${esc(w.name)}: ${fmtINR(w.balance)} → <strong class="${after < 0 ? 'text-rose-500' : 'text-emerald-600 dark:text-[#10B981]'}">${fmtINR(after)}</strong>`
+          ? `${esc(w.name)}: ${fmtINR(w.balance)} → <strong class="${after < 0 ? 'text-[var(--neg-text)]' : 'text-[var(--pos-text)]'}">${fmtINR(after)}</strong>`
           : `${esc(w.name)} available: ${fmtINR(w.balance)} (will be debited)`;
       }
       form.wallet_id.addEventListener('change', updateQaResPreview);
@@ -2496,13 +2512,13 @@
     if (typeof Chart === 'undefined' || !state.dashboard) return;
     Chart.defaults.font.family = '"IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
     const isDark = document.documentElement.classList.contains('dark');
-    const textColor = isDark ? '#94A3B8' : '#334155';
-    const gridColor = isDark ? 'rgba(255, 255, 255, 0.07)' : 'rgba(15, 23, 42, 0.08)';
+    const textColor = isDark ? 'rgba(241, 235, 221, 0.60)' : 'rgba(23, 37, 31, 0.66)';
+    const gridColor = isDark ? 'rgba(241, 235, 221, 0.06)' : 'rgba(23, 37, 31, 0.07)';
     const tooltipPlugin = {
-      backgroundColor: isDark ? 'rgba(15, 23, 42, 0.86)' : 'rgba(255, 255, 255, 0.92)',
-      titleColor: isDark ? '#F8FAFC' : '#0F172A',
-      bodyColor: isDark ? '#CBD5E1' : '#334155',
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.2)' : 'rgba(15, 23, 42, 0.12)',
+      backgroundColor: isDark ? 'rgba(34, 52, 43, 0.96)' : 'rgba(255, 255, 255, 0.97)',
+      titleColor: isDark ? '#F1EBDD' : '#17251F',
+      bodyColor: isDark ? 'rgba(241, 235, 221, 0.78)' : 'rgba(23, 37, 31, 0.76)',
+      borderColor: isDark ? 'rgba(241, 235, 221, 0.14)' : 'rgba(23, 37, 31, 0.12)',
       borderWidth: 1,
       padding: 10,
       cornerRadius: 12,
@@ -2530,8 +2546,13 @@
           datasets: [
             {
               data: alloc.map((a) => a.value),
-              backgroundColor: ['#38BDF8', '#10B981', '#CBD5E1', '#F43F5E'],
-              borderColor: isDark ? 'rgba(8, 11, 16, 0.6)' : 'rgba(255, 255, 255, 0.8)',
+              backgroundColor: [
+                isDark ? '#D6C99A' : '#344B3A',
+                isDark ? '#10B981' : '#059669',
+                '#A6A078',
+                isDark ? '#F43F5E' : '#E11D48',
+              ],
+              borderColor: isDark ? '#17251F' : '#FFFDF9',
               borderWidth: 2,
             },
           ],
@@ -2571,9 +2592,9 @@
             {
               label: 'My Spend (₹)',
               data: expData.map((x) => x.amount),
-              backgroundColor: 'rgba(56, 189, 248, 0.78)',
-              hoverBackgroundColor: '#38BDF8',
-              borderColor: '#38BDF8',
+              backgroundColor: isDark ? 'rgba(214, 201, 154, 0.72)' : 'rgba(52, 75, 58, 0.78)',
+              hoverBackgroundColor: isDark ? '#D6C99A' : '#17251F',
+              borderColor: isDark ? '#D6C99A' : '#344B3A',
               borderWidth: 1,
               borderRadius: 8,
             },
@@ -2612,7 +2633,7 @@
       const active = b.dataset.qaTab === 'transfer';
       b.className = active
         ? 'qa-tab-btn py-2 px-2 rounded-xl text-xs sm:text-sm font-semibold glass-pill-active transition'
-        : 'qa-tab-btn py-2 px-2 rounded-xl text-xs sm:text-sm font-medium text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] border border-transparent transition';
+        : 'qa-tab-btn py-2 px-2 rounded-xl text-xs sm:text-sm font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] border border-transparent transition';
     });
     renderTransactionForm($('#qa-form-container'), {
       mode: 'create',
@@ -2638,7 +2659,7 @@
       const active = btn.dataset.peopleView === view;
       btn.className = active
         ? 'people-view-btn px-3 py-1.5 rounded-xl text-xs font-semibold glass-pill-active transition'
-        : 'people-view-btn px-3 py-1.5 rounded-xl text-xs font-medium text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] transition';
+        : 'people-view-btn px-3 py-1.5 rounded-xl text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition';
     });
     const recCol = $('#people-receivables-col');
     const payCol = $('#people-payables-col');
@@ -2668,26 +2689,26 @@
 
     const netCls =
       netBalance > 0.005
-        ? 'text-emerald-600 dark:text-[#10B981]'
+        ? 'text-[var(--pos-text)]'
         : netBalance < -0.005
-        ? 'text-rose-600 dark:text-[#F43F5E]'
-        : 'text-slate-700 dark:text-[#F8FAFC]';
+        ? 'text-[var(--neg-text)]'
+        : 'text-[var(--text-primary)]';
 
     $('#people-summary-strip').innerHTML = `
-      <div class="glass-card p-4 border-emerald-400/25">
-        <div class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Total Receivables</div>
-        <div class="text-xl font-bold mt-1">${moneySpan(totalReceivables, 'text-emerald-600 dark:text-[#10B981]', true)}</div>
-        <div class="text-[11px] text-slate-400 dark:text-[#94A3B8] mt-0.5">${allReceivables.length} person(s) owe you</div>
+      <div class="glass-card p-4 border-[var(--pos-border)]">
+        <div class="text-xs font-medium text-[var(--text-muted)]">Total Receivables</div>
+        <div class="text-xl font-bold mt-1">${moneySpan(totalReceivables, 'text-[var(--pos-text)]', true)}</div>
+        <div class="text-[11px] text-[var(--text-muted)] mt-0.5">${allReceivables.length} person(s) owe you</div>
       </div>
-      <div class="glass-card p-4 border-rose-400/25">
-        <div class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Total Payables</div>
-        <div class="text-xl font-bold mt-1">${moneySpan(-totalPayables, 'text-rose-600 dark:text-[#F43F5E]', totalPayables > 0)}</div>
-        <div class="text-[11px] text-slate-400 dark:text-[#94A3B8] mt-0.5">You owe ${allPayables.length} person(s)</div>
+      <div class="glass-card p-4 border-[var(--neg-border)]">
+        <div class="text-xs font-medium text-[var(--text-muted)]">Total Payables</div>
+        <div class="text-xl font-bold mt-1">${moneySpan(-totalPayables, 'text-[var(--neg-text)]', totalPayables > 0)}</div>
+        <div class="text-[11px] text-[var(--text-muted)] mt-0.5">You owe ${allPayables.length} person(s)</div>
       </div>
-      <div class="glass-card p-4 bg-gradient-to-br from-sky-500/20 via-emerald-500/15 to-transparent border-sky-400/35">
-        <div class="text-xs font-medium text-sky-700 dark:text-[#38BDF8]">Net Balance</div>
+      <div class="glass-card p-4 bg-[var(--accent-soft)] border-[var(--accent-border)]">
+        <div class="text-xs font-medium text-[var(--accent)]">Net Balance</div>
         <div class="text-xl font-bold mt-1">${moneySpan(netBalance, netCls, true)}</div>
-        <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-0.5">${netBalance > 0.005 ? 'Overall owed to you' : netBalance < -0.005 ? 'Overall you owe' : 'All squared up'}</div>
+        <div class="text-[11px] text-[var(--text-muted)] mt-0.5">${netBalance > 0.005 ? 'Overall owed to you' : netBalance < -0.005 ? 'Overall you owe' : 'All squared up'}</div>
       </div>`;
 
     const q = ($('#people-search')?.value || '').trim().toLowerCase();
@@ -2698,12 +2719,12 @@
     const renderCard = (p, isReceivable) => {
       const initial = esc((p.name || '?').charAt(0).toUpperCase());
       const borderAccent = isReceivable
-        ? 'border border-emerald-500/25 bg-emerald-500/[0.04]'
-        : 'border border-rose-500/25 bg-rose-500/[0.04]';
+        ? 'border border-[var(--pos-border)] bg-[var(--pos-soft)]'
+        : 'border border-[var(--neg-border)] bg-[var(--neg-soft)]';
       const avatarCls = isReceivable
-        ? 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/25'
-        : 'bg-rose-500/15 text-rose-700 dark:text-[#F43F5E] border border-rose-500/25';
-      const valCls = isReceivable ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]';
+        ? 'bg-[var(--pos-soft)] text-[var(--pos-text)] border border-[var(--pos-border)]'
+        : 'bg-[var(--neg-soft)] text-[var(--neg-text)] border border-[var(--neg-border)]';
+      const valCls = isReceivable ? 'text-[var(--pos-text)]' : 'text-[var(--neg-text)]';
       const quickBtnCls = isReceivable ? 'glass-btn-emerald' : 'glass-btn-rose';
       const quickLabel = isReceivable ? 'Settle' : 'Pay';
       const recStatus = (p.receivable_status || 'potential') === 'confirmed' ? 'confirmed' : 'potential';
@@ -2714,13 +2735,13 @@
           <button type="button" data-set-receivable-status="confirmed" data-person-id="${p.id}" aria-pressed="${recStatus === 'confirmed'}"
             title="Will be received as and when asked (counted for Cycle 1 bills)"
             class="status-pill-btn ${recStatus === 'confirmed' ? 'status-pill-emerald-active' : 'status-pill-inactive'}">
-            <span class="w-1.5 h-1.5 rounded-full pointer-events-none ${recStatus === 'confirmed' ? 'bg-current' : 'bg-slate-400 dark:bg-slate-500'}"></span>
+            <span class="w-1.5 h-1.5 rounded-full pointer-events-none ${recStatus === 'confirmed' ? 'bg-current' : 'bg-[var(--text-muted)]'}"></span>
             <span class="pointer-events-none">Confirmed</span>
           </button>
           <button type="button" data-set-receivable-status="potential" data-person-id="${p.id}" aria-pressed="${recStatus === 'potential'}"
             title="Potential receivable — excluded from Cycle 1 bill coverage"
             class="status-pill-btn ${recStatus === 'potential' ? 'status-pill-rose-active' : 'status-pill-inactive'}">
-            <span class="w-1.5 h-1.5 rounded-full pointer-events-none ${recStatus === 'potential' ? 'bg-current' : 'bg-slate-400 dark:bg-slate-500'}"></span>
+            <span class="w-1.5 h-1.5 rounded-full pointer-events-none ${recStatus === 'potential' ? 'bg-current' : 'bg-[var(--text-muted)]'}"></span>
             <span class="pointer-events-none">Potential</span>
           </button>
         </div>`
@@ -2729,24 +2750,24 @@
           <button type="button" data-set-payable-status="current_cycle" data-person-id="${p.id}" aria-pressed="${payStatus === 'current_cycle'}"
             title="Payable in the current billing cycle (counted in Cycle 1 dues)"
             class="status-pill-btn ${payStatus === 'current_cycle' ? 'status-pill-emerald-active' : 'status-pill-inactive'}">
-            <span class="w-1.5 h-1.5 rounded-full pointer-events-none ${payStatus === 'current_cycle' ? 'bg-current' : 'bg-slate-400 dark:bg-slate-500'}"></span>
+            <span class="w-1.5 h-1.5 rounded-full pointer-events-none ${payStatus === 'current_cycle' ? 'bg-current' : 'bg-[var(--text-muted)]'}"></span>
             <span class="pointer-events-none">This Cycle</span>
           </button>
           <button type="button" data-set-payable-status="deferred" data-person-id="${p.id}" aria-pressed="${payStatus === 'deferred'}"
             title="Deferred — payable later, excluded from Cycle 1 dues"
             class="status-pill-btn ${payStatus === 'deferred' ? 'status-pill-rose-active' : 'status-pill-inactive'}">
-            <span class="w-1.5 h-1.5 rounded-full pointer-events-none ${payStatus === 'deferred' ? 'bg-current' : 'bg-slate-400 dark:bg-slate-500'}"></span>
+            <span class="w-1.5 h-1.5 rounded-full pointer-events-none ${payStatus === 'deferred' ? 'bg-current' : 'bg-[var(--text-muted)]'}"></span>
             <span class="pointer-events-none">Deferred</span>
           </button>
         </div>`;
       return `
         <div data-person-id="${p.id}"
-          class="person-card glass-subcard cursor-pointer rounded-xl p-3 ${borderAccent} hover:border-[#38BDF8]/50 transition flex items-center justify-between gap-3">
+          class="person-card glass-subcard cursor-pointer rounded-xl p-3 ${borderAccent} hover:border-[var(--accent-border)]/50 transition flex items-center justify-between gap-3">
           <div class="flex items-start gap-3 min-w-0">
             <div class="w-9 h-9 rounded-full ${avatarCls} flex items-center justify-center font-bold text-xs shrink-0 mt-0.5">${initial}</div>
             <div class="min-w-0">
               <div class="font-bold text-sm truncate">${esc(p.name)}</div>
-              <div class="text-[11px] text-slate-400 dark:text-[#94A3B8]">Tap for ledger →</div>
+              <div class="text-[11px] text-[var(--text-muted)]">Tap for ledger →</div>
               ${statusControls}
             </div>
           </div>
@@ -2765,13 +2786,13 @@
     const recEl = $('#people-receivables-list');
     recEl.innerHTML =
       receivables.length === 0
-        ? `<div class="py-6 text-center text-xs text-slate-400 dark:text-[#94A3B8]">No receivables${q ? ' matching search' : ''}.</div>`
+        ? `<div class="py-6 text-center text-xs text-[var(--text-muted)]">No receivables${q ? ' matching search' : ''}.</div>`
         : receivables.map((p) => renderCard(p, true)).join('');
 
     const payEl = $('#people-payables-list');
     payEl.innerHTML =
       payables.length === 0
-        ? `<div class="py-6 text-center text-xs text-slate-400 dark:text-[#94A3B8]">No payables${q ? ' matching search' : ''}.</div>`
+        ? `<div class="py-6 text-center text-xs text-[var(--text-muted)]">No payables${q ? ' matching search' : ''}.</div>`
         : payables.map((p) => renderCard(p, false)).join('');
 
     $('#settled-people-count').textContent = `(${settledPeople.length})`;
@@ -2782,9 +2803,9 @@
     settledEl.innerHTML = settledPeople
       .map(
         (p) => `
-        <button type="button" data-person-id="${p.id}" class="person-card glass-subcard text-left px-3.5 py-2.5 rounded-xl hover:border-[#38BDF8]/40 flex items-center justify-between text-xs transition">
+        <button type="button" data-person-id="${p.id}" class="person-card glass-subcard text-left px-3.5 py-2.5 rounded-xl hover:border-[var(--accent-border)]/40 flex items-center justify-between text-xs transition">
           <span class="font-semibold">${esc(p.name)}</span>
-          <span class="text-slate-400 dark:text-[#94A3B8] font-medium">${moneySpan(0)}</span>
+          <span class="text-[var(--text-muted)] font-medium">${moneySpan(0)}</span>
         </button>`
       )
       .join('');
@@ -3040,11 +3061,11 @@
     $('#pm-name').textContent = person.name;
     const balEl = $('#pm-balance-label');
     if (person.balance > 0.005) {
-      balEl.innerHTML = `<span class="text-emerald-600 dark:text-[#10B981]">Owes you ${fmtINR(person.balance)}</span>`;
+      balEl.innerHTML = `<span class="text-[var(--pos-text)]">Owes you ${fmtINR(person.balance)}</span>`;
     } else if (person.balance < -0.005) {
-      balEl.innerHTML = `<span class="text-rose-600 dark:text-[#F43F5E]">You owe ${fmtINR(-person.balance)}</span>`;
+      balEl.innerHTML = `<span class="text-[var(--neg-text)]">You owe ${fmtINR(-person.balance)}</span>`;
     } else {
-      balEl.innerHTML = `<span class="text-slate-400 dark:text-[#94A3B8]">All settled (₹0.00)</span>`;
+      balEl.innerHTML = `<span class="text-[var(--text-muted)]">All settled (₹0.00)</span>`;
     }
 
     const settleBtn = $('#pm-settle-btn');
@@ -3061,19 +3082,19 @@
     const listEl = $('#pm-entries');
     const filteredEntries = entries.filter((en) => !undoQueue.isPendingKey(`tx:${en.id}`));
     if (filteredEntries.length === 0) {
-      listEl.innerHTML = `<div class="text-xs text-slate-400 dark:text-[#94A3B8] text-center py-6">No transactions recorded with ${esc(person.name)} yet.</div>`;
+      listEl.innerHTML = `<div class="text-xs text-[var(--text-muted)] text-center py-6">No transactions recorded with ${esc(person.name)} yet.</div>`;
     } else {
       listEl.innerHTML = filteredEntries
         .map((en) => {
-          const cls = en.delta >= 0 ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]';
+          const cls = en.delta >= 0 ? 'text-[var(--pos-text)]' : 'text-[var(--neg-text)]';
           const libBadge = en.borrow_mode === 'liability_only'
-            ? `<span class="ml-1.5 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-700 dark:text-amber-300">Liability Only</span>`
+            ? `<span class="ml-1.5 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-[var(--warn-soft)] border border-[var(--warn-border)] text-[var(--warn-text)]">Liability Only</span>`
             : '';
           return `
             <div data-undo-key="tx:${en.id}" class="glass-subcard p-3 rounded-xl flex items-center justify-between gap-2">
               <div class="min-w-0">
                 <div class="text-xs font-semibold truncate">${esc(en.summary)}${libBadge}</div>
-                <div class="text-[11px] text-slate-400 dark:text-[#94A3B8]">${esc(en.date)}${en.note ? ' • ' + esc(en.note) : ''}</div>
+                <div class="text-[11px] text-[var(--text-muted)]">${esc(en.date)}${en.note ? ' • ' + esc(en.note) : ''}</div>
               </div>
               <div class="flex items-center gap-2 shrink-0">
                 <div class="text-xs sm:text-sm font-bold ${cls} tabular-nums">${fmtINR(en.delta, true)}</div>
@@ -3107,7 +3128,7 @@
       const act = btn.dataset.invTab === iTab;
       btn.className = act
         ? 'inv-tab-btn px-3 py-1.5 rounded-xl text-xs font-semibold glass-pill-active transition'
-        : 'inv-tab-btn px-3 py-1.5 rounded-xl text-xs font-medium text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] transition';
+        : 'inv-tab-btn px-3 py-1.5 rounded-xl text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition';
     });
     const hideZeroBtn = $('#inv-hide-zero-btn');
     if (hideZeroBtn) {
@@ -3120,29 +3141,29 @@
     $('#inv-trades-card')?.classList.toggle('hidden', iTab === 'silver' || iTab === 'mf_stocks');
     Motion.ElasticTabs?.syncAll(false);
 
-    const pnlCls = summary.unrealized_pnl >= 0 ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]';
+    const pnlCls = summary.unrealized_pnl >= 0 ? 'text-[var(--pos-text)]' : 'text-[var(--neg-text)]';
     $('#inv-summary-strip').innerHTML = `
       <div class="glass-card p-4">
-        <div class="text-xs text-slate-500 dark:text-[#94A3B8]">Total Invested Cost</div>
+        <div class="text-xs text-[var(--text-muted)]">Total Invested Cost</div>
         <div class="text-lg font-bold mt-1">${moneySpan(summary.total_invested)}</div>
       </div>
       <div class="glass-card p-4">
-        <div class="text-xs text-slate-500 dark:text-[#94A3B8]">Current Market Value</div>
-        <div class="text-lg font-bold mt-1">${moneySpan(summary.total_current_value, 'text-sky-600 dark:text-[#38BDF8]')}</div>
+        <div class="text-xs text-[var(--text-muted)]">Current Market Value</div>
+        <div class="text-lg font-bold mt-1">${moneySpan(summary.total_current_value, 'text-[var(--accent)]')}</div>
       </div>
       <div class="glass-card p-4">
-        <div class="text-xs text-slate-500 dark:text-[#94A3B8]">Unrealized P&amp;L</div>
+        <div class="text-xs text-[var(--text-muted)]">Unrealized P&amp;L</div>
         <div class="text-lg font-bold mt-1">${moneySpan(summary.unrealized_pnl, pnlCls, true)} <span class="text-xs font-semibold ${pnlCls}">(${summary.unrealized_pnl_pct >= 0 ? '+' : ''}${summary.unrealized_pnl_pct.toFixed(2)}%)</span></div>
       </div>`;
 
     if (silver) {
-      const sPnlCls = silver.unrealized_pnl >= 0 ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]';
+      const sPnlCls = silver.unrealized_pnl >= 0 ? 'text-[var(--pos-text)]' : 'text-[var(--neg-text)]';
       const logsHtml =
         silver_logs.length === 0
-          ? `<div class="text-xs text-slate-400 dark:text-[#94A3B8] py-2">No Silver buys/sells logged yet. Use "Invest / Redeem" on Home.</div>`
+          ? `<div class="text-xs text-[var(--text-muted)] py-2">No Silver buys/sells logged yet. Use "Invest / Redeem" on Home.</div>`
           : `<div class="overflow-x-auto">
               <table class="w-full text-left text-xs">
-                <thead class="text-slate-500 dark:text-[#94A3B8] border-b border-slate-200/70 dark:border-white/[0.08]">
+                <thead class="text-[var(--text-muted)] border-b border-[var(--border-hairline-color)]">
                   <tr>
                     <th class="py-1.5 pr-3">Date</th>
                     <th class="py-1.5 pr-3">Action</th>
@@ -3159,11 +3180,11 @@
                       (l) => `
                     <tr data-undo-key="tx:${l.id}" class="glass-table-row">
                       <td class="py-1.5 pr-3">${esc(l.date)}</td>
-                      <td class="py-1.5 pr-3 font-semibold ${l.action_type === 'invest_buy' ? 'text-sky-600 dark:text-[#38BDF8]' : 'text-amber-500'}">${l.action_type === 'invest_buy' ? 'Buy' : 'Sell'}</td>
+                      <td class="py-1.5 pr-3 font-semibold ${l.action_type === 'invest_buy' ? 'text-[var(--accent)]' : 'text-[var(--warn-text)]'}">${l.action_type === 'invest_buy' ? 'Buy' : 'Sell'}</td>
                       <td class="py-1.5 pr-3 text-right tabular-nums">${l.quantity} g</td>
                       <td class="py-1.5 pr-3 text-right tabular-nums">${moneySpan(l.amount)}</td>
                       <td class="py-1.5 pr-3 text-right tabular-nums">₹${l.rate_per_gram.toFixed(2)}/g</td>
-                      <td class="py-1.5 pr-3 text-slate-500 dark:text-[#94A3B8]">${esc(l.wallet_name)}</td>
+                      <td class="py-1.5 pr-3 text-[var(--text-muted)]">${esc(l.wallet_name)}</td>
                       <td class="py-1.5 text-right">
                         ${holdBtnHtml({
                           label: 'Delete',
@@ -3184,13 +3205,13 @@
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <div class="flex items-center gap-2">
-              <span class="px-2.5 py-0.5 rounded-full bg-slate-200/80 dark:bg-white/10 border border-slate-300/60 dark:border-white/25 text-[11px] font-bold silver-text">SILVER</span>
+              <span class="px-2.5 py-0.5 rounded-full bg-[var(--bg-well)] border border-[var(--border-strong)] text-[11px] font-bold silver-text">SILVER</span>
               <h3 class="text-base font-bold silver-text">Silver Holdings (Personal)</h3>
             </div>
-            <p class="text-xs text-slate-500 dark:text-[#94A3B8] mt-0.5">Weighted Avg Buy Rate: ₹${silver.avg_buy_price.toFixed(2)}/g</p>
+            <p class="text-xs text-[var(--text-muted)] mt-0.5">Weighted Avg Buy Rate: ₹${silver.avg_buy_price.toFixed(2)}/g</p>
           </div>
           <form id="silver-spot-form" class="flex items-center gap-2">
-            <label class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Spot Price (₹/g):</label>
+            <label class="text-xs font-medium text-[var(--text-muted)]">Spot Price (₹/g):</label>
             <input id="silver-spot-input" type="number" step="0.01" min="0" value="${silver.current_price}"
               class="w-28 px-2.5 py-1.5 rounded-xl border text-xs sm:text-sm font-semibold text-right tabular-nums" />
             <button type="submit" class="px-3 py-1.5 rounded-xl glass-btn-primary text-xs font-semibold">Update</button>
@@ -3199,25 +3220,25 @@
 
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
           <div class="glass-subcard p-3 rounded-xl">
-            <div class="text-[11px] text-slate-500 dark:text-[#94A3B8]">Total Grams Held</div>
+            <div class="text-[11px] text-[var(--text-muted)]">Total Grams Held</div>
             <div class="text-sm sm:text-base font-bold mt-0.5 tabular-nums">${silver.quantity} g</div>
           </div>
           <div class="glass-subcard p-3 rounded-xl">
-            <div class="text-[11px] text-slate-500 dark:text-[#94A3B8]">Invested Cost</div>
+            <div class="text-[11px] text-[var(--text-muted)]">Invested Cost</div>
             <div class="text-sm sm:text-base font-bold mt-0.5">${moneySpan(silver.invested_cost)}</div>
           </div>
           <div class="glass-subcard p-3 rounded-xl">
-            <div class="text-[11px] text-slate-500 dark:text-[#94A3B8]">Current Value</div>
-            <div class="text-sm sm:text-base font-bold mt-0.5">${moneySpan(silver.current_value, 'text-sky-600 dark:text-[#38BDF8]')}</div>
+            <div class="text-[11px] text-[var(--text-muted)]">Current Value</div>
+            <div class="text-sm sm:text-base font-bold mt-0.5">${moneySpan(silver.current_value, 'text-[var(--accent)]')}</div>
           </div>
           <div class="glass-subcard p-3 rounded-xl">
-            <div class="text-[11px] text-slate-500 dark:text-[#94A3B8]">Silver P&amp;L</div>
+            <div class="text-[11px] text-[var(--text-muted)]">Silver P&amp;L</div>
             <div class="text-sm sm:text-base font-bold mt-0.5">${moneySpan(silver.unrealized_pnl, sPnlCls, true)} <span class="text-[11px] ${sPnlCls}">(${silver.unrealized_pnl_pct.toFixed(1)}%)</span></div>
           </div>
         </div>
 
-        <div class="pt-2 border-t border-slate-200/70 dark:border-white/[0.07]">
-          <div class="text-xs font-semibold text-slate-500 dark:text-[#94A3B8] mb-2">Silver Activity Log</div>
+        <div class="pt-2 border-t border-[var(--border-hairline-color)]">
+          <div class="text-xs font-semibold text-[var(--text-muted)] mb-2">Silver Activity Log</div>
           ${logsHtml}
         </div>`;
 
@@ -3245,15 +3266,15 @@
 
     const tbody = $('#inv-mf-tbody');
     if (mfList.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="8" class="px-4 py-6 text-center text-xs text-slate-400 dark:text-[#94A3B8]">No matching Mutual Funds or Stocks${state.invHideZero ? ' (zero-quantity hidden)' : ''}. Use "Invest / Redeem" on Home.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="8" class="px-4 py-6 text-center text-xs text-[var(--text-muted)]">No matching Mutual Funds or Stocks${state.invHideZero ? ' (zero-quantity hidden)' : ''}. Use "Invest / Redeem" on Home.</td></tr>`;
     } else {
       tbody.innerHTML = mfList
         .map((a) => {
-          const pCls = a.unrealized_pnl >= 0 ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]';
+          const pCls = a.unrealized_pnl >= 0 ? 'text-[var(--pos-text)]' : 'text-[var(--neg-text)]';
           return `
             <tr class="glass-table-row transition">
               <td class="px-4 py-3 font-semibold">${esc(a.name)}</td>
-              <td class="px-3 py-3 text-xs text-slate-500 dark:text-[#94A3B8]">${esc(a.asset_type)}</td>
+              <td class="px-3 py-3 text-xs text-[var(--text-muted)]">${esc(a.asset_type)}</td>
               <td class="px-3 py-3 text-right tabular-nums">${a.quantity}</td>
               <td class="px-3 py-3 text-right tabular-nums">₹${a.avg_buy_price.toFixed(2)}</td>
               <td class="px-3 py-3 text-right">${moneySpan(a.invested_cost)}</td>
@@ -3279,7 +3300,7 @@
     const trTbody = $('#inv-trades-tbody');
     if (trTbody) {
       if (trades.length === 0) {
-        trTbody.innerHTML = `<tr><td colspan="7" class="px-4 py-6 text-center text-xs text-slate-400 dark:text-[#94A3B8]">No investment buy or sell trades recorded yet.</td></tr>`;
+        trTbody.innerHTML = `<tr><td colspan="7" class="px-4 py-6 text-center text-xs text-[var(--text-muted)]">No investment buy or sell trades recorded yet.</td></tr>`;
       } else {
         trTbody.innerHTML = trades
           .map((t) => {
@@ -3287,11 +3308,11 @@
             return `
               <tr data-undo-key="tx:${t.id}" class="glass-table-row">
                 <td class="px-5 py-2.5 whitespace-nowrap">${esc(t.date)}</td>
-                <td class="px-3 py-2.5 font-semibold ${isBuy ? 'text-sky-600 dark:text-[#38BDF8]' : 'text-amber-500'}">${isBuy ? 'Buy' : 'Sell'}</td>
+                <td class="px-3 py-2.5 font-semibold ${isBuy ? 'text-[var(--accent)]' : 'text-[var(--warn-text)]'}">${isBuy ? 'Buy' : 'Sell'}</td>
                 <td class="px-3 py-2.5 font-semibold">${esc(t.asset_name || t.category_name)}</td>
                 <td class="px-3 py-2.5 text-right tabular-nums">${t.quantity}${t.asset_type === 'Silver' ? ' g' : ''}</td>
                 <td class="px-3 py-2.5 text-right font-bold tabular-nums">${moneySpan(t.amount)}</td>
-                <td class="px-3 py-2.5 text-xs text-slate-500 dark:text-[#94A3B8]">${esc(t.wallet_name || '—')}</td>
+                <td class="px-3 py-2.5 text-xs text-[var(--text-muted)]">${esc(t.wallet_name || '—')}</td>
                 <td class="px-5 py-2.5 text-right">
                   ${holdBtnHtml({
                     label: 'Delete',
@@ -3361,23 +3382,23 @@
     const remTotal = round2(Math.max(0, summary.total_target - summary.total_reserved));
 
     $('#reserves-summary-strip').innerHTML = `
-      <div class="glass-card p-5 bg-gradient-to-br from-teal-500/15 via-sky-500/8 to-transparent flex flex-col justify-between gap-2" style="border-color: rgba(20, 184, 166, 0.30);">
+      <div class="glass-card p-5 bg-[var(--accent-soft)] flex flex-col justify-between gap-2" style="border-color: var(--accent-border);">
         <div>
           <div class="flex items-center justify-between gap-2">
-            <span class="text-xs font-semibold text-teal-700 dark:text-[#2DD4BF]">Total Reserved Funds</span>
-            <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-teal-500/12 border border-teal-500/30 text-teal-700 dark:text-[#2DD4BF]">Excluded from Net Worth</span>
+            <span class="text-xs font-semibold text-[var(--accent)]">Total Reserved Funds</span>
+            <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[var(--accent)]">Excluded from Net Worth</span>
           </div>
-          <div class="kpi-figure text-2xl sm:text-3xl font-bold mt-2 text-slate-900 dark:text-[#F8FAFC]">${moneySpan(summary.total_reserved)}</div>
+          <div class="kpi-figure text-2xl sm:text-3xl font-bold mt-2 text-[var(--text-primary)]">${moneySpan(summary.total_reserved)}</div>
         </div>
-        <div class="text-xs text-slate-500 dark:text-[#94A3B8]">Across ${summary.goal_count} active goal(s) / sinking fund(s)</div>
+        <div class="text-xs text-[var(--text-muted)]">Across ${summary.goal_count} active goal(s) / sinking fund(s)</div>
       </div>
 
       <div class="glass-card p-4 sm:p-5 flex flex-col justify-between gap-3">
         <div class="flex items-start justify-between gap-2">
           <div>
-            <div class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Total Target Amount &amp; Overall Progress</div>
-            <div class="text-xl sm:text-2xl font-bold mt-1 text-sky-600 dark:text-[#38BDF8]">
-              ${summary.total_target > 0 ? moneySpan(summary.total_target) : '<span class="text-slate-400 dark:text-[#94A3B8] text-base">No targets set</span>'}
+            <div class="text-xs font-medium text-[var(--text-muted)]">Total Target Amount &amp; Overall Progress</div>
+            <div class="text-xl sm:text-2xl font-bold mt-1 text-[var(--accent)]">
+              ${summary.total_target > 0 ? moneySpan(summary.total_target) : '<span class="text-[var(--text-muted)] text-base">No targets set</span>'}
             </div>
           </div>
           <span class="px-2.5 py-1 rounded-full glass-pill-active text-xs font-bold tabular-nums">
@@ -3385,10 +3406,10 @@
           </span>
         </div>
         <div class="space-y-1.5">
-          <div class="w-full h-2 rounded-full bg-slate-200/70 dark:bg-white/10 overflow-hidden">
+          <div class="w-full h-2 rounded-full bg-[var(--bg-well)] overflow-hidden">
             <div class="h-full rounded-full bg-gradient-to-r from-[#10B981] to-[#38BDF8] transition-all duration-300" style="width:${barPct}%"></div>
           </div>
-          <div class="flex items-center justify-between text-[11px] text-slate-500 dark:text-[#94A3B8]">
+          <div class="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
             <span>${summary.total_target > 0 ? `Remaining: ${fmtINR(remTotal)}` : 'Set target amounts on goals to track progress'}</span>
             <span>${summary.total_target > 0 ? `${fmtINR(summary.total_reserved)} / ${fmtINR(summary.total_target)}` : ''}</span>
           </div>
@@ -3400,7 +3421,7 @@
       const act = btn.dataset.resFilter === (state.resFilter || 'all');
       btn.className = act
         ? 'res-filter-btn px-2.5 py-1 rounded-xl text-[11px] font-semibold glass-pill-active transition'
-        : 'res-filter-btn px-2.5 py-1 rounded-xl text-[11px] font-medium text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] transition';
+        : 'res-filter-btn px-2.5 py-1 rounded-xl text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition';
     });
 
     let visibleReserves = (reserves || []).filter((r) => !undoQueue.isPendingKey(`reserve:${r.id}`));
@@ -3421,7 +3442,7 @@
       grid.innerHTML = `
         <div class="md:col-span-2 lg:col-span-3 glass-card p-8 text-center space-y-3">
           <div class="text-sm font-semibold">${reserves.length === 0 ? 'No Savings Goals or Reserves yet' : 'No matching goals in this filter'}</div>
-          <p class="text-xs text-slate-500 dark:text-[#94A3B8] max-w-md mx-auto">
+          <p class="text-xs text-[var(--text-muted)] max-w-md mx-auto">
             Create separate sinking funds like Travel Fund, Emergency Reserve, or Gadget Upgrade. All balances here stay completely separate from your bank accounts and Net Worth.
           </p>
           <button type="button" id="reserves-empty-new-btn" class="px-4 py-2 rounded-xl glass-btn-primary text-xs font-semibold">
@@ -3441,15 +3462,15 @@
                 <div class="flex items-start justify-between gap-2">
                   <div class="min-w-0">
                     <h4 class="text-sm sm:text-base font-bold truncate">${esc(r.name)}</h4>
-                    ${r.target_date ? `<div class="text-[11px] text-sky-600 dark:text-[#38BDF8] font-medium mt-0.5">Target Date: ${esc(fmtShortDate(r.target_date))} (${esc(r.target_date)})</div>` : ''}
+                    ${r.target_date ? `<div class="text-[11px] text-[var(--accent)] font-medium mt-0.5">Target Date: ${esc(fmtShortDate(r.target_date))} (${esc(r.target_date)})</div>` : ''}
                   </div>
                   <div class="flex items-center gap-1.5 shrink-0">
                     <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${
                       completed
-                        ? 'bg-emerald-500/20 border border-emerald-400/40 text-emerald-700 dark:text-[#10B981]'
+                        ? 'bg-[var(--pos-soft)] border border-[var(--pos-border)] text-[var(--pos-text)]'
                         : hasTarget
                         ? 'glass-pill-active'
-                        : 'bg-slate-500/15 border border-white/10 text-slate-600 dark:text-[#94A3B8]'
+                        : 'bg-[var(--bg-well)] border border-[var(--border-hairline-color)] text-[var(--text-muted)]'
                     }">
                       ${completed ? 'Funded ✓' : hasTarget ? `${r.progress_pct.toFixed(1)}%` : 'Open Fund'}
                     </span>
@@ -3459,30 +3480,30 @@
 
                 <div class="grid grid-cols-3 gap-2 text-[11px]">
                   <div class="glass-subcard p-2.5 rounded-xl">
-                    <div class="text-slate-500 dark:text-[#94A3B8]">Saved</div>
-                    <div class="text-xs sm:text-sm font-bold mt-0.5 text-emerald-600 dark:text-[#10B981]">${moneySpan(r.current_amount)}</div>
+                    <div class="text-[var(--text-muted)]">Saved</div>
+                    <div class="text-xs sm:text-sm font-bold mt-0.5 text-[var(--pos-text)]">${moneySpan(r.current_amount)}</div>
                   </div>
                   <div class="glass-subcard p-2.5 rounded-xl">
-                    <div class="text-slate-500 dark:text-[#94A3B8]">Target</div>
-                    <div class="text-xs sm:text-sm font-bold mt-0.5">${hasTarget ? moneySpan(r.target_amount) : '<span class="text-slate-400 dark:text-[#94A3B8] font-normal">None</span>'}</div>
+                    <div class="text-[var(--text-muted)]">Target</div>
+                    <div class="text-xs sm:text-sm font-bold mt-0.5">${hasTarget ? moneySpan(r.target_amount) : '<span class="text-[var(--text-muted)] font-normal">None</span>'}</div>
                   </div>
                   <div class="glass-subcard p-2.5 rounded-xl">
-                    <div class="text-slate-500 dark:text-[#94A3B8]">Remaining</div>
-                    <div class="text-xs sm:text-sm font-bold mt-0.5 text-sky-600 dark:text-[#38BDF8]">${hasTarget ? moneySpan(r.remaining_amount) : '<span class="text-slate-400 dark:text-[#94A3B8] font-normal">—</span>'}</div>
+                    <div class="text-[var(--text-muted)]">Remaining</div>
+                    <div class="text-xs sm:text-sm font-bold mt-0.5 text-[var(--accent)]">${hasTarget ? moneySpan(r.remaining_amount) : '<span class="text-[var(--text-muted)] font-normal">—</span>'}</div>
                   </div>
                 </div>
 
                 ${
                   hasTarget
-                    ? `<div class="w-full h-2 rounded-full bg-slate-200/70 dark:bg-white/10 overflow-hidden">
-                        <div class="h-full rounded-full ${completed ? 'bg-[#10B981]' : 'bg-gradient-to-r from-[#10B981] to-[#38BDF8]'} transition-all duration-300" style="width:${pctWidth}%"></div>
+                    ? `<div class="w-full h-2 rounded-full bg-[var(--bg-well)] overflow-hidden">
+                        <div class="h-full rounded-full ${completed ? 'bg-[var(--pos)]' : 'bg-gradient-to-r from-[#10B981] to-[#38BDF8]'} transition-all duration-300" style="width:${pctWidth}%"></div>
                       </div>`
                     : ''
                 }
-                ${r.notes ? `<p class="text-xs text-slate-500 dark:text-[#94A3B8] line-clamp-2">${esc(r.notes)}</p>` : ''}
+                ${r.notes ? `<p class="text-xs text-[var(--text-muted)] line-clamp-2">${esc(r.notes)}</p>` : ''}
               </div>
 
-              <div class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-900/10 dark:border-white/[0.08]">
+              <div class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[var(--border-hairline-color)]">
                 <button type="button" data-res-deposit="${r.id}" class="flex-1 px-2.5 py-1.5 rounded-xl glass-btn-emerald text-[11px] font-semibold">
                   + Deposit
                 </button>
@@ -3496,7 +3517,7 @@
                 ${holdBtnHtml({
                   label: 'Delete',
                   holdLabel: 'Hold...',
-                  cls: 'px-2.5 py-1.5 rounded-xl glass-btn-ghost text-rose-600 dark:text-[#F43F5E] text-[11px] font-semibold',
+                  cls: 'px-2.5 py-1.5 rounded-xl glass-btn-ghost text-[var(--neg-text)] text-[11px] font-semibold',
                   minWidthCls: 'min-w-[64px]',
                   attrs: `data-res-delete="${r.id}"`,
                 })}
@@ -3510,18 +3531,18 @@
     $('#reserves-log-count').textContent = `${visibleEntries.length} entr${visibleEntries.length === 1 ? 'y' : 'ies'}`;
     const tbody = $('#reserves-log-tbody');
     if (visibleEntries.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="7" class="px-4 py-6 text-center text-xs text-slate-400 dark:text-[#94A3B8]">No reserve deposits or withdrawals yet.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="7" class="px-4 py-6 text-center text-xs text-[var(--text-muted)]">No reserve deposits or withdrawals yet.</td></tr>`;
     } else {
       tbody.innerHTML = visibleEntries
         .map((en) => {
           const isDep = en.entry_type === 'deposit';
           const badgeCls = isDep
-            ? 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/25'
-            : 'bg-rose-500/15 text-rose-700 dark:text-[#F43F5E] border border-rose-500/25';
-          const amtCls = isDep ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]';
+            ? 'bg-[var(--pos-soft)] text-[var(--pos-text)] border border-[var(--pos-border)]'
+            : 'bg-[var(--neg-soft)] text-[var(--neg-text)] border border-[var(--neg-border)]';
+          const amtCls = isDep ? 'text-[var(--pos-text)]' : 'text-[var(--neg-text)]';
           const modeLabel = en.wallet_name
-            ? `<span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-700 dark:text-[#38BDF8] border border-sky-500/25">${isDep ? `From ${esc(en.wallet_name)}` : `To ${esc(en.wallet_name)}`}</span>`
-            : `<span class="text-[10px] px-2 py-0.5 rounded-full bg-white/10 border border-white/10 text-slate-500 dark:text-[#94A3B8]">Isolated</span>`;
+            ? `<span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent-border)]">${isDep ? `From ${esc(en.wallet_name)}` : `To ${esc(en.wallet_name)}`}</span>`
+            : `<span class="text-[10px] px-2 py-0.5 rounded-full bg-[var(--bg-well)] border border-[var(--border-hairline-color)] text-[var(--text-muted)]">Isolated</span>`;
           return `
             <tr data-undo-key="res_entry:${en.id}" class="glass-table-row">
               <td class="px-4 py-2.5 whitespace-nowrap">${esc(en.date)}</td>
@@ -3531,7 +3552,7 @@
               </td>
               <td class="px-3 py-2.5 whitespace-nowrap">${modeLabel}</td>
               <td class="px-3 py-2.5 text-right font-bold ${amtCls}">${moneySpan(isDep ? en.amount : -en.amount, '', true)}</td>
-              <td class="px-3 py-2.5 text-xs text-slate-500 dark:text-[#94A3B8]">${esc(en.note || '—')}</td>
+              <td class="px-3 py-2.5 text-xs text-[var(--text-muted)]">${esc(en.note || '—')}</td>
               <td class="px-4 py-2.5 text-right whitespace-nowrap">
                 <div class="inline-flex items-center gap-1.5">
                   <button type="button" data-link-res-entry="${en.id}" class="px-2 py-1 rounded-lg glass-btn-ghost text-[11px] font-semibold">
@@ -3582,7 +3603,7 @@
       return;
     }
     const after = round2(Number(w.balance || 0) - initAmt);
-    hint.innerHTML = `Debits ${esc(w.name)}: ${fmtINR(w.balance)} → <strong class="${after < 0 ? 'text-rose-500' : 'text-emerald-600 dark:text-[#10B981]'}">${fmtINR(after)}</strong>`;
+    hint.innerHTML = `Debits ${esc(w.name)}: ${fmtINR(w.balance)} → <strong class="${after < 0 ? 'text-[var(--neg-text)]' : 'text-[var(--pos-text)]'}">${fmtINR(after)}</strong>`;
   }
 
   let _remMode = 'wallet';
@@ -3626,7 +3647,7 @@
       if (w) {
         const after = round2(Number(w.balance || 0) - amt);
         $('#rem-max-hint').innerHTML = amt > 0
-          ? `Debits <strong>${esc(w.name)}</strong>: ${fmtINR(w.balance)} → <strong class="${after < 0 ? 'text-rose-500' : 'text-emerald-600 dark:text-[#10B981]'}">${fmtINR(after)}</strong> (immediately unavailable in wallet).`
+          ? `Debits <strong>${esc(w.name)}</strong>: ${fmtINR(w.balance)} → <strong class="${after < 0 ? 'text-[var(--neg-text)]' : 'text-[var(--pos-text)]'}">${fmtINR(after)}</strong> (immediately unavailable in wallet).`
           : `Will debit <strong>${esc(w.name)}</strong> (available: ${fmtINR(w.balance)}) and add to this reserve.`;
       } else {
         $('#rem-max-hint').textContent = 'Isolated mode: adds to reserve goal only without changing Bank / Cash balances.';
@@ -3635,7 +3656,7 @@
       if (w) {
         const after = round2(Number(w.balance || 0) + amt);
         $('#rem-max-hint').innerHTML = amt > 0
-          ? `Max: ${fmtINR(curBal)} • Credits <strong>${esc(w.name)}</strong>: ${fmtINR(w.balance)} → <strong class="text-emerald-600 dark:text-[#10B981]">${fmtINR(after)}</strong>.`
+          ? `Max: ${fmtINR(curBal)} • Credits <strong>${esc(w.name)}</strong>: ${fmtINR(w.balance)} → <strong class="text-[var(--pos-text)]">${fmtINR(after)}</strong>.`
           : `Max withdrawable: ${fmtINR(curBal)} • Credits withdrawn funds back to ${esc(w.name)}.`;
       } else {
         $('#rem-max-hint').textContent = `Max withdrawable: ${fmtINR(curBal)} • Tracks spending from reserve without changing Bank / Cash.`;
@@ -3866,7 +3887,7 @@
       grid.innerHTML = `
         <div class="md:col-span-2 lg:col-span-3 glass-card p-7 text-center space-y-2.5">
           <div class="text-sm font-semibold">No Auto-Pay Mandates Yet</div>
-          <p class="text-xs text-slate-500 dark:text-[#94A3B8] max-w-md mx-auto">
+          <p class="text-xs text-[var(--text-muted)] max-w-md mx-auto">
             Add SIPs, EMIs, OTT subscriptions, or recurring bank auto-debits with start date, exact IST debit time, duration, pause &amp; cancel controls.
           </p>
           <button type="button" id="autopay-empty-new-btn" class="px-4 py-2 rounded-xl glass-btn-emerald text-xs font-semibold">
@@ -3876,9 +3897,9 @@
       $('#autopay-empty-new-btn')?.addEventListener('click', () => openAutoPayModal(null));
     } else {
       const badgeClsMap = {
-        active: 'bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 dark:text-[#10B981]',
-        paused: 'bg-amber-500/20 border border-amber-400/40 text-amber-800 dark:text-amber-300',
-        cancelled: 'bg-rose-500/15 border border-rose-500/30 text-rose-700 dark:text-[#F43F5E]',
+        active: 'bg-[var(--pos-soft)] border border-[var(--pos-border)] text-[var(--pos-text)]',
+        paused: 'bg-[var(--warn-soft)] border border-[var(--warn-border)] text-[var(--warn-text)]',
+        cancelled: 'bg-[var(--neg-soft)] border border-[var(--neg-border)] text-[var(--neg-text)]',
         completed: 'glass-pill-active',
       };
       const visibleAp = autopays.filter((a) => {
@@ -3900,36 +3921,36 @@
                 <div class="flex items-start justify-between gap-2">
                   <div class="min-w-0">
                     <h4 class="text-sm sm:text-base font-bold truncate">${esc(a.name)}</h4>
-                    <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-0.5">${esc(a.wallet_name)} • ${esc(a.category_name)}</div>
+                    <div class="text-[11px] text-[var(--text-muted)] mt-0.5">${esc(a.wallet_name)} • ${esc(a.category_name)}</div>
                   </div>
                   <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase shrink-0 ${bCls}">${esc(a.status)}</span>
                 </div>
 
                 <div class="flex items-baseline justify-between gap-2">
                   <div class="text-lg sm:text-xl font-bold">${moneySpan(a.amount)}</div>
-                  <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] tabular-nums">Every ${esc(ordinalDay(a.debit_day))} at ${esc(a.debit_time)} IST</div>
+                  <div class="text-[11px] text-[var(--text-muted)] tabular-nums">Every ${esc(ordinalDay(a.debit_day))} at ${esc(a.debit_time)} IST</div>
                 </div>
 
                 <div class="glass-subcard p-2.5 rounded-xl text-xs space-y-0.5">
-                  <div class="font-medium text-slate-700 dark:text-[#CBD5E1]">
+                  <div class="font-medium text-[var(--text-secondary)]">
                     ${a.next_debit_label ? `Next Debit: ${esc(a.next_debit_label)}` : isCompleted ? 'Completed all scheduled cycles' : isCancelled ? 'Mandate cancelled (no future debits)' : 'Paused (no auto-debits while paused)'}
                   </div>
-                  <div class="text-[10px] text-slate-400 dark:text-[#94A3B8]">
+                  <div class="text-[10px] text-[var(--text-muted)]">
                     Starts ${esc(a.start_date)} • ${esc(durText)}${a.end_date_preview ? ` • Ends ${esc(a.end_date_preview)}` : ''}
                   </div>
                 </div>
 
-                ${a.note ? `<p class="text-xs text-slate-500 dark:text-[#94A3B8] line-clamp-2">${esc(a.note)}</p>` : ''}
+                ${a.note ? `<p class="text-xs text-[var(--text-muted)] line-clamp-2">${esc(a.note)}</p>` : ''}
               </div>
 
-              <div class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-900/10 dark:border-white/[0.08]">
+              <div class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[var(--border-hairline-color)]">
                 ${!isCancelled && !isCompleted ? `<button type="button" data-autopay-toggle="${a.id}" class="flex-1 px-2.5 py-1.5 rounded-xl glass-btn-ghost text-[11px] font-semibold">${isPaused ? 'Resume' : 'Pause'}</button>` : ''}
-                ${!isCancelled && !isCompleted ? `<button type="button" data-autopay-cancel="${a.id}" class="px-2.5 py-1.5 rounded-xl glass-btn-ghost text-amber-600 dark:text-amber-300 text-[11px] font-semibold">Cancel</button>` : ''}
+                ${!isCancelled && !isCompleted ? `<button type="button" data-autopay-cancel="${a.id}" class="px-2.5 py-1.5 rounded-xl glass-btn-ghost text-[var(--warn-text)] text-[11px] font-semibold">Cancel</button>` : ''}
                 <button type="button" data-autopay-edit="${a.id}" class="px-2.5 py-1.5 rounded-xl glass-btn-ghost text-[11px] font-semibold">Edit</button>
                 ${holdBtnHtml({
                   label: 'Delete',
                   holdLabel: 'Hold...',
-                  cls: 'px-2.5 py-1.5 rounded-xl glass-btn-ghost text-rose-600 dark:text-[#F43F5E] text-[11px] font-semibold',
+                  cls: 'px-2.5 py-1.5 rounded-xl glass-btn-ghost text-[var(--neg-text)] text-[11px] font-semibold',
                   minWidthCls: 'min-w-[64px]',
                   attrs: `data-autopay-delete="${a.id}"`,
                 })}
@@ -3943,7 +3964,7 @@
     $('#autopay-exec-count').textContent = `${visibleExecs.length} execution(s)`;
     const tbody = $('#autopay-exec-tbody');
     if (visibleExecs.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="6" class="px-4 py-6 text-center text-xs text-slate-400 dark:text-[#94A3B8]">No auto-pay debits executed yet.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="6" class="px-4 py-6 text-center text-xs text-[var(--text-muted)]">No auto-pay debits executed yet.</td></tr>`;
     } else {
       tbody.innerHTML = visibleExecs
         .map(
@@ -3952,10 +3973,10 @@
             <td class="px-5 py-2.5 whitespace-nowrap font-mono text-xs">${esc(ex.scheduled_at_ist)} IST</td>
             <td class="px-3 py-2.5 font-semibold">${esc(ex.autopay_name)}</td>
             <td class="px-3 py-2.5 text-xs"><span class="px-2 py-0.5 rounded-full glass-subcard font-mono">#${ex.cycle_index} (${esc(ex.cycle_key)})</span></td>
-            <td class="px-3 py-2.5 text-xs text-slate-500 dark:text-[#94A3B8]">${esc(ex.wallet_name || '—')}</td>
-            <td class="px-3 py-2.5 text-right font-bold text-rose-600 dark:text-[#F43F5E]">${moneySpan(ex.amount)}</td>
+            <td class="px-3 py-2.5 text-xs text-[var(--text-muted)]">${esc(ex.wallet_name || '—')}</td>
+            <td class="px-3 py-2.5 text-right font-bold text-[var(--neg-text)]">${moneySpan(ex.amount)}</td>
             <td class="px-5 py-2.5 text-right">
-              ${ex.transaction_id ? holdBtnHtml({ label: 'Delete', holdLabel: 'Hold...', cls: 'px-2 py-1 rounded-lg glass-btn-rose text-[11px] font-semibold', minWidthCls: 'min-w-[58px]', attrs: `data-delete-tx="${ex.transaction_id}"` }) : '<span class="text-[11px] text-slate-400">—</span>'}
+              ${ex.transaction_id ? holdBtnHtml({ label: 'Delete', holdLabel: 'Hold...', cls: 'px-2 py-1 rounded-lg glass-btn-rose text-[11px] font-semibold', minWidthCls: 'min-w-[58px]', attrs: `data-delete-tx="${ex.transaction_id}"` }) : '<span class="text-[11px] text-[var(--text-muted)]">—</span>'}
             </td>
           </tr>`
         )
@@ -4142,7 +4163,7 @@
       const isAct = btn.dataset.billsSubtab === activeTab;
       btn.className = isAct
         ? 'bills-subtab-btn px-3.5 py-1.5 rounded-xl text-xs font-semibold glass-pill-active whitespace-nowrap transition inline-flex items-center gap-1.5'
-        : 'bills-subtab-btn px-3.5 py-1.5 rounded-xl text-xs font-medium text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] whitespace-nowrap transition inline-flex items-center gap-1.5';
+        : 'bills-subtab-btn px-3.5 py-1.5 rounded-xl text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] whitespace-nowrap transition inline-flex items-center gap-1.5';
     });
     ['overview', 'bills', 'autopay', 'income', 'history'].forEach((t) => {
       const panel = $(`#bills-panel-${t}`);
@@ -4164,40 +4185,40 @@
     const kpiStrip = $('#bills-unified-kpi-strip');
     if (kpiStrip) {
       kpiStrip.innerHTML = `
-        <div class="glass-card p-4 flex flex-col justify-between ${dueNow > 0 ? 'border-rose-500/35' : 'border-emerald-500/30'}">
+        <div class="glass-card p-4 flex flex-col justify-between ${dueNow > 0 ? 'border-[var(--neg-border)]' : 'border-[var(--pos-border)]'}">
           <div class="flex items-center justify-between gap-2">
-            <span class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Due &amp; Overdue Now</span>
-            ${(billsSum.overdue_count || 0) > 0 ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-500/20 border border-rose-400/40 text-rose-700 dark:text-[#FB7185] tabular-nums">${billsSum.overdue_count} Overdue</span>` : ''}
+            <span class="text-xs font-medium text-[var(--text-muted)]">Due &amp; Overdue Now</span>
+            ${(billsSum.overdue_count || 0) > 0 ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--neg-soft)] border border-[var(--neg-border)] text-[var(--neg-text)] tabular-nums">${billsSum.overdue_count} Overdue</span>` : ''}
           </div>
-          <div class="text-xl sm:text-2xl font-bold mt-1.5 tabular-nums">${moneySpan(dueNow, dueNow > 0 ? 'text-rose-600 dark:text-[#FB7185]' : 'text-emerald-600 dark:text-[#34D399]')}</div>
-          <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-1 tabular-nums">${billsSum.pending_count || 0} awaiting &middot; ${moneySpan(billsSum.upcoming_total || 0)} upcoming / ${billsSum.paid_count || 0} paid</div>
+          <div class="text-xl sm:text-2xl font-bold mt-1.5 tabular-nums">${moneySpan(dueNow, dueNow > 0 ? 'text-[var(--neg-text)]' : 'text-[var(--pos-text)]')}</div>
+          <div class="text-[11px] text-[var(--text-muted)] mt-1 tabular-nums">${billsSum.pending_count || 0} awaiting &middot; ${moneySpan(billsSum.upcoming_total || 0)} upcoming / ${billsSum.paid_count || 0} paid</div>
         </div>
 
-        <div class="glass-card p-4 flex flex-col justify-between border-sky-400/25">
+        <div class="glass-card p-4 flex flex-col justify-between border-[var(--accent-border)]">
           <div class="flex items-center justify-between gap-2">
-            <span class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Active Auto-Pay</span>
-            <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full glass-subcard text-sky-600 dark:text-[#38BDF8] tabular-nums">${apSum.active_count || 0} active</span>
+            <span class="text-xs font-medium text-[var(--text-muted)]">Active Auto-Pay</span>
+            <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full glass-subcard text-[var(--accent)] tabular-nums">${apSum.active_count || 0} active</span>
           </div>
-          <div class="text-xl sm:text-2xl font-bold mt-1.5 tabular-nums">${moneySpan(apTotal, 'text-sky-600 dark:text-[#38BDF8]')}</div>
-          <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-1 tabular-nums">${apSum.paused_count || 0} paused &middot; ${apSum.completed_count || 0} done &middot; ${apSum.cancelled_count || 0} cancelled</div>
+          <div class="text-xl sm:text-2xl font-bold mt-1.5 tabular-nums">${moneySpan(apTotal, 'text-[var(--accent)]')}</div>
+          <div class="text-[11px] text-[var(--text-muted)] mt-1 tabular-nums">${apSum.paused_count || 0} paused &middot; ${apSum.completed_count || 0} done &middot; ${apSum.cancelled_count || 0} cancelled</div>
         </div>
 
-        <div class="glass-card p-4 flex flex-col justify-between border-emerald-400/28">
+        <div class="glass-card p-4 flex flex-col justify-between border-[var(--pos-border)]">
           <div class="flex items-center justify-between gap-2">
-            <span class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Monthly Recurring Income</span>
-            <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 dark:text-[#34D399] tabular-nums">${riSum.active_count || 0} active</span>
+            <span class="text-xs font-medium text-[var(--text-muted)]">Monthly Recurring Income</span>
+            <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[var(--pos-soft)] border border-[var(--pos-border)] text-[var(--pos-text)] tabular-nums">${riSum.active_count || 0} active</span>
           </div>
-          <div class="text-xl sm:text-2xl font-bold mt-1.5 text-emerald-600 dark:text-[#34D399] tabular-nums">${moneySpan(incTotal, 'text-emerald-600 dark:text-[#34D399]', true)}</div>
-          <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-1 truncate tabular-nums">${nextRi ? `Next: ${esc(nextRi.next_credit_label)}` : 'No active scheduled credit'}</div>
+          <div class="text-xl sm:text-2xl font-bold mt-1.5 text-[var(--pos-text)] tabular-nums">${moneySpan(incTotal, 'text-[var(--pos-text)]', true)}</div>
+          <div class="text-[11px] text-[var(--text-muted)] mt-1 truncate tabular-nums">${nextRi ? `Next: ${esc(nextRi.next_credit_label)}` : 'No active scheduled credit'}</div>
         </div>
 
-        <div class="glass-card p-4 flex flex-col justify-between ${netFixed >= 0 ? 'border-emerald-400/30 bg-emerald-500/[0.04]' : 'border-rose-500/30 bg-rose-500/[0.04]'}">
+        <div class="glass-card p-4 flex flex-col justify-between ${netFixed >= 0 ? 'border-[var(--pos-border)] bg-[var(--pos-soft)]' : 'border-[var(--neg-border)] bg-[var(--neg-soft)]'}">
           <div class="flex items-center justify-between gap-2">
-            <span class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Net Fixed Monthly Flow</span>
+            <span class="text-xs font-medium text-[var(--text-muted)]">Net Fixed Monthly Flow</span>
             <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full glass-subcard tabular-nums">${netFixed >= 0 ? 'Surplus' : 'Deficit'}</span>
           </div>
-          <div class="text-xl sm:text-2xl font-bold mt-1.5 tabular-nums ${netFixed >= 0 ? 'text-emerald-600 dark:text-[#34D399]' : 'text-rose-600 dark:text-[#FB7185]'}">${moneySpan(netFixed, netFixed >= 0 ? 'text-emerald-600 dark:text-[#34D399]' : 'text-rose-600 dark:text-[#FB7185]', true)}</div>
-          <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-1 tabular-nums">Income ${moneySpan(incTotal)} &minus; Fixed ${moneySpan(fixedOut)}</div>
+          <div class="text-xl sm:text-2xl font-bold mt-1.5 tabular-nums ${netFixed >= 0 ? 'text-[var(--pos-text)]' : 'text-[var(--neg-text)]'}">${moneySpan(netFixed, netFixed >= 0 ? 'text-[var(--pos-text)]' : 'text-[var(--neg-text)]', true)}</div>
+          <div class="text-[11px] text-[var(--text-muted)] mt-1 tabular-nums">Income ${moneySpan(incTotal)} &minus; Fixed ${moneySpan(fixedOut)}</div>
         </div>
       `;
     }
@@ -4206,22 +4227,22 @@
     const ovGrid = $('#bills-overview-grid');
     if (ovGrid) {
       const badgeStyles = {
-        overdue: 'bg-rose-500/20 border border-rose-400/40 text-rose-700 dark:text-[#FB7185]',
-        due: 'bg-amber-500/20 border border-amber-400/40 text-amber-800 dark:text-amber-300',
+        overdue: 'bg-[var(--neg-soft)] border border-[var(--neg-border)] text-[var(--neg-text)]',
+        due: 'bg-[var(--warn-soft)] border border-[var(--warn-border)] text-[var(--warn-text)]',
         upcoming: 'glass-pill-active',
-        paid: 'bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 dark:text-[#34D399]',
-        paused: 'bg-slate-500/15 border border-slate-400/30 text-slate-600 dark:text-[#94A3B8]',
+        paid: 'bg-[var(--pos-soft)] border border-[var(--pos-border)] text-[var(--pos-text)]',
+        paused: 'bg-[var(--bg-well)] border border-[var(--border-strong)] text-[var(--text-muted)]',
       };
       const apBadge = {
-        active: 'bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 dark:text-[#34D399]',
-        paused: 'bg-amber-500/20 border border-amber-400/40 text-amber-800 dark:text-amber-300',
-        cancelled: 'bg-rose-500/15 border border-rose-500/30 text-rose-700 dark:text-[#FB7185]',
+        active: 'bg-[var(--pos-soft)] border border-[var(--pos-border)] text-[var(--pos-text)]',
+        paused: 'bg-[var(--warn-soft)] border border-[var(--warn-border)] text-[var(--warn-text)]',
+        cancelled: 'bg-[var(--neg-soft)] border border-[var(--neg-border)] text-[var(--neg-text)]',
         completed: 'glass-pill-active',
       };
 
       const billsColRows = billsList.length === 0
         ? `<div class="py-8 px-4 text-center space-y-2.5">
-            <div class="text-xs text-slate-500 dark:text-[#94A3B8]">No recurring bills added yet.</div>
+            <div class="text-xs text-[var(--text-muted)]">No recurring bills added yet.</div>
             <button type="button" data-bills-quick-add="bill" class="px-3 py-1.5 rounded-xl glass-btn-primary text-xs font-semibold">+ Add Recurring Bill</button>
            </div>`
         : billsList.map((b) => {
@@ -4230,21 +4251,21 @@
             const payCls = b.status === 'overdue' ? 'glass-btn-rose' : b.status === 'due' ? 'glass-btn-emerald' : 'glass-btn-primary';
             const payLbl = b.status === 'upcoming' ? 'Pay Early' : 'Pay Now';
             return `
-              <div class="px-4 py-3 border-b border-slate-900/[0.06] dark:border-white/[0.06] last:border-b-0 space-y-2">
+              <div class="px-4 py-3 border-b border-[var(--border-hairline-color)] last:border-b-0 space-y-2">
                 <div class="flex items-start justify-between gap-2">
                   <div class="min-w-0">
                     <div class="flex items-center gap-1.5">
                       <span class="text-sm font-semibold truncate">${esc(b.name)}</span>
                       <span class="px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${bCls}">${esc(b.status_badge)}</span>
                     </div>
-                    <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-0.5">${esc(b.category_name)}${b.default_wallet_name ? ` &middot; ${esc(b.default_wallet_name)}` : ''}</div>
+                    <div class="text-[11px] text-[var(--text-muted)] mt-0.5">${esc(b.category_name)}${b.default_wallet_name ? ` &middot; ${esc(b.default_wallet_name)}` : ''}</div>
                   </div>
                   <div class="text-sm font-bold shrink-0 tabular-nums">${moneySpan(b.amount)}</div>
                 </div>
-                <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] flex flex-wrap items-center justify-between gap-1.5">
+                <div class="text-[11px] text-[var(--text-muted)] flex flex-wrap items-center justify-between gap-1.5">
                   <span class="truncate">Cycle ${esc(b.cycle_key)} &middot; Due ${esc(fmtShortDate(b.due_date))}</span>
                   <div class="flex items-center gap-1.5 shrink-0">
-                    ${canPay ? `<button type="button" data-bill-pay="${b.id}" class="px-2.5 py-1 rounded-lg ${payCls} text-[11px] font-semibold">${payLbl}</button>` : `<span class="text-[10px] font-semibold text-emerald-600 dark:text-[#34D399]">${b.is_paused ? 'Paused' : 'Paid ✓'}</span>`}
+                    ${canPay ? `<button type="button" data-bill-pay="${b.id}" class="px-2.5 py-1 rounded-lg ${payCls} text-[11px] font-semibold">${payLbl}</button>` : `<span class="text-[10px] font-semibold text-[var(--pos-text)]">${b.is_paused ? 'Paused' : 'Paid ✓'}</span>`}
                     <button type="button" data-bill-toggle-pause="${b.id}" class="px-2 py-1 rounded-lg glass-btn-ghost text-[11px] font-semibold">${b.is_paused ? 'Resume' : 'Pause'}</button>
                     <button type="button" data-bill-edit="${b.id}" class="px-2 py-1 rounded-lg glass-btn-ghost text-[11px] font-semibold">Edit</button>
                   </div>
@@ -4254,25 +4275,25 @@
 
       const apColRows = apList.length === 0
         ? `<div class="py-8 px-4 text-center space-y-2.5">
-            <div class="text-xs text-slate-500 dark:text-[#94A3B8]">No auto-pay mandates scheduled.</div>
+            <div class="text-xs text-[var(--text-muted)]">No auto-pay mandates scheduled.</div>
             <button type="button" data-bills-quick-add="autopay" class="px-3 py-1.5 rounded-xl glass-btn-ghost text-xs font-semibold">+ Add Auto-Pay</button>
            </div>`
         : apList.map((a) => {
             const bCls = apBadge[a.status] || apBadge.paused;
             const canCtrl = a.status !== 'cancelled' && a.status !== 'completed';
             return `
-              <div class="px-4 py-3 border-b border-slate-900/[0.06] dark:border-white/[0.06] last:border-b-0 space-y-2">
+              <div class="px-4 py-3 border-b border-[var(--border-hairline-color)] last:border-b-0 space-y-2">
                 <div class="flex items-start justify-between gap-2">
                   <div class="min-w-0">
                     <div class="flex items-center gap-1.5">
                       <span class="text-sm font-semibold truncate">${esc(a.name)}</span>
                       <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase shrink-0 ${bCls}">${esc(a.status)}</span>
                     </div>
-                    <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-0.5">${esc(a.wallet_name)} &middot; Every ${esc(ordinalDay(a.debit_day))} (${esc(a.debit_time)} IST)</div>
+                    <div class="text-[11px] text-[var(--text-muted)] mt-0.5">${esc(a.wallet_name)} &middot; Every ${esc(ordinalDay(a.debit_day))} (${esc(a.debit_time)} IST)</div>
                   </div>
                   <div class="text-sm font-bold shrink-0 tabular-nums">${moneySpan(a.amount)}</div>
                 </div>
-                <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] flex flex-wrap items-center justify-between gap-1.5">
+                <div class="text-[11px] text-[var(--text-muted)] flex flex-wrap items-center justify-between gap-1.5">
                   <span class="truncate">${a.next_debit_label ? `Next: ${esc(a.next_debit_label)}` : esc(a.status)}</span>
                   <div class="flex items-center gap-1.5 shrink-0">
                     ${canCtrl ? `<button type="button" data-autopay-toggle="${a.id}" class="px-2 py-1 rounded-lg glass-btn-ghost text-[11px] font-semibold">${a.status === 'paused' ? 'Resume' : 'Pause'}</button>` : ''}
@@ -4284,26 +4305,26 @@
 
       const riColRows = riList.length === 0
         ? `<div class="py-8 px-4 text-center space-y-2.5">
-            <div class="text-xs text-slate-500 dark:text-[#94A3B8]">No recurring income schedules yet.</div>
+            <div class="text-xs text-[var(--text-muted)]">No recurring income schedules yet.</div>
             <button type="button" data-bills-quick-add="income" class="px-3 py-1.5 rounded-xl glass-btn-emerald text-xs font-semibold">+ Add Recurring Income</button>
            </div>`
         : riList.map((ri) => {
             const bCls = apBadge[ri.status] || apBadge.paused;
             const canCtrl = ri.status === 'active' || ri.status === 'paused';
             return `
-              <div class="px-4 py-3 border-b border-slate-900/[0.06] dark:border-white/[0.06] last:border-b-0 space-y-2">
+              <div class="px-4 py-3 border-b border-[var(--border-hairline-color)] last:border-b-0 space-y-2">
                 <div class="flex items-start justify-between gap-2">
                   <div class="min-w-0">
                     <div class="flex items-center gap-1.5">
                       <span class="text-sm font-semibold truncate">${esc(ri.name)}</span>
                       <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase shrink-0 ${bCls}">${esc(ri.status)}</span>
                     </div>
-                    <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-0.5">${esc(ri.category_name)} &rarr; ${esc(ri.wallet_name)} &middot; Every ${esc(ordinalDay(ri.credit_day))}</div>
+                    <div class="text-[11px] text-[var(--text-muted)] mt-0.5">${esc(ri.category_name)} &rarr; ${esc(ri.wallet_name)} &middot; Every ${esc(ordinalDay(ri.credit_day))}</div>
                   </div>
-                  <div class="text-sm font-bold text-emerald-600 dark:text-[#34D399] shrink-0 tabular-nums">${moneySpan(ri.amount, 'text-emerald-600 dark:text-[#34D399]', true)}</div>
+                  <div class="text-sm font-bold text-[var(--pos-text)] shrink-0 tabular-nums">${moneySpan(ri.amount, 'text-[var(--pos-text)]', true)}</div>
                 </div>
-                ${ri.next_adjustment_reason ? `<div class="text-[10px] font-semibold text-amber-600 dark:text-amber-300">${esc(ri.next_adjustment_reason)}</div>` : ''}
-                <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] flex flex-wrap items-center justify-between gap-1.5">
+                ${ri.next_adjustment_reason ? `<div class="text-[10px] font-semibold text-[var(--warn-text)]">${esc(ri.next_adjustment_reason)}</div>` : ''}
+                <div class="text-[11px] text-[var(--text-muted)] flex flex-wrap items-center justify-between gap-1.5">
                   <span class="truncate">${ri.next_credit_label ? `Next: ${esc(ri.next_credit_label)}` : `Started ${esc(fmtShortDate(ri.start_date))}`}</span>
                   <div class="flex items-center gap-1.5 shrink-0">
                     ${canCtrl ? `<button type="button" data-ri-toggle="${ri.id}" class="px-2 py-1 rounded-lg glass-btn-ghost text-[11px] font-semibold">${ri.status === 'paused' ? 'Resume' : 'Pause'}</button>` : ''}
@@ -4316,55 +4337,55 @@
       ovGrid.innerHTML = `
         <div class="glass-card flex flex-col justify-between overflow-hidden">
           <div>
-            <div class="px-4 py-3 border-b border-slate-900/[0.07] dark:border-white/[0.07] flex items-center justify-between gap-2">
+            <div class="px-4 py-3 border-b border-[var(--border-hairline-color)] flex items-center justify-between gap-2">
               <div class="flex items-center gap-2 min-w-0">
-                <span class="w-2 h-2 rounded-full bg-amber-400 shrink-0"></span>
+                <span class="w-2 h-2 rounded-full bg-[var(--warn)] shrink-0"></span>
                 <h4 class="text-sm font-semibold tracking-tight truncate">Recurring Bills</h4>
                 <span class="px-2 py-0.5 rounded-full glass-subcard text-[10px] font-bold tabular-nums">${billsList.length}</span>
               </div>
-              <button type="button" data-bills-subtab="bills" class="text-[11px] font-semibold text-sky-600 dark:text-[#38BDF8] hover:underline shrink-0">Manage &amp; History &rarr;</button>
+              <button type="button" data-bills-subtab="bills" class="text-[11px] font-semibold text-[var(--accent)] hover:underline shrink-0">Manage &amp; History &rarr;</button>
             </div>
             <div>${billsColRows}</div>
           </div>
-          <div class="px-4 py-2.5 bg-slate-900/[0.02] dark:bg-white/[0.02] border-t border-slate-900/[0.06] dark:border-white/[0.06] flex items-center justify-between text-[11px] text-slate-500 dark:text-[#94A3B8]">
+          <div class="px-4 py-2.5 bg-[var(--bg-well)] border-t border-[var(--border-hairline-color)] flex items-center justify-between text-[11px] text-[var(--text-muted)]">
             <span>Monthly Commitment</span>
-            <span class="font-bold text-slate-900 dark:text-[#F8FAFC] tabular-nums">${moneySpan(billsMonthly)}</span>
+            <span class="font-bold text-[var(--text-primary)] tabular-nums">${moneySpan(billsMonthly)}</span>
           </div>
         </div>
 
         <div class="glass-card flex flex-col justify-between overflow-hidden">
           <div>
-            <div class="px-4 py-3 border-b border-slate-900/[0.07] dark:border-white/[0.07] flex items-center justify-between gap-2">
+            <div class="px-4 py-3 border-b border-[var(--border-hairline-color)] flex items-center justify-between gap-2">
               <div class="flex items-center gap-2 min-w-0">
-                <span class="w-2 h-2 rounded-full bg-[#38BDF8] shrink-0"></span>
+                <span class="w-2 h-2 rounded-full bg-[var(--accent)] shrink-0"></span>
                 <h4 class="text-sm font-semibold tracking-tight truncate">Auto-Pay Mandates</h4>
                 <span class="px-2 py-0.5 rounded-full glass-subcard text-[10px] font-bold tabular-nums">${apList.length}</span>
               </div>
-              <button type="button" data-bills-subtab="autopay" class="text-[11px] font-semibold text-sky-600 dark:text-[#38BDF8] hover:underline shrink-0">All &amp; History &rarr;</button>
+              <button type="button" data-bills-subtab="autopay" class="text-[11px] font-semibold text-[var(--accent)] hover:underline shrink-0">All &amp; History &rarr;</button>
             </div>
             <div>${apColRows}</div>
           </div>
-          <div class="px-4 py-2.5 bg-slate-900/[0.02] dark:bg-white/[0.02] border-t border-slate-900/[0.06] dark:border-white/[0.06] flex items-center justify-between text-[11px] text-slate-500 dark:text-[#94A3B8]">
+          <div class="px-4 py-2.5 bg-[var(--bg-well)] border-t border-[var(--border-hairline-color)] flex items-center justify-between text-[11px] text-[var(--text-muted)]">
             <span>Active Monthly Mandate</span>
-            <span class="font-bold tabular-nums">${moneySpan(apTotal, 'text-sky-600 dark:text-[#38BDF8]')}</span>
+            <span class="font-bold tabular-nums">${moneySpan(apTotal, 'text-[var(--accent)]')}</span>
           </div>
         </div>
 
         <div class="glass-card flex flex-col justify-between overflow-hidden">
           <div>
-            <div class="px-4 py-3 border-b border-slate-900/[0.07] dark:border-white/[0.07] flex items-center justify-between gap-2">
+            <div class="px-4 py-3 border-b border-[var(--border-hairline-color)] flex items-center justify-between gap-2">
               <div class="flex items-center gap-2 min-w-0">
-                <span class="w-2 h-2 rounded-full bg-[#34D399] shrink-0"></span>
+                <span class="w-2 h-2 rounded-full bg-[var(--pos)] shrink-0"></span>
                 <h4 class="text-sm font-semibold tracking-tight truncate">Recurring Income</h4>
                 <span class="px-2 py-0.5 rounded-full glass-subcard text-[10px] font-bold tabular-nums">${riList.length}</span>
               </div>
-              <button type="button" data-bills-subtab="income" class="text-[11px] font-semibold text-sky-600 dark:text-[#38BDF8] hover:underline shrink-0">All &amp; History &rarr;</button>
+              <button type="button" data-bills-subtab="income" class="text-[11px] font-semibold text-[var(--accent)] hover:underline shrink-0">All &amp; History &rarr;</button>
             </div>
             <div>${riColRows}</div>
           </div>
-          <div class="px-4 py-2.5 bg-slate-900/[0.02] dark:bg-white/[0.02] border-t border-slate-900/[0.06] dark:border-white/[0.06] flex items-center justify-between text-[11px] text-slate-500 dark:text-[#94A3B8]">
+          <div class="px-4 py-2.5 bg-[var(--bg-well)] border-t border-[var(--border-hairline-color)] flex items-center justify-between text-[11px] text-[var(--text-muted)]">
             <span>Scheduled Monthly Credit</span>
-            <span class="font-bold tabular-nums">${moneySpan(incTotal, 'text-emerald-600 dark:text-[#34D399]', true)}</span>
+            <span class="font-bold tabular-nums">${moneySpan(incTotal, 'text-[var(--pos-text)]', true)}</span>
           </div>
         </div>
       `;
@@ -4424,7 +4445,7 @@
           const ok = settledMonths.has(mNum);
           return `
             <div class="cp-month-tile" title="${mName} ${refYear}: ${ok ? 'Fixed cycles recorded' : 'No settled cycles yet'}">
-              <span class="text-[11px] font-semibold text-slate-600 dark:text-[#CBD5E1]">${mName}</span>
+              <span class="text-[11px] font-semibold text-[var(--text-secondary)]">${mName}</span>
               <span class="${ok ? 'cp-month-check' : 'cp-month-x'}">${ok ? '✓' : '×'}</span>
             </div>`;
         })
@@ -4435,13 +4456,13 @@
           <div class="flex items-start justify-between gap-2">
             <div>
               <div class="text-sm font-semibold tracking-tight">Payments on Time</div>
-              <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-0.5">Active bills &amp; auto-pays settled on time in ${esc(curYm)}</div>
+              <div class="text-[11px] text-[var(--text-muted)] mt-0.5">Active bills &amp; auto-pays settled on time in ${esc(curYm)}</div>
             </div>
-            ${(billsSum.overdue_count || 0) > 0 ? `<span class="px-2 py-0.5 rounded-full bg-rose-500/15 border border-rose-500/35 text-[10px] font-bold text-rose-600 dark:text-[#FB7185]">${billsSum.overdue_count} Due</span>` : `<span class="w-7 h-7 rounded-full glass-subcard flex items-center justify-center text-xs">✓</span>`}
+            ${(billsSum.overdue_count || 0) > 0 ? `<span class="px-2 py-0.5 rounded-full bg-[var(--neg-soft)] border border-[var(--neg-border)] text-[10px] font-bold text-[var(--neg-text)]">${billsSum.overdue_count} Due</span>` : `<span class="w-7 h-7 rounded-full glass-subcard flex items-center justify-center text-xs">✓</span>`}
           </div>
           <div class="flex items-end justify-between gap-3">
             <div class="tabular-nums leading-none">
-              <span class="text-3xl font-bold tracking-tight">${settledCycleItems}</span><span class="text-lg font-semibold text-slate-400 dark:text-[#94A3B8]">/${totalCycleItems}</span>
+              <span class="text-3xl font-bold tracking-tight">${settledCycleItems}</span><span class="text-lg font-semibold text-[var(--text-muted)]">/${totalCycleItems}</span>
             </div>
             <div class="grid grid-cols-6 gap-1.5">${dotsHtml}</div>
           </div>
@@ -4451,7 +4472,7 @@
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
               <div class="text-sm font-semibold tracking-tight">${refYear} Cycle Activity Timeline</div>
-              <div class="text-[11px] text-slate-500 dark:text-[#94A3B8]">Monthly checkmark record across bill payments, auto-pays &amp; recurring credits</div>
+              <div class="text-[11px] text-[var(--text-muted)]">Monthly checkmark record across bill payments, auto-pays &amp; recurring credits</div>
             </div>
             <span class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full glass-subcard tabular-nums">${settledMonths.size}/12 Active Months</span>
           </div>
@@ -4507,7 +4528,7 @@
       const act = btn.dataset.billsHistFilter === filter;
       btn.className = act
         ? 'bills-hist-filter-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold glass-pill-active transition'
-        : 'bills-hist-filter-btn px-2.5 py-1 rounded-lg text-[11px] font-medium text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] transition';
+        : 'bills-hist-filter-btn px-2.5 py-1 rounded-lg text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition';
     });
 
     const combined = [...billPays, ...apExecs, ...riExecs]
@@ -4521,31 +4542,31 @@
     const tbody = $('#bills-unified-hist-tbody');
     if (!tbody) return;
     if (combined.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="7" class="px-4 py-8 text-center text-xs text-slate-400 dark:text-[#94A3B8]">No fixed-flow payments, auto-pay executions, or recurring income credits match this filter yet.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="7" class="px-4 py-8 text-center text-xs text-[var(--text-muted)]">No fixed-flow payments, auto-pay executions, or recurring income credits match this filter yet.</td></tr>`;
       return;
     }
 
     const kindBadgeCls = {
-      bill: 'bg-amber-500/15 border border-amber-500/30 text-amber-800 dark:text-amber-300',
-      autopay: 'bg-sky-500/15 border border-sky-500/30 text-sky-700 dark:text-[#38BDF8]',
-      income: 'bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 dark:text-[#34D399]',
+      bill: 'bg-[var(--warn-soft)] border border-[var(--warn-border)] text-[var(--warn-text)]',
+      autopay: 'bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[var(--accent)]',
+      income: 'bg-[var(--pos-soft)] border border-[var(--pos-border)] text-[var(--pos-text)]',
     };
 
     tbody.innerHTML = combined
       .map((item) => {
         const amtHtml = item.isIncome
-          ? moneySpan(item.amount, 'text-emerald-600 dark:text-[#34D399]', true)
-          : moneySpan(-item.amount, 'text-rose-600 dark:text-[#FB7185]', true);
+          ? moneySpan(item.amount, 'text-[var(--pos-text)]', true)
+          : moneySpan(-item.amount, 'text-[var(--neg-text)]', true);
         return `
           <tr ${item.txId ? `data-undo-key="tx:${item.txId}"` : ''} class="glass-table-row">
             <td class="px-5 py-2.5 whitespace-nowrap font-mono text-xs tabular-nums">${esc(item.when)}</td>
             <td class="px-3 py-2.5 font-semibold">${esc(item.name)}</td>
             <td class="px-3 py-2.5"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${kindBadgeCls[item.kind]}">${esc(item.kindLabel)}</span></td>
             <td class="px-3 py-2.5 text-xs"><span class="px-2 py-0.5 rounded-full glass-subcard font-mono">${esc(item.cycle)}</span></td>
-            <td class="px-3 py-2.5 text-xs text-slate-500 dark:text-[#94A3B8]">${esc(item.account)}</td>
+            <td class="px-3 py-2.5 text-xs text-[var(--text-muted)]">${esc(item.account)}</td>
             <td class="px-3 py-2.5 text-right font-bold tabular-nums">${amtHtml}</td>
             <td class="px-5 py-2.5 text-right">
-              ${item.txId ? holdBtnHtml({ label: 'Delete', holdLabel: 'Hold...', cls: 'px-2 py-1 rounded-lg glass-btn-rose text-[11px] font-semibold', minWidthCls: 'min-w-[58px]', attrs: `data-delete-tx="${item.txId}"` }) : '<span class="text-[11px] text-slate-400">—</span>'}
+              ${item.txId ? holdBtnHtml({ label: 'Delete', holdLabel: 'Hold...', cls: 'px-2 py-1 rounded-lg glass-btn-rose text-[11px] font-semibold', minWidthCls: 'min-w-[58px]', attrs: `data-delete-tx="${item.txId}"` }) : '<span class="text-[11px] text-[var(--text-muted)]">—</span>'}
             </td>
           </tr>`;
       })
@@ -4564,7 +4585,7 @@
       grid.innerHTML = `
         <div class="md:col-span-2 lg:col-span-3 glass-card p-8 text-center space-y-3">
           <div class="text-sm font-semibold">No Recurring Monthly Bills Added Yet</div>
-          <p class="text-xs text-slate-500 dark:text-[#94A3B8] max-w-md mx-auto">
+          <p class="text-xs text-[var(--text-muted)] max-w-md mx-auto">
             Add Rent, Wi-Fi, Electricity, Gym, or Subscriptions with generation and payable-by days. Due and overdue bills appear automatically on your Dashboard.
           </p>
           <button type="button" id="bills-empty-new-btn" class="px-4 py-2 rounded-xl glass-btn-primary text-xs font-semibold">
@@ -4574,11 +4595,11 @@
       $('#bills-empty-new-btn')?.addEventListener('click', () => openBillModal(null));
     } else {
       const badgeStyles = {
-        overdue: 'bg-rose-500/20 border border-rose-400/40 text-rose-700 dark:text-[#F43F5E]',
-        due: 'bg-amber-500/20 border border-amber-400/40 text-amber-800 dark:text-amber-300',
+        overdue: 'bg-[var(--neg-soft)] border border-[var(--neg-border)] text-[var(--neg-text)]',
+        due: 'bg-[var(--warn-soft)] border border-[var(--warn-border)] text-[var(--warn-text)]',
         upcoming: 'glass-pill-active',
-        paid: 'bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 dark:text-[#10B981]',
-        paused: 'bg-slate-500/15 border border-slate-400/30 text-slate-600 dark:text-[#94A3B8]',
+        paid: 'bg-[var(--pos-soft)] border border-[var(--pos-border)] text-[var(--pos-text)]',
+        paused: 'bg-[var(--bg-well)] border border-[var(--border-strong)] text-[var(--text-muted)]',
       };
       const visibleBills = bills.filter((b) => {
         if (undoQueue.isPendingKey(`bill:${b.id}`)) return false;
@@ -4591,11 +4612,11 @@
           const bCls = badgeStyles[b.status] || badgeStyles.upcoming;
           const borderAccent =
             b.status === 'overdue'
-              ? 'border border-rose-500/35 bg-rose-500/[0.05]'
+              ? 'border border-[var(--neg-border)] bg-[var(--neg-soft)]'
               : b.status === 'due'
-              ? 'border border-amber-500/35 bg-amber-500/[0.05]'
+              ? 'border border-[var(--warn-border)] bg-[var(--warn-soft)]'
               : b.status === 'paid'
-              ? 'border border-emerald-500/28 bg-emerald-500/[0.04]'
+              ? 'border border-[var(--pos-border)] bg-[var(--pos-soft)]'
               : '';
           const canPayNow = !b.is_paused && !b.is_paid_cycle;
           const payBtnCls = b.status === 'overdue' ? 'glass-btn-rose' : b.status === 'due' ? 'glass-btn-emerald' : 'glass-btn-primary';
@@ -4606,40 +4627,40 @@
                 <div class="flex items-start justify-between gap-2">
                   <div class="min-w-0">
                     <h4 class="text-sm sm:text-base font-bold truncate">${esc(b.name)}</h4>
-                    <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-0.5">${esc(b.category_name)}${b.default_wallet_name ? ` • ${esc(b.default_wallet_name)}` : ''}</div>
+                    <div class="text-[11px] text-[var(--text-muted)] mt-0.5">${esc(b.category_name)}${b.default_wallet_name ? ` • ${esc(b.default_wallet_name)}` : ''}</div>
                   </div>
                   <span class="px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${bCls}">${esc(b.status_badge)}</span>
                 </div>
 
                 <div class="flex items-baseline justify-between gap-2">
                   <div class="text-lg sm:text-xl font-bold">${moneySpan(b.amount)}</div>
-                  <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] tabular-nums">Every ${esc(ordinalDay(b.gen_day))} → ${esc(ordinalDay(b.due_day))}${b.due_next_month ? ' (Next Month)' : ''}</div>
+                  <div class="text-[11px] text-[var(--text-muted)] tabular-nums">Every ${esc(ordinalDay(b.gen_day))} → ${esc(ordinalDay(b.due_day))}${b.due_next_month ? ' (Next Month)' : ''}</div>
                 </div>
 
                 <div class="glass-subcard p-2.5 rounded-xl text-xs">
-                  <div class="font-medium ${b.status === 'overdue' ? 'text-rose-600 dark:text-[#F43F5E]' : b.status === 'paid' ? 'text-emerald-600 dark:text-[#10B981]' : 'text-slate-700 dark:text-[#CBD5E1]'}">
+                  <div class="font-medium ${b.status === 'overdue' ? 'text-[var(--neg-text)]' : b.status === 'paid' ? 'text-[var(--pos-text)]' : 'text-[var(--text-secondary)]'}">
                     ${esc(b.status_text)}
                   </div>
-                  <div class="text-[10px] text-slate-400 dark:text-[#94A3B8] mt-0.5">
+                  <div class="text-[10px] text-[var(--text-muted)] mt-0.5">
                     Cycle ${esc(b.cycle_key)} • Gen ${esc(fmtShortDate(b.gen_date))} → Due ${esc(fmtShortDate(b.due_date))}
                   </div>
                 </div>
 
-                ${b.note ? `<p class="text-xs text-slate-500 dark:text-[#94A3B8] line-clamp-2">${esc(b.note)}</p>` : ''}
+                ${b.note ? `<p class="text-xs text-[var(--text-muted)] line-clamp-2">${esc(b.note)}</p>` : ''}
               </div>
 
-              <div class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-900/10 dark:border-white/[0.08]">
+              <div class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[var(--border-hairline-color)]">
                 ${
                   canPayNow
                     ? `<button type="button" data-bill-pay="${b.id}" class="flex-1 px-3 py-1.5 rounded-xl ${payBtnCls} text-[11px] font-semibold">${payBtnLabel}</button>`
-                    : `<span class="flex-1 px-3 py-1.5 rounded-xl glass-subcard text-center text-[11px] font-semibold text-slate-500 dark:text-[#94A3B8]">${b.is_paused ? 'Paused' : 'Paid ✓'}</span>`
+                    : `<span class="flex-1 px-3 py-1.5 rounded-xl glass-subcard text-center text-[11px] font-semibold text-[var(--text-muted)]">${b.is_paused ? 'Paused' : 'Paid ✓'}</span>`
                 }
                 <button type="button" data-bill-edit="${b.id}" class="px-2.5 py-1.5 rounded-xl glass-btn-ghost text-[11px] font-semibold">Edit</button>
                 <button type="button" data-bill-toggle-pause="${b.id}" class="px-2.5 py-1.5 rounded-xl glass-btn-ghost text-[11px] font-semibold">${b.is_paused ? 'Resume' : 'Pause'}</button>
                 ${holdBtnHtml({
                   label: 'Delete',
                   holdLabel: 'Hold...',
-                  cls: 'px-2.5 py-1.5 rounded-xl glass-btn-ghost text-rose-600 dark:text-[#F43F5E] text-[11px] font-semibold',
+                  cls: 'px-2.5 py-1.5 rounded-xl glass-btn-ghost text-[var(--neg-text)] text-[11px] font-semibold',
                   minWidthCls: 'min-w-[64px]',
                   attrs: `data-bill-delete="${b.id}"`,
                 })}
@@ -4653,7 +4674,7 @@
     $('#bills-payments-count').textContent = `${visiblePays.length} payment(s)`;
     const tbody = $('#bills-payments-tbody');
     if (visiblePays.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="6" class="px-4 py-6 text-center text-xs text-slate-400 dark:text-[#94A3B8]">No recurring bill payments recorded yet.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="6" class="px-4 py-6 text-center text-xs text-[var(--text-muted)]">No recurring bill payments recorded yet.</td></tr>`;
     } else {
       tbody.innerHTML = visiblePays
         .map(
@@ -4662,10 +4683,10 @@
             <td class="px-5 py-2.5 whitespace-nowrap">${esc(p.paid_date)}</td>
             <td class="px-3 py-2.5 font-semibold">${esc(p.bill_name)}</td>
             <td class="px-3 py-2.5 text-xs"><span class="px-2 py-0.5 rounded-full glass-subcard font-mono">${esc(p.cycle_key)}</span></td>
-            <td class="px-3 py-2.5 text-xs text-slate-500 dark:text-[#94A3B8]">${esc(p.wallet_name || '—')}</td>
-            <td class="px-3 py-2.5 text-right font-bold text-rose-600 dark:text-[#F43F5E]">${moneySpan(p.paid_amount)}</td>
+            <td class="px-3 py-2.5 text-xs text-[var(--text-muted)]">${esc(p.wallet_name || '—')}</td>
+            <td class="px-3 py-2.5 text-right font-bold text-[var(--neg-text)]">${moneySpan(p.paid_amount)}</td>
             <td class="px-5 py-2.5 text-right">
-              ${p.transaction_id ? holdBtnHtml({ label: 'Delete', holdLabel: 'Hold...', cls: 'px-2 py-1 rounded-lg glass-btn-rose text-[11px] font-semibold', minWidthCls: 'min-w-[58px]', attrs: `data-delete-tx="${p.transaction_id}"` }) : '<span class="text-[11px] text-slate-400">—</span>'}
+              ${p.transaction_id ? holdBtnHtml({ label: 'Delete', holdLabel: 'Hold...', cls: 'px-2 py-1 rounded-lg glass-btn-rose text-[11px] font-semibold', minWidthCls: 'min-w-[58px]', attrs: `data-delete-tx="${p.transaction_id}"` }) : '<span class="text-[11px] text-[var(--text-muted)]">—</span>'}
             </td>
           </tr>`
         )
@@ -4976,13 +4997,13 @@
 
     const grid = $('#rec-incomes-grid');
     if (!incomes.length) {
-      grid.innerHTML = `<div class="col-span-full glass-card p-6 text-center text-sm text-slate-400 dark:text-[#94A3B8]">No recurring income or investment redemption schedules yet. Click <span class="font-semibold text-emerald-500">+ Add Recurring Income</span> above to schedule Salary, SWP Redemptions or Dividends.</div>`;
+      grid.innerHTML = `<div class="col-span-full glass-card p-6 text-center text-sm text-[var(--text-muted)]">No recurring income or investment redemption schedules yet. Click <span class="font-semibold text-[var(--pos-text)]">+ Add Recurring Income</span> above to schedule Salary, SWP Redemptions or Dividends.</div>`;
     } else {
       const statusBadge = {
-        active: ['Active', 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/30'],
-        paused: ['Paused', 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30'],
-        completed: ['Completed', 'bg-sky-500/15 text-sky-700 dark:text-[#38BDF8] border border-sky-500/30'],
-        cancelled: ['Cancelled', 'bg-slate-500/15 text-slate-600 dark:text-slate-400 border border-slate-500/30'],
+        active: ['Active', 'bg-[var(--pos-soft)] text-[var(--pos-text)] border border-[var(--pos-border)]'],
+        paused: ['Paused', 'bg-[var(--warn-soft)] text-[var(--warn-text)] border border-[var(--warn-border)]'],
+        completed: ['Completed', 'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent-border)]'],
+        cancelled: ['Cancelled', 'bg-[var(--bg-well)] text-[var(--text-secondary)] dark:text-[var(--text-muted)] border border-[var(--border-strong)]'],
       };
       const typeLabelMap = {
         salary: 'Salary',
@@ -5007,24 +5028,24 @@
               <div class="flex items-start justify-between gap-2">
                 <div class="min-w-0">
                   <div class="text-sm font-bold truncate">${esc(ri.name)}</div>
-                  <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] truncate">${esc(typeLabelMap[ri.income_type] || ri.income_type)} • ${esc(ri.category_name)} → ${esc(ri.wallet_name)}</div>
+                  <div class="text-[11px] text-[var(--text-muted)] truncate">${esc(typeLabelMap[ri.income_type] || ri.income_type)} • ${esc(ri.category_name)} → ${esc(ri.wallet_name)}</div>
                 </div>
                 <span class="shrink-0 text-[10px] font-bold px-2.5 py-0.5 rounded-full ${sCls}">${sLabel}</span>
               </div>
               <div class="flex items-baseline justify-between gap-2">
-                <div class="text-xl font-bold">${moneySpan(ri.amount, 'text-emerald-600 dark:text-[#10B981]', true)}</div>
-                <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] tabular-nums">Every ${ordinalDay(ri.credit_day)} • ${esc(ri.credit_time)} IST</div>
+                <div class="text-xl font-bold">${moneySpan(ri.amount, 'text-[var(--pos-text)]', true)}</div>
+                <div class="text-[11px] text-[var(--text-muted)] tabular-nums">Every ${ordinalDay(ri.credit_day)} • ${esc(ri.credit_time)} IST</div>
               </div>
               <div class="glass-subcard p-2.5 rounded-xl text-[11px] space-y-0.5">
-                <div class="text-slate-600 dark:text-slate-300 font-medium">${ri.next_credit_label ? `Next credit: ${esc(ri.next_credit_label)}` : `Started ${esc(fmtShortDate(ri.start_date))}`}</div>
-                ${ri.next_adjustment_reason ? `<div class="text-[10px] font-semibold text-amber-600 dark:text-amber-300">${esc(ri.next_adjustment_reason)}</div>` : ''}
-                <div class="text-slate-400 dark:text-[#94A3B8] tabular-nums">${esc(durText)}${ri.end_date_preview ? ` • Ends ${esc(fmtShortDate(ri.end_date_preview))}` : ''}</div>
+                <div class="text-[var(--text-secondary)] font-medium">${ri.next_credit_label ? `Next credit: ${esc(ri.next_credit_label)}` : `Started ${esc(fmtShortDate(ri.start_date))}`}</div>
+                ${ri.next_adjustment_reason ? `<div class="text-[10px] font-semibold text-[var(--warn-text)]">${esc(ri.next_adjustment_reason)}</div>` : ''}
+                <div class="text-[var(--text-muted)] tabular-nums">${esc(durText)}${ri.end_date_preview ? ` • Ends ${esc(fmtShortDate(ri.end_date_preview))}` : ''}</div>
               </div>
-              ${ri.note ? `<div class="text-[11px] text-slate-400 dark:text-[#94A3B8] truncate">${esc(ri.note)}</div>` : ''}
+              ${ri.note ? `<div class="text-[11px] text-[var(--text-muted)] truncate">${esc(ri.note)}</div>` : ''}
               <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
                 <button type="button" data-ri-edit="${ri.id}" class="px-2.5 py-1 rounded-lg glass-btn-ghost text-[11px] font-semibold">Edit</button>
                 ${canControl ? `<button type="button" data-ri-toggle="${ri.id}" class="px-2.5 py-1 rounded-lg glass-btn-ghost text-[11px] font-semibold">${ri.status === 'paused' ? 'Resume' : 'Pause'}</button>` : ''}
-                ${canControl ? `<button type="button" data-ri-cancel="${ri.id}" class="px-2.5 py-1 rounded-lg glass-btn-ghost text-[11px] font-semibold text-amber-600 dark:text-amber-300">Cancel</button>` : ''}
+                ${canControl ? `<button type="button" data-ri-cancel="${ri.id}" class="px-2.5 py-1 rounded-lg glass-btn-ghost text-[11px] font-semibold text-[var(--warn-text)]">Cancel</button>` : ''}
                 ${holdBtnHtml({
                   label: 'Delete',
                   holdLabel: 'Hold...',
@@ -5042,19 +5063,19 @@
     $('#rec-income-exec-count').textContent = `${visibleRiExecs.length} credit(s)`;
     const tbody = $('#rec-income-exec-tbody');
     if (!visibleRiExecs.length) {
-      tbody.innerHTML = `<tr><td colspan="6" class="px-4 py-6 text-center text-xs text-slate-400 dark:text-[#94A3B8]">No recurring income credits executed yet.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="6" class="px-4 py-6 text-center text-xs text-[var(--text-muted)]">No recurring income credits executed yet.</td></tr>`;
     } else {
       tbody.innerHTML = visibleRiExecs
         .map(
           (ex) => `
-          <tr ${ex.transaction_id ? `data-undo-key="tx:${ex.transaction_id}"` : ''} class="border-b border-slate-900/5 dark:border-white/[0.06] hover:bg-white/[0.04]">
+          <tr ${ex.transaction_id ? `data-undo-key="tx:${ex.transaction_id}"` : ''} class="border-b border-[var(--border-hairline-color)] hover:bg-[var(--bg-row-hover)]">
             <td class="px-5 py-2.5 text-xs tabular-nums">${esc(ex.scheduled_at_ist)} IST</td>
             <td class="px-3 py-2.5 font-semibold">${esc(ex.income_name)}</td>
             <td class="px-3 py-2.5 text-xs tabular-nums">#${ex.cycle_index} (${esc(ex.cycle_key)})</td>
             <td class="px-3 py-2.5 text-xs">${esc(ex.wallet_name)}</td>
-            <td class="px-3 py-2.5 text-right font-bold tabular-nums">${moneySpan(ex.amount, 'text-emerald-600 dark:text-[#10B981]', true)}</td>
+            <td class="px-3 py-2.5 text-right font-bold tabular-nums">${moneySpan(ex.amount, 'text-[var(--pos-text)]', true)}</td>
             <td class="px-5 py-2.5 text-right">
-              ${ex.transaction_id ? holdBtnHtml({ label: 'Delete', holdLabel: 'Hold...', cls: 'px-2 py-1 rounded-lg glass-btn-rose text-[11px] font-semibold', minWidthCls: 'min-w-[58px]', attrs: `data-delete-tx="${ex.transaction_id}"` }) : '<span class="text-[11px] text-slate-400">—</span>'}
+              ${ex.transaction_id ? holdBtnHtml({ label: 'Delete', holdLabel: 'Hold...', cls: 'px-2 py-1 rounded-lg glass-btn-rose text-[11px] font-semibold', minWidthCls: 'min-w-[58px]', attrs: `data-delete-tx="${ex.transaction_id}"` }) : '<span class="text-[11px] text-[var(--text-muted)]">—</span>'}
             </td>
           </tr>`
         )
@@ -5319,17 +5340,17 @@
 
   function _anChartTheme() {
     const isDark = document.documentElement.classList.contains('dark');
-    const textColor = isDark ? '#94A3B8' : '#334155';
-    const gridColor = isDark ? 'rgba(255, 255, 255, 0.07)' : 'rgba(15, 23, 42, 0.08)';
+    const textColor = isDark ? 'rgba(241, 235, 221, 0.60)' : 'rgba(23, 37, 31, 0.66)';
+    const gridColor = isDark ? 'rgba(241, 235, 221, 0.06)' : 'rgba(23, 37, 31, 0.07)';
     return {
       isDark,
       textColor,
       gridColor,
       tooltip: {
-        backgroundColor: isDark ? 'rgba(15, 23, 42, 0.90)' : 'rgba(255, 255, 255, 0.95)',
-        titleColor: isDark ? '#F8FAFC' : '#0F172A',
-        bodyColor: isDark ? '#CBD5E1' : '#334155',
-        borderColor: isDark ? 'rgba(255, 255, 255, 0.22)' : 'rgba(15, 23, 42, 0.14)',
+        backgroundColor: isDark ? 'rgba(34, 52, 43, 0.96)' : 'rgba(255, 255, 255, 0.97)',
+        titleColor: isDark ? '#F1EBDD' : '#17251F',
+        bodyColor: isDark ? 'rgba(241, 235, 221, 0.78)' : 'rgba(23, 37, 31, 0.76)',
+        borderColor: isDark ? 'rgba(241, 235, 221, 0.14)' : 'rgba(23, 37, 31, 0.12)',
         borderWidth: 1,
         padding: 10,
         cornerRadius: 12,
@@ -5340,14 +5361,14 @@
 
   function _anDeltaBadge(delta, invertGood = false) {
     if (delta === null || delta === undefined || Number.isNaN(Number(delta))) {
-      return '<span class="text-[10px] text-slate-400 dark:text-[#94A3B8]">No prior period baseline</span>';
+      return '<span class="text-[10px] text-[var(--text-muted)]">No prior period baseline</span>';
     }
     const v = Number(delta);
     const sign = v > 0 ? '+' : '';
     const isGood = invertGood ? v <= 0 : v >= 0;
     const cls = isGood
-      ? 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border-emerald-500/30'
-      : 'bg-rose-500/15 text-rose-700 dark:text-[#F43F5E] border-rose-500/30';
+      ? 'bg-[var(--pos-soft)] text-[var(--pos-text)] border-[var(--pos-border)]'
+      : 'bg-[var(--neg-soft)] text-[var(--neg-text)] border-[var(--neg-border)]';
     return `<span class="inline-flex items-center px-1.5 py-0.5 rounded-full border text-[10px] font-bold tabular-nums ${cls}">${sign}${v.toFixed(1)}% vs prior</span>`;
   }
 
@@ -5884,7 +5905,7 @@
       const active = btn.dataset.anTimeframe === tf;
       btn.className = active
         ? 'an-tf-btn px-3 py-1.5 rounded-xl text-xs font-semibold glass-pill-active transition'
-        : 'an-tf-btn px-3 py-1.5 rounded-xl text-xs font-medium text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] border border-transparent transition';
+        : 'an-tf-btn px-3 py-1.5 rounded-xl text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] border border-transparent transition';
     });
     if (!opts.force && state.analyticsCache[tf] && Array.isArray(state.analyticsCache[tf]?.spending_rhythm?.by_this_week)) {
       state.analyticsData = _reconcileAnalyticsWithPeople(state.analyticsCache[tf], state.people);
@@ -5893,7 +5914,7 @@
     }
     const scEl = $('#analytics-spend-capacity');
     if (scEl && !state.analyticsData) {
-      scEl.innerHTML = '<div class="text-xs text-slate-400 dark:text-[#94A3B8] py-4 text-center">Loading Analytics &amp; Insights...</div>';
+      scEl.innerHTML = '<div class="text-xs text-[var(--text-muted)] py-4 text-center">Loading Analytics &amp; Insights...</div>';
     }
     try {
       let data;
@@ -5943,8 +5964,8 @@
         {
           label: 'Income (₹)',
           data: trend.map((m) => m.income),
-          backgroundColor: 'rgba(16, 185, 129, 0.72)',
-          borderColor: '#10B981',
+          backgroundColor: th.isDark ? 'rgba(16, 185, 129, 0.72)' : 'rgba(5, 150, 105, 0.76)',
+          borderColor: th.isDark ? '#10B981' : '#059669',
           borderWidth: 1,
           borderRadius: 6,
           order: 2,
@@ -5954,8 +5975,8 @@
               {
                 label: 'Scheduled Income (₹)',
                 data: trend.map((m) => Number(m.scheduled_income || 0)),
-                backgroundColor: 'rgba(56, 189, 248, 0.35)',
-                borderColor: '#38BDF8',
+                backgroundColor: th.isDark ? 'rgba(214, 201, 154, 0.36)' : 'rgba(166, 160, 120, 0.42)',
+                borderColor: th.isDark ? '#D6C99A' : '#A6A078',
                 borderWidth: 1,
                 borderRadius: 6,
                 order: 2,
@@ -5965,8 +5986,8 @@
         {
           label: 'Expenses (₹)',
           data: trend.map((m) => m.expense),
-          backgroundColor: 'rgba(244, 63, 94, 0.72)',
-          borderColor: '#F43F5E',
+          backgroundColor: th.isDark ? 'rgba(244, 63, 94, 0.72)' : 'rgba(225, 29, 72, 0.76)',
+          borderColor: th.isDark ? '#F43F5E' : '#E11D48',
           borderWidth: 1,
           borderRadius: 6,
           order: 2,
@@ -5975,11 +5996,11 @@
           type: 'line',
           label: 'Net Cash Flow (₹)',
           data: trend.map((m) => m.net_cash_flow),
-          borderColor: '#38BDF8',
-          backgroundColor: 'rgba(56, 189, 248, 0.18)',
+          borderColor: th.isDark ? '#D6C99A' : '#17251F',
+          backgroundColor: th.isDark ? 'rgba(214, 201, 154, 0.16)' : 'rgba(23, 37, 31, 0.12)',
           borderWidth: 2.2,
           pointRadius: 3.5,
-          pointBackgroundColor: '#38BDF8',
+          pointBackgroundColor: th.isDark ? '#D6C99A' : '#17251F',
           tension: 0.3,
           order: 1,
         },
@@ -6057,9 +6078,15 @@
               label: 'Spend (₹)',
               data: rhythmArr.map((x) => x.amount),
               backgroundColor: rhythmArr.map((x) =>
-                x.amount > 0 && x.amount === maxR ? 'rgba(244, 63, 94, 0.85)' : 'rgba(56, 189, 248, 0.68)'
+                x.amount > 0 && x.amount === maxR
+                  ? (th.isDark ? 'rgba(244, 63, 94, 0.80)' : 'rgba(225, 29, 72, 0.82)')
+                  : (th.isDark ? 'rgba(214, 201, 154, 0.65)' : 'rgba(52, 75, 58, 0.74)')
               ),
-              borderColor: rhythmArr.map((x) => (x.amount > 0 && x.amount === maxR ? '#F43F5E' : '#38BDF8')),
+              borderColor: rhythmArr.map((x) =>
+                x.amount > 0 && x.amount === maxR
+                  ? (th.isDark ? '#F43F5E' : '#E11D48')
+                  : (th.isDark ? '#D6C99A' : '#344B3A')
+              ),
               borderWidth: 1,
               borderRadius: 6,
             },
@@ -6122,7 +6149,16 @@
     } else {
       catCanvas.classList.remove('hidden');
       catEmpty.classList.add('hidden');
-      const palette = ['#38BDF8', '#10B981', '#F43F5E', '#CBD5E1', '#F59E0B', '#A78BFA', '#2DD4BF', '#FB7185'];
+      const palette = [
+        th.isDark ? '#D6C99A' : '#344B3A',
+        th.isDark ? '#10B981' : '#059669',
+        th.isDark ? '#F43F5E' : '#E11D48',
+        '#A6A078',
+        '#65745A',
+        th.isDark ? '#F1EBDD' : '#17251F',
+        '#8C7A5B',
+        '#4E6B58',
+      ];
       state.charts.anCatDonut = new Chart(catCanvas, {
         type: 'doughnut',
         data: {
@@ -6131,7 +6167,7 @@
             {
               data: cats.map((c) => c.amount),
               backgroundColor: cats.map((_, idx) => palette[idx % palette.length]),
-              borderColor: th.isDark ? 'rgba(8, 11, 16, 0.7)' : 'rgba(255, 255, 255, 0.85)',
+              borderColor: th.isDark ? '#17251F' : '#FFFDF9',
               borderWidth: 2,
             },
           ],
@@ -6167,7 +6203,12 @@
     } else {
       wCanvas.classList.remove('hidden');
       wEmpty.classList.add('hidden');
-      const wColors = { 'Bank & Cash': '#38BDF8', Silver: '#CBD5E1', 'MF & Stocks': '#10B981', 'Friend Receivables': '#F59E0B' };
+      const wColors = {
+        'Bank & Cash': th.isDark ? '#D6C99A' : '#344B3A',
+        Silver: '#A6A078',
+        'MF & Stocks': th.isDark ? '#10B981' : '#059669',
+        'Friend Receivables': '#65745A',
+      };
       state.charts.anWealth = new Chart(wCanvas, {
         type: 'doughnut',
         data: {
@@ -6175,8 +6216,8 @@
           datasets: [
             {
               data: wealth.map((w) => w.value),
-              backgroundColor: wealth.map((w, idx) => wColors[w.label] || ['#38BDF8', '#CBD5E1', '#10B981', '#F43F5E'][idx % 4]),
-              borderColor: th.isDark ? 'rgba(8, 11, 16, 0.7)' : 'rgba(255, 255, 255, 0.85)',
+              backgroundColor: wealth.map((w, idx) => wColors[w.label] || [th.isDark ? '#D6C99A' : '#344B3A', '#A6A078', th.isDark ? '#10B981' : '#059669', th.isDark ? '#F43F5E' : '#E11D48'][idx % 4]),
+              borderColor: th.isDark ? '#17251F' : '#FFFDF9',
               borderWidth: 2,
             },
           ],
@@ -6270,10 +6311,10 @@
       : 100;
 
     const c1BadgeHtml = c1Status === 'covered_by_cash'
-      ? `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/30">Covered by Cash</span>`
+      ? `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--pos-soft)] text-[var(--pos-text)] border border-[var(--pos-border)]">Covered by Cash</span>`
       : c1Status === 'collect_confirmed'
-        ? `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-sky-500/15 text-sky-700 dark:text-[#38BDF8] border border-sky-500/30 tabular-nums">Collect ${fmtINR(c1CashShort)} (Confirmed)</span>`
-        : `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-rose-500/15 text-rose-600 dark:text-[#F43F5E] border border-rose-500/30 tabular-nums">Uncovered Deficit &middot; ${c1CovPct.toFixed(0)}%</span>`;
+        ? `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent-border)] tabular-nums">Collect ${fmtINR(c1CashShort)} (Confirmed)</span>`
+        : `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--neg-soft)] text-[var(--neg-text)] border border-[var(--neg-border)] tabular-nums">Uncovered Deficit &middot; ${c1CovPct.toFixed(0)}%</span>`;
 
     const c1HeroLabel = c1Status === 'covered_by_cash'
       ? 'Current Safe-to-Spend (Cash + Confirmed)'
@@ -6282,38 +6323,38 @@
         : 'Uncovered Deficit (After Confirmed)';
     const c1HeroVal = c1IsUncovered ? -c1Uncov : c1.safe_to_spend;
     const c1HeroCls = c1IsUncovered
-      ? 'text-rose-600 dark:text-[#F43F5E]'
+      ? 'text-[var(--neg-text)]'
       : c1Status === 'collect_confirmed'
-        ? 'text-sky-600 dark:text-[#38BDF8]'
-        : 'text-emerald-700 dark:text-[#10B981]';
-    const c1BarCls = c1IsUncovered ? 'bg-[#F43F5E]' : (c1Status === 'collect_confirmed' ? 'bg-[#38BDF8]' : 'bg-[#10B981]');
+        ? 'text-[var(--accent)]'
+        : 'text-[var(--pos-text)]';
+    const c1BarCls = c1IsUncovered ? 'bg-[var(--neg)]' : (c1Status === 'collect_confirmed' ? 'bg-[var(--accent)]' : 'bg-[var(--pos)]');
 
     const c1CalloutHtml = c1Status === 'collect_confirmed' && c1HasCashShortfall
-      ? `<div class="text-[11px] font-medium text-sky-700 dark:text-[#38BDF8] bg-sky-500/10 border border-sky-500/25 rounded-xl px-3 py-2">
+      ? `<div class="text-[11px] font-medium text-[var(--accent)] bg-[var(--accent-soft)] border border-[var(--accent-border)] rounded-xl px-3 py-2">
            Shortfall of ${moneySpan(c1CashShort)} in bank cash — collect ${moneySpan(c1CashShort)} from Confirmed (Green) friends/family to clear billed dues without touching reserves.
          </div>`
       : c1IsUncovered
-        ? `<div class="text-[11px] font-medium text-rose-600 dark:text-[#F43F5E] bg-rose-500/10 border border-rose-500/25 rounded-xl px-3 py-2">
+        ? `<div class="text-[11px] font-medium text-[var(--neg-text)] bg-[var(--neg-soft)] border border-[var(--neg-border)] rounded-xl px-3 py-2">
              Uncovered deficit of ${moneySpan(c1Uncov)} after Liquid Cash${c1.confirmed_receivables > 0 ? ` + ${moneySpan(c1.confirmed_receivables)} Confirmed (Green)` : ''} — cover ${moneySpan(c1Uncov)} from next salary or expense cuts (never Reserves).
            </div>`
         : '';
 
     const advBadgeCls = {
-      emerald: 'text-emerald-700 dark:text-[#10B981]',
-      cyan: 'text-sky-700 dark:text-[#38BDF8]',
-      amber: 'text-amber-700 dark:text-amber-300',
-      rose: 'text-rose-600 dark:text-[#F43F5E]',
+      emerald: 'text-[var(--pos-text)]',
+      cyan: 'text-[var(--accent)]',
+      amber: 'text-[var(--warn-text)]',
+      rose: 'text-[var(--neg-text)]',
     };
 
     $('#analytics-spend-capacity').innerHTML = `
       <div class="space-y-5">
         <!-- Waterfall Card Header -->
-        <div class="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-slate-900/[0.08] dark:border-white/[0.08]">
+        <div class="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-[var(--border-hairline-color)]">
           <div class="flex flex-wrap items-center gap-2.5">
             <h4 class="text-base font-semibold tracking-tight">Two-Cycle Cash Flow Waterfall</h4>
-            <span class="text-[11px] px-2.5 py-0.5 rounded-full glass-subcard text-slate-600 dark:text-[#94A3B8] tabular-nums">As of ${esc(d.as_of_date)} (IST)</span>
+            <span class="text-[11px] px-2.5 py-0.5 rounded-full glass-subcard text-[var(--text-muted)] tabular-nums">As of ${esc(d.as_of_date)} (IST)</span>
           </div>
-          <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/10 border border-amber-500/30 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+          <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--warn-soft)] border border-[var(--warn-border)] text-[11px] font-semibold text-[var(--warn-text)]">
             <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>
             <span>Reserves Locked &amp; Excluded</span>
           </div>
@@ -6326,21 +6367,21 @@
             <div class="space-y-3">
               <div class="flex items-start justify-between gap-3">
                 <div>
-                  <div class="text-xs font-semibold text-slate-500 dark:text-[#94A3B8]">Due Now — Cycle 1</div>
-                  <div class="text-[11px] text-slate-400 dark:text-[#94A3B8]/80 mt-0.5">Liquid Cash + Confirmed (Green) before next salary</div>
+                  <div class="text-xs font-semibold text-[var(--text-muted)]">Due Now — Cycle 1</div>
+                  <div class="text-[11px] text-[var(--text-muted)] mt-0.5">Liquid Cash + Confirmed (Green) before next salary</div>
                 </div>
                 ${c1BadgeHtml}
               </div>
 
               <div class="flex items-baseline justify-between gap-3">
                 <div>
-                  <div class="text-[11px] font-medium text-slate-500 dark:text-[#94A3B8]">${c1HeroLabel}</div>
+                  <div class="text-[11px] font-medium text-[var(--text-muted)]">${c1HeroLabel}</div>
                   <div class="text-2xl sm:text-3xl font-bold tabular-nums mt-0.5">
                     ${moneySpan(c1HeroVal, c1HeroCls, true)}
                   </div>
                 </div>
                 <div class="text-right text-xs tabular-nums">
-                  <div class="text-slate-500 dark:text-[#94A3B8] text-[11px]">Burn Rate</div>
+                  <div class="text-[var(--text-muted)] text-[11px]">Burn Rate</div>
                   <div class="font-semibold mt-0.5">${moneySpan(sc.daily_burn_rate)}/day</div>
                 </div>
               </div>
@@ -6351,44 +6392,44 @@
                 <div class="cp-seg-pill cp-seg-amber"></div>
                 <div class="cp-seg-pill cp-seg-emerald"></div>
               </div>
-              <div class="flex items-center justify-between text-[10px] text-slate-400 dark:text-[#94A3B8] tabular-nums -mt-1">
+              <div class="flex items-center justify-between text-[10px] text-[var(--text-muted)] tabular-nums -mt-1">
                 <span>Shortfall (0%)</span>
                 <span>Partial (50%)</span>
                 <span>Covered (100%)</span>
               </div>
 
               <div class="space-y-2 pt-1 text-xs tabular-nums">
-                <div class="flex items-center justify-between py-1 border-b border-slate-900/[0.06] dark:border-white/[0.06]">
-                  <span class="text-slate-600 dark:text-[#CBD5E1]">Current Liquid Cash (Banks + Cash)</span>
-                  <span class="font-semibold text-sky-600 dark:text-[#38BDF8]">${moneySpan(c1.current_liquid_cash)}</span>
+                <div class="flex items-center justify-between py-1 border-b border-[var(--border-hairline-color)]">
+                  <span class="text-[var(--text-secondary)]">Current Liquid Cash (Banks + Cash)</span>
+                  <span class="font-semibold text-[var(--accent)]">${moneySpan(c1.current_liquid_cash)}</span>
                 </div>
                 <div class="flex items-center justify-between">
-                  <span class="text-emerald-700 dark:text-[#10B981]">Confirmed Receivables <span class="text-[10px] opacity-80">(Green &middot; Available on Ask)</span></span>
-                  <span class="font-semibold text-emerald-600 dark:text-[#10B981]">+${moneySpan(c1.confirmed_receivables)}</span>
+                  <span class="text-[var(--pos-text)]">Confirmed Receivables <span class="text-[10px] opacity-80">(Green &middot; Available on Ask)</span></span>
+                  <span class="font-semibold text-[var(--pos-text)]">+${moneySpan(c1.confirmed_receivables)}</span>
                 </div>
                 <div class="flex items-center justify-between">
-                  <span class="text-slate-500 dark:text-[#94A3B8]">Credit Card Billed Due</span>
-                  <span class="font-medium ${c1.cc_billed_due > 0 ? 'text-rose-600 dark:text-[#F43F5E]' : ''}">${c1.cc_billed_due > 0 ? `-${moneySpan(c1.cc_billed_due)}` : moneySpan(0)}</span>
+                  <span class="text-[var(--text-muted)]">Credit Card Billed Due</span>
+                  <span class="font-medium ${c1.cc_billed_due > 0 ? 'text-[var(--neg-text)]' : ''}">${c1.cc_billed_due > 0 ? `-${moneySpan(c1.cc_billed_due)}` : moneySpan(0)}</span>
                 </div>
                 <div class="flex items-center justify-between">
-                  <span class="text-slate-500 dark:text-[#94A3B8]">Current Due Recurring Bills</span>
-                  <span class="font-medium ${c1.current_due_bills > 0 ? 'text-amber-600 dark:text-amber-300' : ''}">${c1.current_due_bills > 0 ? `-${moneySpan(c1.current_due_bills)}` : moneySpan(0)}</span>
+                  <span class="text-[var(--text-muted)]">Current Due Recurring Bills</span>
+                  <span class="font-medium ${c1.current_due_bills > 0 ? 'text-[var(--warn-text)]' : ''}">${c1.current_due_bills > 0 ? `-${moneySpan(c1.current_due_bills)}` : moneySpan(0)}</span>
                 </div>
                 <div class="flex items-center justify-between">
-                  <span class="text-slate-500 dark:text-[#94A3B8]">Current-Cycle Payables <span class="text-[10px] text-emerald-600 dark:text-[#10B981]">(Green &middot; This Cycle)</span></span>
-                  <span class="font-medium ${c1.current_cycle_payables > 0 ? 'text-rose-600 dark:text-[#F43F5E]' : ''}">${c1.current_cycle_payables > 0 ? `-${moneySpan(c1.current_cycle_payables)}` : moneySpan(0)}</span>
+                  <span class="text-[var(--text-muted)]">Current-Cycle Payables <span class="text-[10px] text-[var(--pos-text)]">(Green &middot; This Cycle)</span></span>
+                  <span class="font-medium ${c1.current_cycle_payables > 0 ? 'text-[var(--neg-text)]' : ''}">${c1.current_cycle_payables > 0 ? `-${moneySpan(c1.current_cycle_payables)}` : moneySpan(0)}</span>
                 </div>
               </div>
             </div>
 
-            <div class="pt-3 border-t border-slate-900/[0.08] dark:border-white/[0.08] space-y-2 text-xs tabular-nums">
+            <div class="pt-3 border-t border-[var(--border-hairline-color)] space-y-2 text-xs tabular-nums">
               <div class="flex items-center justify-between">
-                <span class="text-slate-500 dark:text-[#94A3B8]">Potential Receivables <span class="text-[10px] text-rose-500/80 dark:text-[#F43F5E]/80">(Red &middot; Not counted in Cycle 1 coverage)</span></span>
-                <span class="font-medium text-rose-500/80 dark:text-[#F43F5E]/80">${moneySpan(c1.potential_receivables)}</span>
+                <span class="text-[var(--text-muted)]">Potential Receivables <span class="text-[10px] text-[var(--neg-text)]">(Red &middot; Not counted in Cycle 1 coverage)</span></span>
+                <span class="font-medium text-[var(--neg-text)]">${moneySpan(c1.potential_receivables)}</span>
               </div>
               <div class="flex items-center justify-between">
-                <span class="text-slate-500 dark:text-[#94A3B8]">Deferred Liabilities <span class="text-[10px] text-rose-500/80 dark:text-[#F43F5E]/80">(Red &middot; Payable later, excluded from Cycle 1 dues)</span></span>
-                <span class="font-medium text-rose-500/80 dark:text-[#F43F5E]/80">${moneySpan(c1.deferred_payables)}</span>
+                <span class="text-[var(--text-muted)]">Deferred Liabilities <span class="text-[10px] text-[var(--neg-text)]">(Red &middot; Payable later, excluded from Cycle 1 dues)</span></span>
+                <span class="font-medium text-[var(--neg-text)]">${moneySpan(c1.deferred_payables)}</span>
               </div>
               ${c1CalloutHtml}
             </div>
@@ -6399,92 +6440,92 @@
             <div class="space-y-3">
               <div class="flex items-start justify-between gap-3">
                 <div>
-                  <div class="text-xs font-semibold text-slate-500 dark:text-[#94A3B8]">Backed by Next Income — Cycle 2</div>
-                  <div class="text-[11px] text-slate-400 dark:text-[#94A3B8]/80 mt-0.5">Unbilled card &amp; next-cycle bills settled after current dues</div>
+                  <div class="text-xs font-semibold text-[var(--text-muted)]">Backed by Next Income — Cycle 2</div>
+                  <div class="text-[11px] text-[var(--text-muted)] mt-0.5">Unbilled card &amp; next-cycle bills settled after current dues</div>
                 </div>
-                <span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${c2Pos ? 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/30' : 'bg-rose-500/15 text-rose-600 dark:text-[#F43F5E] border border-rose-500/30'}">
+                <span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${c2Pos ? 'bg-[var(--pos-soft)] text-[var(--pos-text)] border border-[var(--pos-border)]' : 'bg-[var(--neg-soft)] text-[var(--neg-text)] border border-[var(--neg-border)]'}">
                   ${c2Pos ? 'Income Covered' : 'Tight Next Cycle'}
                 </span>
               </div>
 
               <div class="flex items-baseline justify-between gap-3">
                 <div>
-                  <div class="text-[11px] font-medium text-slate-500 dark:text-[#94A3B8]">Projected Post-Bill Balance</div>
+                  <div class="text-[11px] font-medium text-[var(--text-muted)]">Projected Post-Bill Balance</div>
                   <div class="text-2xl sm:text-3xl font-bold tabular-nums mt-0.5">
-                    ${moneySpan(c2.projected_balance, c2Pos ? 'text-emerald-700 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]', true)}
+                    ${moneySpan(c2.projected_balance, c2Pos ? 'text-[var(--pos-text)]' : 'text-[var(--neg-text)]', true)}
                   </div>
                 </div>
                 <div class="text-right text-xs tabular-nums">
-                  <div class="text-slate-500 dark:text-[#94A3B8] text-[11px]">Proj. Mo Spend</div>
+                  <div class="text-[var(--text-muted)] text-[11px]">Proj. Mo Spend</div>
                   <div class="font-semibold mt-0.5">${moneySpan(sc.projected_month_end_spend)}</div>
                 </div>
               </div>
 
-              <div class="w-full h-2 rounded-full bg-slate-900/10 dark:bg-white/10 overflow-hidden">
-                <div class="h-full rounded-full ${c2Pos ? 'bg-[#38BDF8]' : 'bg-[#F43F5E]'} transition-all duration-300" style="width:${c2CovPct}%"></div>
+              <div class="w-full h-2 rounded-full bg-[var(--bg-well)] overflow-hidden">
+                <div class="h-full rounded-full ${c2Pos ? 'bg-[var(--accent)]' : 'bg-[var(--neg)]'} transition-all duration-300" style="width:${c2CovPct}%"></div>
               </div>
 
               <div class="space-y-2 pt-1 text-xs tabular-nums">
-                <div class="flex items-center justify-between py-1 border-b border-slate-900/[0.06] dark:border-white/[0.06]">
-                  <span class="text-slate-600 dark:text-[#CBD5E1]">${Number(c2.carry_forward_deficit || 0) > 0 ? 'Carried Deficit from Cycle 1' : 'Carry-Forward from Cycle 1'}</span>
-                  <span class="font-semibold ${Number(c2.carry_forward_net || 0) < 0 ? 'text-rose-600 dark:text-[#F43F5E]' : 'text-emerald-600 dark:text-[#10B981]'}">${moneySpan(c2.carry_forward_net, '', true)}</span>
+                <div class="flex items-center justify-between py-1 border-b border-[var(--border-hairline-color)]">
+                  <span class="text-[var(--text-secondary)]">${Number(c2.carry_forward_deficit || 0) > 0 ? 'Carried Deficit from Cycle 1' : 'Carry-Forward from Cycle 1'}</span>
+                  <span class="font-semibold ${Number(c2.carry_forward_net || 0) < 0 ? 'text-[var(--neg-text)]' : 'text-[var(--pos-text)]'}">${moneySpan(c2.carry_forward_net, '', true)}</span>
                 </div>
                 <div class="flex items-center justify-between">
-                  <span class="text-slate-500 dark:text-[#94A3B8]">Upcoming Recurring Income</span>
-                  <span class="font-semibold text-emerald-600 dark:text-[#10B981]">+${moneySpan(c2.upcoming_recurring_income)}</span>
+                  <span class="text-[var(--text-muted)]">Upcoming Recurring Income</span>
+                  <span class="font-semibold text-[var(--pos-text)]">+${moneySpan(c2.upcoming_recurring_income)}</span>
                 </div>
                 <div class="flex items-center justify-between">
-                  <span class="text-slate-500 dark:text-[#94A3B8]">CC Unbilled Amount (Next Cycle)</span>
-                  <span class="font-medium ${c2.cc_unbilled_amount > 0 ? 'text-amber-600 dark:text-amber-300' : ''}">${c2.cc_unbilled_amount > 0 ? `-${moneySpan(c2.cc_unbilled_amount)}` : moneySpan(0)}</span>
+                  <span class="text-[var(--text-muted)]">CC Unbilled Amount (Next Cycle)</span>
+                  <span class="font-medium ${c2.cc_unbilled_amount > 0 ? 'text-[var(--warn-text)]' : ''}">${c2.cc_unbilled_amount > 0 ? `-${moneySpan(c2.cc_unbilled_amount)}` : moneySpan(0)}</span>
                 </div>
                 <div class="flex items-center justify-between">
-                  <span class="text-slate-500 dark:text-[#94A3B8]">Next-Cycle Recurring Bills</span>
-                  <span class="font-medium ${c2.next_cycle_bills > 0 ? 'text-amber-600 dark:text-amber-300' : ''}">${c2.next_cycle_bills > 0 ? `-${moneySpan(c2.next_cycle_bills)}` : moneySpan(0)}</span>
+                  <span class="text-[var(--text-muted)]">Next-Cycle Recurring Bills</span>
+                  <span class="font-medium ${c2.next_cycle_bills > 0 ? 'text-[var(--warn-text)]' : ''}">${c2.next_cycle_bills > 0 ? `-${moneySpan(c2.next_cycle_bills)}` : moneySpan(0)}</span>
                 </div>
               </div>
             </div>
 
-            <div class="pt-3 border-t border-slate-900/[0.08] dark:border-white/[0.08] flex items-center justify-between text-xs tabular-nums">
-              <span class="text-slate-500 dark:text-[#94A3B8]">Total Cycle 2 Commitments</span>
+            <div class="pt-3 border-t border-[var(--border-hairline-color)] flex items-center justify-between text-xs tabular-nums">
+              <span class="text-[var(--text-muted)]">Total Cycle 2 Commitments</span>
               <span class="font-semibold">${moneySpan(c2.total_commitments)}</span>
             </div>
           </div>
         </div>
 
         <!-- Bottom Footer Bar: Smart Spend Advisor -->
-        <div class="pt-4 border-t border-slate-900/[0.08] dark:border-white/[0.08] space-y-2.5">
+        <div class="pt-4 border-t border-[var(--border-hairline-color)] space-y-2.5">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <span class="text-xs font-semibold text-slate-700 dark:text-[#F8FAFC]">Smart Spend Advisor</span>
-            <span class="text-[11px] text-slate-500 dark:text-[#94A3B8]">Zero-based cash flow &middot; &lt;30% utilization &middot; Potential (Red) &amp; Reserves excluded</span>
+            <span class="text-xs font-semibold text-[var(--text-primary)]">Smart Spend Advisor</span>
+            <span class="text-[11px] text-[var(--text-muted)]">Zero-based cash flow &middot; &lt;30% utilization &middot; Potential (Red) &amp; Reserves excluded</span>
           </div>
           <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
             <div class="glass-subcard p-3.5 rounded-xl space-y-1.5">
-              <div class="flex items-center gap-1.5 text-[11px] font-semibold ${advBadgeCls[adv.pay_tone] || 'text-sky-600 dark:text-[#38BDF8]'}">
+              <div class="flex items-center gap-1.5 text-[11px] font-semibold ${advBadgeCls[adv.pay_tone] || 'text-[var(--accent)]'}">
                 <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"/></svg>
                 <span>${esc(adv.pay_label || 'Liquidity & Bill Routing')}</span>
               </div>
-              <p class="text-[11px] text-slate-600 dark:text-[#CBD5E1] leading-relaxed">${esc(adv.pay_text || '')}</p>
+              <p class="text-[11px] text-[var(--text-secondary)] leading-relaxed">${esc(adv.pay_text || '')}</p>
             </div>
             <div class="glass-subcard p-3.5 rounded-xl space-y-1.5">
-              <div class="flex items-center gap-1.5 text-[11px] font-semibold ${advBadgeCls[adv.util_tone] || 'text-amber-600 dark:text-amber-300'}">
+              <div class="flex items-center gap-1.5 text-[11px] font-semibold ${advBadgeCls[adv.util_tone] || 'text-[var(--warn-text)]'}">
                 <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
                 <span>${esc(adv.util_label || 'Credit Utilization (<30%)')}</span>
               </div>
-              <p class="text-[11px] text-slate-600 dark:text-[#CBD5E1] leading-relaxed">${esc(adv.util_text || '')}</p>
+              <p class="text-[11px] text-[var(--text-secondary)] leading-relaxed">${esc(adv.util_text || '')}</p>
             </div>
             <div class="glass-subcard p-3.5 rounded-xl space-y-1.5">
-              <div class="flex items-center gap-1.5 text-[11px] font-semibold ${advBadgeCls[adv.collect_tone] || 'text-sky-600 dark:text-[#38BDF8]'}">
+              <div class="flex items-center gap-1.5 text-[11px] font-semibold ${advBadgeCls[adv.collect_tone] || 'text-[var(--accent)]'}">
                 <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
                 <span>${esc(adv.collect_label || 'Receivable Playbook')}</span>
               </div>
-              <p class="text-[11px] text-slate-600 dark:text-[#CBD5E1] leading-relaxed">${esc(adv.collect_text || '')}</p>
+              <p class="text-[11px] text-[var(--text-secondary)] leading-relaxed">${esc(adv.collect_text || '')}</p>
             </div>
             <div class="glass-subcard p-3.5 rounded-xl space-y-1.5">
-              <div class="flex items-center gap-1.5 text-[11px] font-semibold ${advBadgeCls[adv.daily_tone] || 'text-sky-600 dark:text-[#38BDF8]'}">
+              <div class="flex items-center gap-1.5 text-[11px] font-semibold ${advBadgeCls[adv.daily_tone] || 'text-[var(--accent)]'}">
                 <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
                 <span>${esc(adv.daily_label || 'Income-Backed Daily Cap')}</span>
               </div>
-              <p class="text-[11px] text-slate-600 dark:text-[#CBD5E1] leading-relaxed">${esc(adv.daily_text || '')}</p>
+              <p class="text-[11px] text-[var(--text-secondary)] leading-relaxed">${esc(adv.daily_text || '')}</p>
             </div>
           </div>
         </div>
@@ -6494,44 +6535,44 @@
     // Module B: Core Financial KPI Strip (4 Equal-Height Cards)
     const k = d.kpis || {};
     const savRate = k.savings_rate_pct;
-    const savCls = savRate === null ? 'text-slate-400 dark:text-[#94A3B8]' : savRate >= 20 ? 'text-emerald-600 dark:text-[#10B981]' : savRate >= 0 ? 'text-sky-600 dark:text-[#38BDF8]' : 'text-rose-600 dark:text-[#F43F5E]';
+    const savCls = savRate === null ? 'text-[var(--text-muted)]' : savRate >= 20 ? 'text-[var(--pos-text)]' : savRate >= 0 ? 'text-[var(--accent)]' : 'text-[var(--neg-text)]';
     const util = Number(k.credit_utilization_pct || 0);
-    const utilCls = util < 30 ? 'text-emerald-600 dark:text-[#10B981]' : util <= 70 ? 'text-amber-600 dark:text-amber-400' : 'text-rose-600 dark:text-[#F43F5E]';
-    const utilBarCls = util < 30 ? 'bg-[#10B981]' : util <= 70 ? 'bg-amber-400' : 'bg-[#F43F5E]';
+    const utilCls = util < 30 ? 'text-[var(--pos-text)]' : util <= 70 ? 'text-[var(--warn-text)]' : 'text-[var(--neg-text)]';
+    const utilBarCls = util < 30 ? 'bg-[var(--pos)]' : util <= 70 ? 'bg-[var(--warn)]' : 'bg-[var(--neg)]';
     const utilBand = k.total_credit_limit > 0 ? (util < 30 ? 'Healthy (<30%)' : util <= 70 ? 'Moderate (30–70%)' : 'High (>70%)') : 'No credit limit set';
 
     $('#analytics-kpi-strip').innerHTML = `
       <div class="glass-card p-4 flex flex-col justify-between min-h-[118px]">
-        <div class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Total Net Worth</div>
-        <div class="text-xl font-bold tabular-nums">${moneySpan(k.true_net_worth, k.true_net_worth >= 0 ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]')}</div>
-        <div class="text-[11px] text-slate-400 dark:text-[#94A3B8]">Cash + Invest + Net Friends − Card</div>
+        <div class="text-xs font-medium text-[var(--text-muted)]">Total Net Worth</div>
+        <div class="text-xl font-bold tabular-nums">${moneySpan(k.true_net_worth, k.true_net_worth >= 0 ? 'text-[var(--pos-text)]' : 'text-[var(--neg-text)]')}</div>
+        <div class="text-[11px] text-[var(--text-muted)]">Cash + Invest + Net Friends − Card</div>
       </div>
       <div class="glass-card p-4 flex flex-col justify-between min-h-[118px]">
-        <div class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Net Savings Rate (${esc(d.timeframe_label)})</div>
+        <div class="text-xs font-medium text-[var(--text-muted)]">Net Savings Rate (${esc(d.timeframe_label)})</div>
         <div class="text-xl font-bold tabular-nums ${savCls}">${savRate === null ? '—' : `${savRate.toFixed(1)}%`}</div>
-        <div class="text-[11px] text-slate-400 dark:text-[#94A3B8] tabular-nums">
-          ${k.period_income > 0 ? `Net Saved: ${moneySpan(k.net_savings, k.net_savings >= 0 ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]', true)}` : 'No income recorded in period'}
+        <div class="text-[11px] text-[var(--text-muted)] tabular-nums">
+          ${k.period_income > 0 ? `Net Saved: ${moneySpan(k.net_savings, k.net_savings >= 0 ? 'text-[var(--pos-text)]' : 'text-[var(--neg-text)]', true)}` : 'No income recorded in period'}
         </div>
       </div>
       <div class="glass-card p-4 flex flex-col justify-between min-h-[118px]">
-        <div class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Income vs. Expenses</div>
+        <div class="text-xs font-medium text-[var(--text-muted)]">Income vs. Expenses</div>
         <div class="space-y-1 text-xs tabular-nums">
           <div class="flex items-center justify-between">
-            <span>In: ${moneySpan(k.period_income, 'font-bold text-emerald-600 dark:text-[#10B981]')}</span>
+            <span>In: ${moneySpan(k.period_income, 'font-bold text-[var(--pos-text)]')}</span>
             ${_anDeltaBadge(k.income_delta_pct, false)}
           </div>
           <div class="flex items-center justify-between">
-            <span>Out: ${moneySpan(k.period_expenses, 'font-bold text-rose-600 dark:text-[#F43F5E]')}</span>
+            <span>Out: ${moneySpan(k.period_expenses, 'font-bold text-[var(--neg-text)]')}</span>
             ${_anDeltaBadge(k.expense_delta_pct, true)}
           </div>
         </div>
-        <div class="text-[11px] text-sky-600 dark:text-[#38BDF8] tabular-nums">
+        <div class="text-[11px] text-[var(--accent)] tabular-nums">
           ${Number(k.expected_income_in_period || 0) > 0 ? `Scheduled: +${moneySpan(k.expected_income_in_period)} (Proj ${moneySpan(k.projected_period_income)})` : 'All scheduled income realized'}
         </div>
       </div>
       <div class="glass-card p-4 flex flex-col justify-between min-h-[126px]">
         <div class="flex items-center justify-between gap-2">
-          <span class="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">Credit Utilization</span>
+          <span class="text-xs font-medium text-[var(--text-muted)]">Credit Utilization</span>
           <span class="text-[10px] font-semibold ${utilCls}">${esc(utilBand)}</span>
         </div>
         <div class="space-y-1">
@@ -6543,7 +6584,7 @@
             <div class="cp-seg-pill cp-seg-rose"></div>
           </div>
         </div>
-        <div class="text-[11px] text-slate-400 dark:text-[#94A3B8] tabular-nums">
+        <div class="text-[11px] text-[var(--text-muted)] tabular-nums">
           ${moneySpan(k.credit_card_outstanding)} / ${moneySpan(k.total_credit_limit)}
         </div>
       </div>
@@ -6555,7 +6596,7 @@
       const active = btn.dataset.anSubtab === activeSub;
       btn.className = active
         ? 'an-subtab-btn px-3.5 py-2 rounded-xl text-xs font-semibold glass-pill-active transition'
-        : 'an-subtab-btn px-3.5 py-2 rounded-xl text-xs font-medium text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] transition';
+        : 'an-subtab-btn px-3.5 py-2 rounded-xl text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition';
     });
     $('#an-panel-overview')?.classList.toggle('hidden', activeSub !== 'overview');
     $('#an-panel-spending')?.classList.toggle('hidden', activeSub !== 'spending');
@@ -6563,18 +6604,18 @@
 
     // Module F: Smart Computed Insights Strip
     const toneBorder = {
-      emerald: 'border-emerald-400/35 bg-emerald-500/8',
-      cyan: 'border-sky-400/35 bg-sky-500/8',
-      rose: 'border-rose-400/35 bg-rose-500/8',
-      amber: 'border-amber-400/35 bg-amber-500/8',
-      neutral: 'border-white/10',
+      emerald: 'border-[var(--pos-border)] bg-[var(--pos-soft)]',
+      cyan: 'border-[var(--accent-border)] bg-[var(--accent-soft)]',
+      rose: 'border-[var(--neg-border)] bg-[var(--neg-soft)]',
+      amber: 'border-[var(--warn-border)] bg-[var(--warn-soft)]',
+      neutral: 'border-[var(--border-hairline-color)]',
     };
     $('#analytics-insights-strip').innerHTML = (d.insights || [])
       .map(
         (ins) => `
         <div class="glass-card p-3.5 ${toneBorder[ins.tone] || ''}">
           <div class="text-xs font-bold">${esc(ins.title)}</div>
-          <div class="text-xs text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">${esc(ins.text)}</div>
+          <div class="text-xs text-[var(--text-secondary)] mt-1 leading-relaxed">${esc(ins.text)}</div>
         </div>`
       )
       .join('');
@@ -6586,14 +6627,14 @@
       ? cats
           .map(
             (c) => `
-          <tr class="border-b border-slate-900/5 dark:border-white/[0.06] hover:bg-white/[0.04]">
-            <td class="py-1.5 pr-2 font-medium truncate max-w-[120px]">${esc(c.category)} <span class="text-[10px] text-slate-400">(${c.count})</span></td>
-            <td class="py-1.5 px-2 text-right tabular-nums text-slate-500 dark:text-[#94A3B8]">${c.share_pct.toFixed(1)}%</td>
+          <tr class="border-b border-[var(--border-hairline-color)] hover:bg-[var(--bg-row-hover)]">
+            <td class="py-1.5 pr-2 font-medium truncate max-w-[120px]">${esc(c.category)} <span class="text-[10px] text-[var(--text-muted)]">(${c.count})</span></td>
+            <td class="py-1.5 px-2 text-right tabular-nums text-[var(--text-muted)]">${c.share_pct.toFixed(1)}%</td>
             <td class="py-1.5 pl-2 text-right font-semibold tabular-nums">${moneySpan(c.amount)}</td>
           </tr>`
           )
           .join('')
-      : `<tr><td colspan="3" class="py-6 text-center text-slate-400 dark:text-[#94A3B8]">No categories in timeframe.</td></tr>`;
+      : `<tr><td colspan="3" class="py-6 text-center text-[var(--text-muted)]">No categories in timeframe.</td></tr>`;
 
     const topEx = d.top_expenses || [];
     $('#an-top-expenses').innerHTML = topEx.length
@@ -6603,43 +6644,43 @@
           <div class="glass-subcard p-2.5 rounded-xl flex items-center justify-between gap-2">
             <div class="min-w-0">
               <div class="flex items-center gap-1.5">
-                <span class="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-sky-500/15 text-sky-600 dark:text-[#38BDF8] tabular-nums">#${i + 1}</span>
+                <span class="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-[var(--accent-soft)] text-[var(--accent)] tabular-nums">#${i + 1}</span>
                 <span class="text-xs font-semibold truncate">${esc(tx.category)}</span>
-                ${tx.is_split ? '<span class="text-[9px] px-1.5 py-0.5 rounded-full bg-purple-500/15 text-purple-300">Split</span>' : ''}
-                ${tx.borrow_mode === 'liability_only' ? '<span class="text-[9px] px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300">Friend Paid</span>' : ''}
+                ${tx.is_split ? '<span class="text-[9px] px-1.5 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)]">Split</span>' : ''}
+                ${tx.borrow_mode === 'liability_only' ? '<span class="text-[9px] px-1.5 py-0.5 rounded-full bg-[var(--warn-soft)] text-[var(--warn-text)]">Friend Paid</span>' : ''}
               </div>
-              <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] truncate mt-0.5">
+              <div class="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
                 ${esc(fmtShortDate(tx.date))} • ${esc(tx.payer)}${tx.note ? ` • ${esc(tx.note)}` : ''}
               </div>
             </div>
-            <div class="text-xs font-bold shrink-0 tabular-nums">${moneySpan(tx.amount, 'text-rose-600 dark:text-[#F43F5E]')}</div>
+            <div class="text-xs font-bold shrink-0 tabular-nums">${moneySpan(tx.amount, 'text-[var(--neg-text)]')}</div>
           </div>`
           )
           .join('')
-      : '<div class="py-8 text-center text-xs text-slate-400 dark:text-[#94A3B8]">No expenses recorded in this timeframe.</div>';
+      : '<div class="py-8 text-center text-xs text-[var(--text-muted)]">No expenses recorded in this timeframe.</div>';
 
     // Module D: Portfolio Cost vs Current Value
     const pnlTotal = Number(k.total_investment_pnl || 0);
     const pnlSign = pnlTotal >= 0 ? '+' : '';
-    const invBadgeCls = pnlTotal >= 0 ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]';
+    const invBadgeCls = pnlTotal >= 0 ? 'text-[var(--pos-text)]' : 'text-[var(--neg-text)]';
     $('#an-inv-total-badge').innerHTML = `<span class="${invBadgeCls}">Total P&amp;L: ${moneySpan(pnlTotal, invBadgeCls, true)} (${pnlSign}${Number(k.total_investment_pnl_pct || 0).toFixed(1)}%)</span>`;
 
     const portRows = d.portfolio?.by_asset_type || [];
     $('#an-portfolio-summary').innerHTML = portRows
       .map((a) => {
         const upnl = Number(a.unrealized_pnl || 0);
-        const cls = upnl >= 0 ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]';
+        const cls = upnl >= 0 ? 'text-[var(--pos-text)]' : 'text-[var(--neg-text)]';
         const pSign = upnl >= 0 ? '+' : '';
         return `
           <div class="glass-subcard p-3 rounded-xl flex flex-wrap items-center justify-between gap-2">
             <div>
               <div class="text-xs font-bold">${esc(a.asset_type)}</div>
-              <div class="text-[11px] text-slate-500 dark:text-[#94A3B8]">${a.holdings_count} active holding(s)</div>
+              <div class="text-[11px] text-[var(--text-muted)]">${a.holdings_count} active holding(s)</div>
             </div>
             <div class="flex flex-wrap items-center gap-4 text-xs tabular-nums">
-              <div><span class="text-slate-500 dark:text-[#94A3B8] text-[10px] block">Invested</span><span class="font-semibold">${moneySpan(a.invested_cost)}</span></div>
-              <div><span class="text-slate-500 dark:text-[#94A3B8] text-[10px] block">Current</span><span class="font-bold">${moneySpan(a.current_value)}</span></div>
-              <div class="text-right"><span class="text-slate-500 dark:text-[#94A3B8] text-[10px] block">Return</span><span class="font-bold ${cls}">${moneySpan(upnl, cls, true)} (${pSign}${Number(a.unrealized_pnl_pct || 0).toFixed(1)}%)</span></div>
+              <div><span class="text-[var(--text-muted)] text-[10px] block">Invested</span><span class="font-semibold">${moneySpan(a.invested_cost)}</span></div>
+              <div><span class="text-[var(--text-muted)] text-[10px] block">Current</span><span class="font-bold">${moneySpan(a.current_value)}</span></div>
+              <div class="text-right"><span class="text-[var(--text-muted)] text-[10px] block">Return</span><span class="font-bold ${cls}">${moneySpan(upnl, cls, true)} (${pSign}${Number(a.unrealized_pnl_pct || 0).toFixed(1)}%)</span></div>
             </div>
           </div>`;
       })
@@ -6652,22 +6693,22 @@
       <div class="flex items-center justify-between gap-2">
         <div>
           <h4 class="text-sm font-bold">Friends &amp; Lending Net Exposure</h4>
-          <span class="text-[11px] text-slate-500 dark:text-[#94A3B8]">Includes splits, loans &amp; friend-paid bills</span>
+          <span class="text-[11px] text-[var(--text-muted)]">Includes splits, loans &amp; friend-paid bills</span>
         </div>
-        <button type="button" data-an-go="people" class="text-xs font-semibold text-sky-600 dark:text-[#38BDF8] hover:underline">Open People →</button>
+        <button type="button" data-an-go="people" class="text-xs font-semibold text-[var(--accent)] hover:underline">Open People →</button>
       </div>
       <div class="grid grid-cols-3 gap-2 text-xs">
         <div class="glass-subcard p-2.5 rounded-xl">
-          <div class="text-[10px] text-slate-500 dark:text-[#94A3B8]">Receivable (Owes Me)</div>
-          <div class="font-bold mt-0.5 tabular-nums">${moneySpan(fr.owed_to_me, 'text-emerald-600 dark:text-[#10B981]', true)}</div>
+          <div class="text-[10px] text-[var(--text-muted)]">Receivable (Owes Me)</div>
+          <div class="font-bold mt-0.5 tabular-nums">${moneySpan(fr.owed_to_me, 'text-[var(--pos-text)]', true)}</div>
         </div>
         <div class="glass-subcard p-2.5 rounded-xl">
-          <div class="text-[10px] text-slate-500 dark:text-[#94A3B8]">Payable (I Owe)</div>
-          <div class="font-bold mt-0.5 tabular-nums">${moneySpan(-Math.abs(fr.i_owe || 0), fr.i_owe > 0 ? 'text-rose-600 dark:text-[#F43F5E]' : '')}</div>
+          <div class="text-[10px] text-[var(--text-muted)]">Payable (I Owe)</div>
+          <div class="font-bold mt-0.5 tabular-nums">${moneySpan(-Math.abs(fr.i_owe || 0), fr.i_owe > 0 ? 'text-[var(--neg-text)]' : '')}</div>
         </div>
         <div class="glass-subcard p-2.5 rounded-xl">
-          <div class="text-[10px] text-slate-500 dark:text-[#94A3B8]">Net Position</div>
-          <div class="font-bold mt-0.5 tabular-nums">${moneySpan(fr.net_position, (fr.net_position || 0) >= 0 ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]', true)}</div>
+          <div class="text-[10px] text-[var(--text-muted)]">Net Position</div>
+          <div class="font-bold mt-0.5 tabular-nums">${moneySpan(fr.net_position, (fr.net_position || 0) >= 0 ? 'text-[var(--pos-text)]' : 'text-[var(--neg-text)]', true)}</div>
         </div>
       </div>
       <div class="space-y-1.5 max-h-44 overflow-y-auto">
@@ -6675,13 +6716,13 @@
           ? openFr
               .map(
                 (p) => `
-              <div class="flex items-center justify-between text-xs px-2.5 py-1.5 rounded-lg bg-slate-900/5 dark:bg-white/[0.03]">
+              <div class="flex items-center justify-between text-xs px-2.5 py-1.5 rounded-lg bg-[var(--bg-well)]">
                 <span class="font-medium truncate">${esc(p.name)}</span>
-                <span class="font-bold tabular-nums">${moneySpan(p.balance, p.balance >= 0 ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]', true)}</span>
+                <span class="font-bold tabular-nums">${moneySpan(p.balance, p.balance >= 0 ? 'text-[var(--pos-text)]' : 'text-[var(--neg-text)]', true)}</span>
               </div>`
               )
               .join('')
-          : '<div class="text-xs text-slate-400 dark:text-[#94A3B8] py-3 text-center">All friend balances settled (₹0.00).</div>'}
+          : '<div class="text-xs text-[var(--text-muted)] py-3 text-center">All friend balances settled (₹0.00).</div>'}
       </div>
     `;
 
@@ -6691,27 +6732,27 @@
       <div class="flex items-center justify-between gap-2">
         <div>
           <h4 class="text-sm font-bold">Savings &amp; Reserves Snapshot</h4>
-          <span class="inline-flex items-center gap-1 mt-1 text-[10px] font-semibold px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-400/30">Locked — Never Used for Debt</span>
+          <span class="inline-flex items-center gap-1 mt-1 text-[10px] font-semibold px-2.5 py-0.5 rounded-full bg-[var(--warn-soft)] text-[var(--warn-text)] border border-[var(--warn-border)]">Locked — Never Used for Debt</span>
         </div>
-        <button type="button" data-an-go="reserves" class="text-xs font-semibold text-sky-600 dark:text-[#38BDF8] hover:underline shrink-0">Open Reserves →</button>
+        <button type="button" data-an-go="reserves" class="text-xs font-semibold text-[var(--accent)] hover:underline shrink-0">Open Reserves →</button>
       </div>
       <div class="grid grid-cols-2 gap-2.5 text-xs pt-1">
         <div class="glass-subcard p-3 rounded-xl">
-          <div class="text-[10px] text-slate-500 dark:text-[#94A3B8]">Total Reserved Funds</div>
-          <div class="text-base font-bold mt-0.5 tabular-nums">${moneySpan(resv.total_reserved, 'text-sky-600 dark:text-[#38BDF8]')}</div>
-          <div class="text-[10px] text-slate-400 dark:text-[#94A3B8] mt-0.5">${resv.goal_count || 0} goal(s)</div>
+          <div class="text-[10px] text-[var(--text-muted)]">Total Reserved Funds</div>
+          <div class="text-base font-bold mt-0.5 tabular-nums">${moneySpan(resv.total_reserved, 'text-[var(--accent)]')}</div>
+          <div class="text-[10px] text-[var(--text-muted)] mt-0.5">${resv.goal_count || 0} goal(s)</div>
         </div>
         <div class="glass-subcard p-3 rounded-xl">
-          <div class="text-[10px] text-slate-500 dark:text-[#94A3B8]">Target Completion</div>
-          <div class="text-base font-bold mt-0.5 tabular-nums text-emerald-600 dark:text-[#10B981]">${resv.total_target > 0 ? `${resPct.toFixed(1)}%` : '—'}</div>
-          <div class="text-[10px] text-slate-400 dark:text-[#94A3B8] mt-0.5">Target: ${resv.total_target > 0 ? moneySpan(resv.total_target) : 'Not set'}</div>
+          <div class="text-[10px] text-[var(--text-muted)]">Target Completion</div>
+          <div class="text-base font-bold mt-0.5 tabular-nums text-[var(--pos-text)]">${resv.total_target > 0 ? `${resPct.toFixed(1)}%` : '—'}</div>
+          <div class="text-[10px] text-[var(--text-muted)] mt-0.5">Target: ${resv.total_target > 0 ? moneySpan(resv.total_target) : 'Not set'}</div>
         </div>
       </div>
       <div class="pt-1">
-        <div class="w-full h-2 rounded-full bg-slate-900/10 dark:bg-white/10 overflow-hidden">
-          <div class="h-full rounded-full bg-[#10B981]" style="width:${resPct}%"></div>
+        <div class="w-full h-2 rounded-full bg-[var(--bg-well)] overflow-hidden">
+          <div class="h-full rounded-full bg-[var(--pos)]" style="width:${resPct}%"></div>
         </div>
-        <p class="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-2">${esc(resv.excluded_note || 'Excluded from Net Worth & Spend Capacity.')}</p>
+        <p class="text-[11px] text-[var(--text-muted)] mt-2">${esc(resv.excluded_note || 'Excluded from Net Worth & Spend Capacity.')}</p>
       </div>
     `;
 
@@ -6720,7 +6761,7 @@
       const active = btn.dataset.anRhythm === state.analyticsRhythm;
       btn.className = active
         ? 'an-rhythm-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold glass-pill-active whitespace-nowrap transition'
-        : 'an-rhythm-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold text-slate-500 dark:text-[#94A3B8] whitespace-nowrap transition';
+        : 'an-rhythm-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold text-[var(--text-muted)] whitespace-nowrap transition';
     });
 
     Motion.ElasticTabs?.syncAll(false);
@@ -6890,16 +6931,16 @@
 
     const el = $('#history-list');
     if (!items.length) {
-      el.innerHTML = `<div class="glass-card p-8 text-center text-sm text-slate-400 dark:text-[#94A3B8]">No matching transactions found.</div>`;
+      el.innerHTML = `<div class="glass-card p-8 text-center text-sm text-[var(--text-muted)]">No matching transactions found.</div>`;
       return;
     }
 
     const badgeMap = {
-      expense: ['Expense', 'bg-rose-500/15 text-rose-700 dark:text-[#F43F5E] border border-rose-500/25'],
-      income: ['Income', 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/25'],
-      transfer: ['Transfer', 'bg-sky-500/15 text-sky-700 dark:text-[#38BDF8] border border-sky-500/25'],
-      invest_buy: ['Invest Buy', 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border border-cyan-500/25'],
-      invest_sell: ['Invest Sell', 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/25'],
+      expense: ['Expense', 'bg-[var(--neg-soft)] text-[var(--neg-text)] border border-[var(--neg-border)]'],
+      income: ['Income', 'bg-[var(--pos-soft)] text-[var(--pos-text)] border border-[var(--pos-border)]'],
+      transfer: ['Transfer', 'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent-border)]'],
+      invest_buy: ['Invest Buy', 'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent-border)]'],
+      invest_sell: ['Invest Sell', 'bg-[var(--warn-soft)] text-[var(--warn-text)] border border-[var(--warn-border)]'],
     };
 
     el.innerHTML = items
@@ -6908,27 +6949,27 @@
           const isDep = tx.entry_type === 'deposit';
           const badgeLbl = isDep ? 'Reserve Allocation' : 'Reserve Withdrawal';
           const badgeCls = isDep
-            ? 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/25'
-            : 'bg-rose-500/15 text-rose-700 dark:text-[#F43F5E] border border-rose-500/25';
+            ? 'bg-[var(--pos-soft)] text-[var(--pos-text)] border border-[var(--pos-border)]'
+            : 'bg-[var(--neg-soft)] text-[var(--neg-text)] border border-[var(--neg-border)]';
           const title = isDep
             ? `Allocated to ${tx.reserve_name}${tx.wallet_name ? ` (from ${tx.wallet_name})` : ''}`
             : `Withdrawn from ${tx.reserve_name}${tx.wallet_name ? ` (to ${tx.wallet_name})` : ''}`;
           const sourceBadge = tx.wallet_name
-            ? `<span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-sky-500/15 border border-sky-500/25 text-sky-700 dark:text-[#38BDF8]">${isDep ? `From ${esc(tx.wallet_name)}` : `To ${esc(tx.wallet_name)}`}</span>`
-            : `<span class="text-[10px] px-2 py-0.5 rounded-full bg-white/10 border border-white/15 text-slate-500 dark:text-[#94A3B8]">Excluded from Net Worth</span>`;
+            ? `<span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[var(--accent)]">${isDep ? `From ${esc(tx.wallet_name)}` : `To ${esc(tx.wallet_name)}`}</span>`
+            : `<span class="text-[10px] px-2 py-0.5 rounded-full bg-white/10 border border-[var(--border-strong)] text-[var(--text-muted)]">Excluded from Net Worth</span>`;
           return `
             <div data-undo-key="res_entry:${tx.id}" class="glass-card glass-card-interactive p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div class="min-w-0">
                 <div class="flex flex-wrap items-center gap-2">
                   <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${badgeCls}">${badgeLbl}</span>
                   ${sourceBadge}
-                  <span class="text-xs text-slate-400 dark:text-[#94A3B8]">${esc(tx.date)}</span>
+                  <span class="text-xs text-[var(--text-muted)]">${esc(tx.date)}</span>
                 </div>
                 <div class="text-sm font-semibold mt-1">${esc(title)}</div>
-                ${tx.note ? `<div class="text-xs text-slate-500 dark:text-[#94A3B8] mt-0.5">${esc(tx.note)}</div>` : ''}
+                ${tx.note ? `<div class="text-xs text-[var(--text-muted)] mt-0.5">${esc(tx.note)}</div>` : ''}
               </div>
               <div class="flex sm:flex-col items-center sm:items-end justify-between gap-2 shrink-0">
-                <div class="text-base font-bold ${isDep ? 'text-emerald-600 dark:text-[#10B981]' : 'text-rose-600 dark:text-[#F43F5E]'}">${moneySpan(tx.amount)}</div>
+                <div class="text-base font-bold ${isDep ? 'text-[var(--pos-text)]' : 'text-[var(--neg-text)]'}">${moneySpan(tx.amount)}</div>
                 <div class="flex items-center gap-1.5">
                   ${holdBtnHtml({
                     label: 'Delete',
@@ -6941,14 +6982,14 @@
               </div>
             </div>`;
         }
-        let [label, bCls] = badgeMap[tx.action_type] || [tx.action_type, 'bg-slate-500/15 text-slate-700 dark:text-[#94A3B8]'];
+        let [label, bCls] = badgeMap[tx.action_type] || [tx.action_type, 'bg-[var(--bg-well)] text-[var(--text-secondary)]'];
         let extraBadges = '';
         let title = '';
         if (tx.action_type === 'expense') {
           if (tx.borrow_mode === 'liability_only') {
             label = 'Borrow';
-            bCls = 'bg-purple-500/15 text-purple-800 dark:text-purple-300 border border-purple-500/25';
-            extraBadges += `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-800 dark:text-amber-300">Bill Paid by Friend • Liability Only</span>`;
+            bCls = 'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent-border)]';
+            extraBadges += `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--warn-soft)] border border-[var(--warn-border)] text-[var(--warn-text)]">Bill Paid by Friend • Liability Only</span>`;
             title = `${tx.paid_by_label} paid your bill (${tx.category_name}) • No bank credit`;
           } else {
             title = `${tx.category_name} • Paid by ${tx.paid_by_label}`;
@@ -6958,12 +6999,12 @@
         } else if (tx.action_type === 'transfer') {
           if (tx.category_name === 'Lend') {
             label = 'Lend';
-            bCls = 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/25';
+            bCls = 'bg-[var(--warn-soft)] text-[var(--warn-text)] border border-[var(--warn-border)]';
             title = `Lent to ${tx.to_name} via ${tx.from_name}`;
           } else if (tx.category_name === 'Borrow') {
             label = 'Borrow';
-            bCls = 'bg-purple-500/15 text-purple-800 dark:text-purple-300 border border-purple-500/25';
-            extraBadges += `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/25 text-emerald-700 dark:text-[#10B981]">Bank / Cash Credited</span>`;
+            bCls = 'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent-border)]';
+            extraBadges += `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--pos-soft)] border border-[var(--pos-border)] text-[var(--pos-text)]">Bank / Cash Credited</span>`;
             title = `Borrowed from ${tx.from_name} → ${tx.to_name}`;
           } else {
             title = `${tx.from_name} → ${tx.to_name}`;
@@ -6976,10 +7017,10 @@
 
         const splitPills = tx.is_split
           ? `<div class="flex flex-wrap gap-1 mt-1.5">
-              <span class="text-[10px] px-2 py-0.5 rounded-full bg-sky-500/15 border border-sky-500/25 text-sky-700 dark:text-[#38BDF8] font-semibold">My share: ₹${tx.my_share.toFixed(2)}</span>
+              <span class="text-[10px] px-2 py-0.5 rounded-full bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[var(--accent)] font-semibold">My share: ₹${tx.my_share.toFixed(2)}</span>
               ${tx.splits
                 .map(
-                  (s) => `<span class="text-[10px] px-2 py-0.5 rounded-full bg-slate-200/70 dark:bg-white/[0.06] border border-slate-300/60 dark:border-white/10 text-slate-700 dark:text-[#CBD5E1]">${esc(s.person_name)}: ₹${s.share_amount.toFixed(2)}</span>`
+                  (s) => `<span class="text-[10px] px-2 py-0.5 rounded-full bg-[var(--bg-well)] border border-[var(--border-hairline-color)] text-[var(--text-secondary)]">${esc(s.person_name)}: ₹${s.share_amount.toFixed(2)}</span>`
                 )
                 .join('')}
             </div>`
@@ -6991,11 +7032,11 @@
               <div class="flex flex-wrap items-center gap-2">
                 <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${bCls}">${label}</span>
                 ${extraBadges}
-                ${tx.is_split ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-violet-500/15 border border-violet-500/25 text-violet-700 dark:text-violet-300">Split</span>` : ''}
-                <span class="text-xs text-slate-400 dark:text-[#94A3B8]">${esc(tx.date)}</span>
+                ${tx.is_split ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[var(--accent)]">Split</span>` : ''}
+                <span class="text-xs text-[var(--text-muted)]">${esc(tx.date)}</span>
               </div>
               <div class="text-sm font-semibold mt-1">${esc(title)}</div>
-              ${tx.note ? `<div class="text-xs text-slate-500 dark:text-[#94A3B8] mt-0.5">${esc(tx.note)}</div>` : ''}
+              ${tx.note ? `<div class="text-xs text-[var(--text-muted)] mt-0.5">${esc(tx.note)}</div>` : ''}
               ${splitPills}
             </div>
             <div class="flex sm:flex-col items-center sm:items-end justify-between gap-2 shrink-0">
@@ -7144,21 +7185,21 @@
     if (storEl) {
       const modeCls =
         stor.mode === 'postgres' || stor.mode === 'vercel_blob'
-          ? 'text-emerald-600 dark:text-[#10B981]'
+          ? 'text-[var(--pos-text)]'
           : stor.mode === 'blob_suspended'
-          ? 'text-rose-600 dark:text-[#F43F5E]'
+          ? 'text-[var(--neg-text)]'
           : stor.mode === 'ephemeral_sqlite'
-          ? 'text-amber-600 dark:text-amber-300'
-          : 'text-sky-600 dark:text-[#38BDF8]';
+          ? 'text-[var(--warn-text)]'
+          : 'text-[var(--accent)]';
       const warnHtml =
         stor.mode === 'blob_suspended'
-          ? `<div class="mt-1.5 text-[11px] text-amber-700 dark:text-amber-300 leading-relaxed">
+          ? `<div class="mt-1.5 text-[11px] text-[var(--warn-text)] leading-relaxed">
               Your Vercel Blob store hit its monthly quota and is suspended on Vercel. Saves work locally in temporary storage until you unsuspend/replace the Blob store (or link PostgreSQL) in Vercel Storage.
             </div>`
           : '';
       storEl.innerHTML = `<div class="flex flex-wrap items-center justify-between gap-2">
         <span class="font-semibold ${modeCls}">${esc(stor.label || 'Local SQLite')}</span>
-        <span class="text-[11px] text-slate-500 dark:text-[#94A3B8]">${stor.persistent === '1' ? 'Persistent Database' : 'Temporary Storage'}</span>
+        <span class="text-[11px] text-[var(--text-muted)]">${stor.persistent === '1' ? 'Persistent Database' : 'Temporary Storage'}</span>
       </div>${warnHtml}`;
     }
 
@@ -7188,10 +7229,10 @@
               <div>
                 <div class="flex items-center gap-2">
                   <span class="text-xs sm:text-sm font-bold">${esc(w.name)}</span>
-                  <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-rose-500/15 border border-rose-500/25 text-rose-700 dark:text-[#F43F5E]">${typeLabel}</span>
-                  ${w.is_archived ? '<span class="text-[10px] text-amber-500 font-semibold">(Archived)</span>' : ''}
+                  <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[var(--neg-soft)] border border-[var(--neg-border)] text-[var(--neg-text)]">${typeLabel}</span>
+                  ${w.is_archived ? '<span class="text-[10px] text-[var(--warn-text)] font-semibold">(Archived)</span>' : ''}
                 </div>
-                <div class="text-[11px] text-sky-600 dark:text-[#38BDF8] mt-0.5 font-medium">${esc(remText)}</div>
+                <div class="text-[11px] text-[var(--accent)] mt-0.5 font-medium">${esc(remText)}</div>
               </div>
               <div class="flex items-center gap-2">
                 <button type="button" data-save-w-open="${w.id}" class="px-3 py-1.5 rounded-lg glass-btn-primary text-xs font-semibold">Save</button>
@@ -7203,46 +7244,46 @@
 
             <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
               <div class="glass-subcard px-2.5 py-1.5 rounded-lg">
-                <div class="text-slate-500 dark:text-[#94A3B8]">Total Limit</div>
+                <div class="text-[var(--text-muted)]">Total Limit</div>
                 <div class="font-bold tabular-nums">${totalLim > 0 ? fmtINR(totalLim) : 'Not set'}</div>
               </div>
               <div class="glass-subcard px-2.5 py-1.5 rounded-lg">
-                <div class="text-slate-500 dark:text-[#94A3B8]">Remaining Limit</div>
-                <div class="font-bold text-emerald-600 dark:text-[#10B981] tabular-nums">${remLim}</div>
+                <div class="text-[var(--text-muted)]">Remaining Limit</div>
+                <div class="font-bold text-[var(--pos-text)] tabular-nums">${remLim}</div>
               </div>
               <div class="glass-subcard px-2.5 py-1.5 rounded-lg">
-                <div class="text-slate-500 dark:text-[#94A3B8]">Billed Amount</div>
-                <div class="font-bold ${billedAmt > 0 ? 'text-rose-600 dark:text-[#F43F5E]' : ''} tabular-nums">${fmtINR(billedAmt)}</div>
+                <div class="text-[var(--text-muted)]">Billed Amount</div>
+                <div class="font-bold ${billedAmt > 0 ? 'text-[var(--neg-text)]' : ''} tabular-nums">${fmtINR(billedAmt)}</div>
               </div>
               <div class="glass-subcard px-2.5 py-1.5 rounded-lg">
-                <div class="text-slate-500 dark:text-[#94A3B8]">Unbilled Amount</div>
+                <div class="text-[var(--text-muted)]">Unbilled Amount</div>
                 <div class="font-bold tabular-nums">${fmtINR(unbilledAmt)}</div>
               </div>
             </div>
 
             <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-1">
               <div>
-                <label class="block text-[10px] text-slate-500 dark:text-[#94A3B8] mb-1">Total Limit (₹)</label>
+                <label class="block text-[10px] text-[var(--text-muted)] mb-1">Total Limit (₹)</label>
                 <input type="number" step="100" min="0" value="${w.credit_limit || 0}" data-w-limit="${w.id}"
                   class="w-full px-2.5 py-1.5 rounded-lg border text-xs text-right tabular-nums" />
               </div>
               <div>
-                <label class="block text-[10px] text-slate-500 dark:text-[#94A3B8] mb-1">Prev. Billed Due (₹)</label>
+                <label class="block text-[10px] text-[var(--text-muted)] mb-1">Prev. Billed Due (₹)</label>
                 <input type="number" step="0.01" min="0" value="${w.opening_billed ?? (w.opening_balance < 0 ? -w.opening_balance : 0)}" data-w-obilled="${w.id}"
                   class="w-full px-2.5 py-1.5 rounded-lg border text-xs text-right tabular-nums" />
               </div>
               <div>
-                <label class="block text-[10px] text-slate-500 dark:text-[#94A3B8] mb-1">Prev. Unbilled (₹)</label>
+                <label class="block text-[10px] text-[var(--text-muted)] mb-1">Prev. Unbilled (₹)</label>
                 <input type="number" step="0.01" min="0" value="${w.opening_unbilled ?? 0}" data-w-ounbilled="${w.id}"
                   class="w-full px-2.5 py-1.5 rounded-lg border text-xs text-right tabular-nums" />
               </div>
               <div>
-                <label class="block text-[10px] text-slate-500 dark:text-[#94A3B8] mb-1">Bill Day (1–31)</label>
+                <label class="block text-[10px] text-[var(--text-muted)] mb-1">Bill Day (1–31)</label>
                 <input type="number" min="1" max="31" value="${w.billing_day || 16}" data-w-bday="${w.id}"
                   class="w-full px-2.5 py-1.5 rounded-lg border text-xs text-right tabular-nums" />
               </div>
               <div>
-                <label class="block text-[10px] text-slate-500 dark:text-[#94A3B8] mb-1">Due Days After Bill</label>
+                <label class="block text-[10px] text-[var(--text-muted)] mb-1">Due Days After Bill</label>
                 <input type="number" min="1" max="60" value="${w.due_days || 19}" data-w-ddays="${w.id}"
                   class="w-full px-2.5 py-1.5 rounded-lg border text-xs text-right tabular-nums" />
               </div>
@@ -7253,11 +7294,11 @@
         return `
         <div class="glass-subcard p-3 rounded-xl flex flex-wrap items-center justify-between gap-2">
           <div>
-            <div class="text-xs sm:text-sm font-bold">${esc(w.name)} ${w.is_archived ? '<span class="text-[10px] text-amber-500">(Archived)</span>' : ''}</div>
-            <div class="text-[11px] text-slate-500 dark:text-[#94A3B8]">${esc(typeLabel)} • ${esc(w.description)} • Balance: ${fmtINR(w.balance)}</div>
+            <div class="text-xs sm:text-sm font-bold">${esc(w.name)} ${w.is_archived ? '<span class="text-[10px] text-[var(--warn-text)]">(Archived)</span>' : ''}</div>
+            <div class="text-[11px] text-[var(--text-muted)]">${esc(typeLabel)} • ${esc(w.description)} • Balance: ${fmtINR(w.balance)}</div>
           </div>
           <div class="flex items-center gap-2">
-            <label class="text-[11px] text-slate-500 dark:text-[#94A3B8]">Opening ₹:</label>
+            <label class="text-[11px] text-[var(--text-muted)]">Opening ₹:</label>
             <input type="number" step="0.01" value="${w.opening_balance}" data-w-open="${w.id}"
               class="w-24 px-2 py-1 rounded-lg border text-xs text-right tabular-nums" />
             <button type="button" data-save-w-open="${w.id}" class="px-2.5 py-1 rounded-lg glass-btn-primary text-xs font-semibold">Save</button>
@@ -7276,7 +7317,7 @@
         <div class="glass-subcard px-3 py-2 rounded-xl flex items-center justify-between gap-2">
           <div class="min-w-0">
             <span class="text-xs font-semibold">${esc(p.name)}</span>
-            ${p.is_archived ? '<span class="text-[10px] text-amber-500 ml-1">(Archived)</span>' : ''}
+            ${p.is_archived ? '<span class="text-[10px] text-[var(--warn-text)] ml-1">(Archived)</span>' : ''}
           </div>
           <div class="flex items-center gap-1.5 shrink-0">
             <button type="button" data-rename-person="${p.id}" data-cur-name="${esc(p.name)}" class="px-2 py-1 rounded-lg glass-btn-ghost text-[11px] font-semibold">Rename</button>
@@ -7297,7 +7338,7 @@
         <div data-undo-key="group:${g.id}" class="glass-subcard px-3 py-2 rounded-xl flex items-center justify-between gap-2">
           <div class="min-w-0">
             <div class="text-xs font-bold">${esc(g.name)}</div>
-            <div class="text-[11px] text-slate-400 dark:text-[#94A3B8] truncate">${g.member_ids.map((id) => esc(peopleById[id] || '')).filter(Boolean).join(', ') || 'No members'}</div>
+            <div class="text-[11px] text-[var(--text-muted)] truncate">${g.member_ids.map((id) => esc(peopleById[id] || '')).filter(Boolean).join(', ') || 'No members'}</div>
           </div>
           <div class="flex items-center gap-1.5 shrink-0">
             <button type="button" data-edit-group="${g.id}" class="px-2 py-1 rounded-lg glass-btn-ghost text-[11px] font-semibold">Edit</button>
@@ -7317,7 +7358,7 @@
       .map(
         (p) => `
         <label class="glass-subcard inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] cursor-pointer">
-          <input type="checkbox" value="${p.id}" class="new-grp-member-cb rounded text-[#38BDF8]" />
+          <input type="checkbox" value="${p.id}" class="new-grp-member-cb rounded text-[var(--accent)]" />
           <span>${esc(p.name)}</span>
         </label>`
       )
@@ -7651,34 +7692,34 @@
   function _renderNotifListInto(listEl, filtered, compact = false) {
     if (!listEl) return;
     if (filtered.length === 0) {
-      listEl.innerHTML = `<div class="${compact ? 'p-6' : 'glass-card p-8'} text-center text-xs sm:text-sm text-slate-400 dark:text-[#94A3B8]">No active reminders in this view.</div>`;
+      listEl.innerHTML = `<div class="${compact ? 'p-6' : 'glass-card p-8'} text-center text-xs sm:text-sm text-[var(--text-muted)]">No active reminders in this view.</div>`;
       return;
     }
 
     const typeMeta = {
-      rec_income_upcoming: ['Income Upcoming', 'bg-sky-500/15 text-sky-700 dark:text-[#38BDF8] border border-sky-500/25'],
-      rec_income_executed: ['Income Credited', 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/25'],
+      rec_income_upcoming: ['Income Upcoming', 'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent-border)]'],
+      rec_income_executed: ['Income Credited', 'bg-[var(--pos-soft)] text-[var(--pos-text)] border border-[var(--pos-border)]'],
       rec_income_completed: ['Income Completed', 'glass-pill-active'],
-      credit: ['Recurring Income', 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/25'],
-      autopay_upcoming: ['Auto-Pay Reminder', 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30'],
-      autopay_executed: ['Auto-Pay Debited', 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/25'],
+      credit: ['Recurring Income', 'bg-[var(--pos-soft)] text-[var(--pos-text)] border border-[var(--pos-border)]'],
+      autopay_upcoming: ['Auto-Pay Reminder', 'bg-[var(--warn-soft)] text-[var(--warn-text)] border border-[var(--warn-border)]'],
+      autopay_executed: ['Auto-Pay Debited', 'bg-[var(--pos-soft)] text-[var(--pos-text)] border border-[var(--pos-border)]'],
       autopay_completed: ['Auto-Pay Done', 'glass-pill-active'],
-      autopay_paused: ['Auto-Pay Updated', 'bg-slate-500/15 text-slate-700 dark:text-[#94A3B8] border border-white/15'],
-      bill_due: ['Bill Due', 'bg-sky-500/15 text-sky-700 dark:text-[#38BDF8] border border-sky-500/25'],
-      bill_overdue: ['Bill Overdue', 'bg-rose-500/20 text-rose-700 dark:text-[#F43F5E] border border-rose-500/35'],
-      bill_paid: ['Bill Paid', 'bg-emerald-500/15 text-emerald-700 dark:text-[#10B981] border border-emerald-500/25'],
-      card_due: ['Credit Card Due', 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30'],
-      cc_collection_reminder: ['Collection Reminder', 'bg-rose-500/15 text-rose-700 dark:text-[#F43F5E] border border-rose-500/35'],
+      autopay_paused: ['Auto-Pay Updated', 'bg-[var(--bg-well)] text-[var(--text-secondary)] border border-[var(--border-strong)]'],
+      bill_due: ['Bill Due', 'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent-border)]'],
+      bill_overdue: ['Bill Overdue', 'bg-[var(--neg-soft)] text-[var(--neg-text)] border border-[var(--neg-border)]'],
+      bill_paid: ['Bill Paid', 'bg-[var(--pos-soft)] text-[var(--pos-text)] border border-[var(--pos-border)]'],
+      card_due: ['Credit Card Due', 'bg-[var(--warn-soft)] text-[var(--warn-text)] border border-[var(--warn-border)]'],
+      cc_collection_reminder: ['Collection Reminder', 'bg-[var(--neg-soft)] text-[var(--neg-text)] border border-[var(--neg-border)]'],
     };
 
     listEl.innerHTML = filtered
       .map((n) => {
-        let [lbl, bCls] = typeMeta[n.notif_type] || [n.notif_type, 'bg-slate-500/15 text-slate-600 dark:text-[#94A3B8]'];
+        let [lbl, bCls] = typeMeta[n.notif_type] || [n.notif_type, 'bg-[var(--bg-well)] text-[var(--text-muted)]'];
         if (n.notif_type === 'cc_collection_reminder' && n.severity !== 'danger') {
-          bCls = 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30';
+          bCls = 'bg-[var(--warn-soft)] text-[var(--warn-text)] border border-[var(--warn-border)]';
         }
         const unreadCls = !n.is_read
-          ? (n.severity === 'danger' ? 'border border-rose-500/35 bg-rose-500/[0.06]' : 'border border-sky-500/30 bg-sky-500/[0.05]')
+          ? (n.severity === 'danger' ? 'border border-[var(--neg-border)] bg-[var(--neg-soft)]' : 'border border-[var(--accent-border)] bg-[var(--accent-soft)]')
           : 'opacity-75';
         const rawMsg = String(n.message || '');
         const sfIdx = rawMsg.indexOf('Cash Shortfall:');
@@ -7689,13 +7730,13 @@
           <div class="glass-card glass-card-interactive ${compact ? 'p-3' : 'p-3.5 sm:p-4'} flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${unreadCls}">
             <div class="min-w-0">
               <div class="flex flex-wrap items-center gap-1.5">
-                ${!n.is_read ? `<span class="w-2 h-2 rounded-full ${n.severity === 'danger' ? 'bg-[#F43F5E]' : 'bg-[#38BDF8]'}"></span>` : ''}
+                ${!n.is_read ? `<span class="w-2 h-2 rounded-full ${n.severity === 'danger' ? 'bg-[var(--neg)]' : 'bg-[var(--accent)]'}"></span>` : ''}
                 <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${bCls}">${esc(lbl)}</span>
-                <span class="text-[10px] font-mono text-slate-400 dark:text-[#94A3B8]">${esc(n.notify_at_ist)} IST</span>
+                <span class="text-[10px] font-mono text-[var(--text-muted)]">${esc(n.notify_at_ist)} IST</span>
               </div>
               <div class="${compact ? 'text-xs' : 'text-sm'} font-bold mt-1">${esc(n.title)}</div>
-              <div class="text-xs text-slate-500 dark:text-[#CBD5E1] mt-0.5">${esc(mainMsg)}</div>
-              ${shortfallMsg ? `<div class="mt-1.5 px-2.5 py-1.5 rounded-lg bg-rose-500/15 border border-rose-500/35 text-rose-600 dark:text-[#F43F5E] text-[11px] font-semibold tabular-nums">${esc(shortfallMsg)}</div>` : ''}
+              <div class="text-xs text-[var(--text-secondary)] mt-0.5">${esc(mainMsg)}</div>
+              ${shortfallMsg ? `<div class="mt-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--neg-soft)] border border-[var(--neg-border)] text-[var(--neg-text)] text-[11px] font-semibold tabular-nums">${esc(shortfallMsg)}</div>` : ''}
             </div>
             <div class="flex flex-wrap items-center gap-1.5 shrink-0">
               ${n.notif_type === 'cc_collection_reminder' ? `<button type="button" data-open-people-tab="1" class="px-2.5 py-1 rounded-lg glass-btn-emerald text-[11px] font-semibold">Collect from Friends →</button>` : ''}
@@ -8344,7 +8385,7 @@
     });
     const dPath = coords.map(([x, y], idx) => `${idx === 0 ? 'M' : 'L'}${x},${y}`).join(' ');
     const [lx, ly] = coords[coords.length - 1];
-    const stroke = isCard ? '#C4F135' : '#A7F3D0';
+    const stroke = isCard ? '#D6C99A' : '#10B981';
     return `
       <svg viewBox="0 0 120 38" class="w-28 h-10 shrink-0" aria-hidden="true">
         <path d="${dPath}" fill="none" stroke="${stroke}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
@@ -8480,7 +8521,7 @@
 
     if (isCard && cc) {
       heroPrimaryLabel = cc.credit_surplus >= 0.01 ? 'Credit Surplus' : 'Total Outstanding';
-      heroPrimaryHtml = cc.credit_surplus >= 0.01 ? moneySpan(cc.credit_surplus, 'text-[#C4F135]', true) : moneySpan(cc.total_outstanding, 'text-white');
+      heroPrimaryHtml = cc.credit_surplus >= 0.01 ? moneySpan(cc.credit_surplus, 'text-[#D6C99A]', true) : moneySpan(cc.total_outstanding, 'text-white');
       heroMetaRight = cc.credit_limit > 0 ? `${cc.utilization_pct.toFixed(1)}% Used` : `Bill ${cc.billing_day}th`;
       leftCapLbl = 'Remaining Limit';
       leftCapVal = round2(cc.available_limit || 0);
@@ -8523,16 +8564,16 @@
           </div>
           <div class="grid grid-cols-2 gap-2">
             <div class="rounded-full bg-white/18 border border-white/25 px-3 py-1.5 flex items-center justify-between text-[11px] tabular-nums">
-              <span class="inline-flex items-center gap-1.5 text-white/85"><span class="w-2 h-2 rounded-full bg-[#C4F135]"></span>${esc(leftCapLbl)}</span>
+              <span class="inline-flex items-center gap-1.5 text-white/85"><span class="w-2 h-2 rounded-full bg-[#D6C99A]"></span>${esc(leftCapLbl)}</span>
               <span class="font-bold text-white">${moneySpan(leftCapVal, 'text-white')}</span>
             </div>
-            <div class="rounded-full bg-black/25 border border-white/15 px-3 py-1.5 flex items-center justify-between text-[11px] tabular-nums">
+            <div class="rounded-full bg-black/25 border border-[var(--border-strong)] px-3 py-1.5 flex items-center justify-between text-[11px] tabular-nums">
               <span class="text-white/80">${esc(rightCapLbl)}</span>
               <span class="font-bold text-white">${moneySpan(rightCapVal, 'text-white')}</span>
             </div>
           </div>
           <div class="w-full h-1.5 rounded-full bg-white/15 overflow-hidden">
-            <div class="h-full rounded-full bg-[#C4F135] transition-all duration-300" style="width:${leftPct}%"></div>
+            <div class="h-full rounded-full bg-[#D6C99A] transition-all duration-300" style="width:${leftPct}%"></div>
           </div>
         </div>
       </div>
@@ -8544,8 +8585,8 @@
     $$('.drawer-tab-btn').forEach((btn) => {
       const act = btn.dataset.drawerTab === activeTab;
       btn.className = act
-        ? 'drawer-tab-btn px-3.5 py-1.5 rounded-full text-xs font-semibold bg-slate-950 text-white dark:bg-[#F8FAFC] dark:text-[#0B1220] transition'
-        : 'drawer-tab-btn px-3.5 py-1.5 rounded-full text-xs font-medium text-slate-500 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] transition';
+        ? 'drawer-tab-btn px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[var(--pill-active-bg)] text-[var(--pill-active-text)] transition'
+        : 'drawer-tab-btn px-3.5 py-1.5 rounded-full text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition';
     });
     Motion.ElasticTabs?.syncAll(false);
 
@@ -8555,47 +8596,47 @@
         bodyEl.innerHTML = `
           <div class="space-y-2.5 text-xs tabular-nums">
             <div class="glass-subcard p-3.5 flex items-center justify-between">
-              <span class="text-slate-500 dark:text-[#94A3B8]">Total Credit Limit</span>
+              <span class="text-[var(--text-muted)]">Total Credit Limit</span>
               <span class="font-bold">${cc.credit_limit > 0 ? moneySpan(cc.credit_limit) : 'Not set'}</span>
             </div>
             <div class="glass-subcard p-3.5 flex items-center justify-between">
-              <span class="text-slate-500 dark:text-[#94A3B8]">Remaining Available Limit</span>
-              <span class="font-bold text-emerald-600 dark:text-[#34D399]">${cc.credit_limit > 0 ? moneySpan(cc.available_limit, 'text-emerald-600 dark:text-[#34D399]') : 'Not set'}</span>
+              <span class="text-[var(--text-muted)]">Remaining Available Limit</span>
+              <span class="font-bold text-[var(--pos-text)]">${cc.credit_limit > 0 ? moneySpan(cc.available_limit, 'text-[var(--pos-text)]') : 'Not set'}</span>
             </div>
             <div class="glass-subcard p-3.5 flex items-center justify-between">
-              <span class="text-slate-500 dark:text-[#94A3B8]">Billed Amount (Statement Due)</span>
-              <span class="font-bold ${cc.billed_due > 0 ? 'text-rose-600 dark:text-[#FB7185]' : ''}">${moneySpan(cc.billed_due)}</span>
+              <span class="text-[var(--text-muted)]">Billed Amount (Statement Due)</span>
+              <span class="font-bold ${cc.billed_due > 0 ? 'text-[var(--neg-text)]' : ''}">${moneySpan(cc.billed_due)}</span>
             </div>
             <div class="glass-subcard p-3.5 flex items-center justify-between">
-              <span class="text-slate-500 dark:text-[#94A3B8]">Unbilled Amount (Current Cycle)</span>
+              <span class="text-[var(--text-muted)]">Unbilled Amount (Current Cycle)</span>
               <span class="font-bold">${moneySpan(cc.unbilled_amount)}</span>
             </div>
             <div class="glass-subcard p-3.5 flex items-center justify-between">
-              <span class="text-slate-500 dark:text-[#94A3B8]">Billing Day &amp; Payment Window</span>
+              <span class="text-[var(--text-muted)]">Billing Day &amp; Payment Window</span>
               <span class="font-semibold">${ordinalDay(cc.billing_day)} &middot; ${cc.due_days}d due window</span>
             </div>
             <div class="glass-subcard p-3.5 flex items-center justify-between">
-              <span class="text-slate-500 dark:text-[#94A3B8]">Due Status</span>
-              <span class="font-semibold ${cc.billed_due > 0 && cc.days_until_due <= 5 ? 'text-amber-600 dark:text-amber-300' : ''}">${esc(cc.reminder_text || `Next bill ${fmtShortDate(cc.next_bill_date)}`)}</span>
+              <span class="text-[var(--text-muted)]">Due Status</span>
+              <span class="font-semibold ${cc.billed_due > 0 && cc.days_until_due <= 5 ? 'text-[var(--warn-text)]' : ''}">${esc(cc.reminder_text || `Next bill ${fmtShortDate(cc.next_bill_date)}`)}</span>
             </div>
           </div>`;
       } else {
         bodyEl.innerHTML = `
           <div class="space-y-2.5 text-xs tabular-nums">
             <div class="glass-subcard p-3.5 flex items-center justify-between">
-              <span class="text-slate-500 dark:text-[#94A3B8]">Current Balance</span>
+              <span class="text-[var(--text-muted)]">Current Balance</span>
               <span class="font-bold">${moneySpan(w.balance)}</span>
             </div>
             <div class="glass-subcard p-3.5 flex items-center justify-between">
-              <span class="text-slate-500 dark:text-[#94A3B8]">Account Type</span>
+              <span class="text-[var(--text-muted)]">Account Type</span>
               <span class="font-semibold uppercase">${esc(w.wallet_type)}</span>
             </div>
             <div class="glass-subcard p-3.5 flex items-center justify-between">
-              <span class="text-slate-500 dark:text-[#94A3B8]">Opening Balance</span>
+              <span class="text-[var(--text-muted)]">Opening Balance</span>
               <span class="font-semibold">${moneySpan(w.opening_balance || 0)}</span>
             </div>
             <div class="glass-subcard p-3.5 flex items-center justify-between gap-3">
-              <span class="text-slate-500 dark:text-[#94A3B8]">Notes</span>
+              <span class="text-[var(--text-muted)]">Notes</span>
               <span class="font-medium text-right">${esc(w.description || '—')}</span>
             </div>
           </div>`;
@@ -8616,7 +8657,7 @@
         <div class="space-y-3">
           <div class="flex items-center justify-between text-xs">
             <span class="font-semibold">${refY} ${isCard ? 'Statement &amp; Payment' : 'Monthly Activity'} Grid</span>
-            <span class="text-slate-500 dark:text-[#94A3B8] tabular-nums">${mSet.size}/12 months${txs.length >= 1000 ? ' (latest 1,000)' : ''}</span>
+            <span class="text-[var(--text-muted)] tabular-nums">${mSet.size}/12 months${txs.length >= 1000 ? ' (latest 1,000)' : ''}</span>
           </div>
           <div class="grid grid-cols-4 gap-2">
             ${mNames.map((mn, i) => {
@@ -8632,7 +8673,7 @@
     } else {
       const visibleDrawerTxs = txs.filter((t) => !undoQueue.isPendingKey(`tx:${t.id}`));
       bodyEl.innerHTML = visibleDrawerTxs.length === 0
-        ? `<div class="py-8 text-center text-xs text-slate-500 dark:text-[#94A3B8]">No recent transactions for ${esc(w.name)}.</div>`
+        ? `<div class="py-8 text-center text-xs text-[var(--text-muted)]">No recent transactions for ${esc(w.name)}.</div>`
         : `<div class="space-y-2">
             ${visibleDrawerTxs.slice(0, 15).map((t) => {
               const val = _drawerTxSignedAmount(t, w.id);
@@ -8641,10 +8682,10 @@
                 <div data-undo-key="tx:${t.id}" class="glass-subcard p-3 flex items-center justify-between gap-2 text-xs">
                   <div class="min-w-0">
                     <div class="font-semibold truncate">${esc(t.category_name || t.action_type)}</div>
-                    <div class="text-[11px] text-slate-500 dark:text-[#94A3B8] truncate">${esc(fmtShortDate(t.date))}${t.note ? ` &middot; ${esc(t.note)}` : ''}</div>
+                    <div class="text-[11px] text-[var(--text-muted)] truncate">${esc(fmtShortDate(t.date))}${t.note ? ` &middot; ${esc(t.note)}` : ''}</div>
                   </div>
                   <div class="flex items-center gap-2 shrink-0">
-                    <div class="font-bold tabular-nums">${moneySpan(val, isCredit ? 'text-emerald-600 dark:text-[#34D399]' : 'text-rose-600 dark:text-[#FB7185]', true)}</div>
+                    <div class="font-bold tabular-nums">${moneySpan(val, isCredit ? 'text-[var(--pos-text)]' : 'text-[var(--neg-text)]', true)}</div>
                     ${holdBtnHtml({
                       label: 'Delete',
                       holdLabel: 'Hold...',

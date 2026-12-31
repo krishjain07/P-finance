@@ -183,13 +183,13 @@
     el.innerHTML = items
       .map((item, idx) => {
         if (item.divider) {
-          return `<div class="my-1 border-t border-slate-900/[0.08] dark:border-white/[0.08]"></div>`;
+          return `<div class="my-1 border-t border-[var(--border-hairline-color)]"></div>`;
         }
         const activeCls = item.active
-          ? 'bg-sky-500/15 text-sky-700 dark:text-[#38BDF8] font-semibold'
+          ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-semibold'
           : item.danger
-          ? 'text-rose-600 dark:text-[#FB7185] hover:bg-rose-500/12'
-          : 'text-slate-700 dark:text-[#E2E8F0] hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.08]';
+          ? 'text-[var(--neg-text)] hover:bg-[var(--neg-soft)]'
+          : 'text-[var(--text-secondary)] hover:bg-[var(--bg-row-hover)]';
         return `
           <button type="button" role="menuitem" data-fl-menu-idx="${idx}" ${item.disabled ? 'disabled' : ''}
             class="w-full px-3 py-2 rounded-xl flex items-center justify-between gap-2 text-left transition ${activeCls} disabled:opacity-40">
