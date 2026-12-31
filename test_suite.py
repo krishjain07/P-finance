@@ -3269,7 +3269,8 @@ class FinanceAppTestSuite(unittest.TestCase):
         self.assertIn("prefersReducedMotion", motion_sources["/static/motion/index.js"])
         self.assertIn("cubic-bezier(0.22, 1, 0.36, 1)", motion_sources["/static/motion/ExpandableSearch.js"])
         self.assertIn("ResizeObserver", motion_sources["/static/motion/ElasticTabs.js"])
-        self.assertIn("0.38s cubic-bezier(0.22, 1, 0.36, 1) 40ms", motion_sources["/static/motion/ElasticTabs.js"])
+        self.assertIn("MutationObserver", motion_sources["/static/motion/ElasticTabs.js"])
+        self.assertIn("0.36s cubic-bezier(0.22, 1, 0.36, 1) 40ms", motion_sources["/static/motion/ElasticTabs.js"])
         self.assertIn("stiffness: 420", motion_sources["/static/motion/SquashToggle.js"])
         self.assertIn("damping: 22", motion_sources["/static/motion/SquashToggle.js"])
         self.assertIn("transformOrigin", motion_sources["/static/motion/OriginPopover.js"])
@@ -3326,6 +3327,15 @@ class FinanceAppTestSuite(unittest.TestCase):
             "tx.my_share ?? amt",
             "keepalive: true",
             "Motion.ElasticTabs.mount",
+            "#reserves-filter-bar",
+            "#an-rhythm-bar",
+            "#bills-hist-filter-bar",
+            "#hist-quick-actions",
+            "#pop-notif-filters",
+            "#notif-filters",
+            "#theme-selector",
+            "#rem-mode-pills",
+            ".qa-split-mode-bar",
             "Motion.ExpandableSearch?.init",
             "Motion.OriginPopover?.openMenu",
             "Motion.SquashToggle?.bounceBySelector",

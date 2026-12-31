@@ -163,9 +163,10 @@
       const active = btn.dataset.themeVal === state.theme;
       btn.className = active
         ? 'theme-opt-btn py-2 px-3 rounded-xl text-xs font-semibold glass-pill-active transition'
-        : 'theme-opt-btn py-2 px-3 rounded-xl text-xs font-semibold glass-btn-ghost transition';
+        : 'theme-opt-btn py-2 px-3 rounded-xl text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text-primary)] transition';
     });
     _syncAppearanceSublabel();
+    Motion.ElasticTabs?.syncAll(false);
     if (state.dashboard) renderCharts();
     if (state.analyticsData && state.currentScreen === 'analytics') renderAnalyticsScreen();
   }
@@ -437,7 +438,7 @@
     renderSettingsScreen();
     if (state.currentScreen === 'history') renderHistoryList();
     if (state.currentScreen === 'analytics') renderAnalyticsScreen();
-    if (Motion.ElasticTabs?.syncAll) Motion.ElasticTabs.syncAll(true);
+    if (Motion.ElasticTabs?.syncAll) Motion.ElasticTabs.syncAll(false);
   }
 
   async function queueTransactionDelete(txId, triggerBtn) {
@@ -643,11 +644,17 @@
     }
     if (Motion.OriginPopover) {
       const opened = Motion.OriginPopover.toggle(pop, btn, { origin: 'top right' });
-      if (opened) renderNotificationsScreen();
+      if (opened) {
+        renderNotificationsScreen();
+        Motion.ElasticTabs?.syncAll(false);
+      }
     } else {
       const willOpen = pop.classList.contains('hidden');
       pop.classList.toggle('hidden', !willOpen);
-      if (willOpen) renderNotificationsScreen();
+      if (willOpen) {
+        renderNotificationsScreen();
+        Motion.ElasticTabs?.syncAll(false);
+      }
     }
   });
   $('#pop-notif-close-btn')?.addEventListener('click', closeNotifPopover);
@@ -681,6 +688,7 @@
     },
   });
 
+  let _remMode = 'wallet';
   function _mountElasticTabBars() {
     if (!Motion.ElasticTabs) return;
     Motion.ElasticTabs.mount($('#top-nav-tabs'), {
@@ -703,6 +711,11 @@
       pillClass: 'fl-elastic-pill-accent',
       isActive: (b) => b.dataset.invTab === state.invTab,
     });
+    Motion.ElasticTabs.mount($('#reserves-filter-bar'), {
+      selector: '.res-filter-btn',
+      pillClass: 'fl-elastic-pill-accent',
+      isActive: (b) => b.dataset.resFilter === (state.resFilter || 'all'),
+    });
     Motion.ElasticTabs.mount($('#an-timeframe-filters'), {
       selector: '.an-tf-btn',
       pillClass: 'fl-elastic-pill-accent',
@@ -713,10 +726,49 @@
       pillClass: 'fl-elastic-pill-accent',
       isActive: (b) => b.dataset.anSubtab === state.analyticsSubTab,
     });
+    Motion.ElasticTabs.mount($('#an-rhythm-bar'), {
+      selector: '.an-rhythm-btn',
+      pillClass: 'fl-elastic-pill-accent',
+      isActive: (b) => b.dataset.anRhythm === (state.analyticsRhythm || 'weekday'),
+    });
     Motion.ElasticTabs.mount($('#bills-subtab-bar'), {
       selector: '.bills-subtab-btn',
       pillClass: 'fl-elastic-pill-accent',
       isActive: (b) => b.dataset.billsSubtab === (state.billsSubTab || 'overview'),
+    });
+    Motion.ElasticTabs.mount($('#bills-hist-filter-bar'), {
+      selector: '.bills-hist-filter-btn',
+      pillClass: 'fl-elastic-pill-accent',
+      isActive: (b) => b.dataset.billsHistFilter === (state.billsHistoryFilter || 'all'),
+    });
+    Motion.ElasticTabs.mount($('#hist-quick-actions'), {
+      selector: '.hist-quick-filter-btn',
+      pillClass: 'fl-elastic-pill-accent',
+      isActive: (b) => (b.dataset.histQuickAction || '') === ($('#hist-filter-action')?.value || ''),
+    });
+    Motion.ElasticTabs.mount($('#pop-notif-filters'), {
+      selector: '.notif-filter-btn',
+      pillClass: 'fl-elastic-pill-accent',
+      isActive: (b) => b.dataset.notifFilter === state.notifFilter,
+    });
+    Motion.ElasticTabs.mount($('#notif-filters'), {
+      selector: '.notif-filter-btn',
+      pillClass: 'fl-elastic-pill-accent',
+      isActive: (b) => b.dataset.notifFilter === state.notifFilter,
+    });
+    Motion.ElasticTabs.mount($('#theme-selector'), {
+      selector: '.theme-opt-btn',
+      pillClass: 'fl-elastic-pill-accent',
+      isActive: (b) => b.dataset.themeVal === state.theme,
+    });
+    Motion.ElasticTabs.mount($('#rem-mode-pills'), {
+      selector: 'button',
+      pillClass: 'fl-elastic-pill-accent',
+      isActive: (b) => {
+        const wallets = _reserveBankCashWallets();
+        const useWallet = _remMode === 'wallet' && wallets.length > 0;
+        return useWallet ? b.id === 'rem-mode-wallet-btn' : b.id === 'rem-mode-iso-btn';
+      },
     });
     Motion.ElasticTabs.mount($('#acct-drawer-tabs'), {
       selector: '.drawer-tab-btn',
@@ -959,7 +1011,7 @@
     if (state.currentScreen === 'history') {
       await loadHistory();
     }
-    Motion.ElasticTabs?.syncAll(true);
+    Motion.ElasticTabs?.syncAll(false);
   }
 
   // -------------------------------------------------------------------------
@@ -1482,7 +1534,7 @@
 
             <!-- Split Mode Selector -->
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <div class="glass-subcard inline-flex rounded-xl p-1">
+              <div class="qa-split-mode-bar glass-subcard inline-flex rounded-xl p-1">
                 <button type="button" data-split-mode="equal" data-squash-toggle="1" class="split-mode-btn qa-split-mode-btn px-3 py-1 rounded-lg text-xs font-semibold transition">Equal Split (1/N)</button>
                 <button type="button" data-split-mode="exact" data-squash-toggle="1" class="split-mode-btn qa-split-mode-btn px-3 py-1 rounded-lg text-xs font-semibold transition">Exact Amounts (₹)</button>
               </div>
@@ -1558,6 +1610,12 @@
         }
       }
 
+      const splitModeTabs = Motion.ElasticTabs?.mount(form.querySelector('.qa-split-mode-bar'), {
+        selector: '.split-mode-btn',
+        pillClass: 'fl-elastic-pill-accent',
+        isActive: (b) => b.dataset.splitMode === expState.splitMode,
+      });
+
       function recalcSplit() {
         const total = round2(parseFloat(form.amount.value) || 0);
         const isPaidByFriend = form.paid_by.value.startsWith('person:');
@@ -1571,6 +1629,7 @@
             ? 'split-mode-btn px-3 py-1 rounded-lg text-xs font-semibold glass-pill-active transition'
             : 'split-mode-btn px-3 py-1 rounded-lg text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text-primary)] border border-transparent transition';
         });
+        splitModeTabs?.sync(false);
 
         if (!expState.isSplit) {
           saveBtn.disabled = false;
@@ -3482,6 +3541,7 @@
         ? 'res-filter-btn px-2.5 py-1 rounded-xl text-[11px] font-semibold glass-pill-active transition'
         : 'res-filter-btn px-2.5 py-1 rounded-xl text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition';
     });
+    Motion.ElasticTabs?.syncAll(false);
 
     let visibleReserves = (reserves || []).filter((r) => !undoQueue.isPendingKey(`reserve:${r.id}`));
     if (state.resFilter === 'completed') {
@@ -3665,7 +3725,6 @@
     hint.innerHTML = `Debits ${esc(w.name)}: ${fmtINR(w.balance)} → <strong class="${after < 0 ? 'text-[var(--neg-text)]' : 'text-[var(--pos-text)]'}">${fmtINR(after)}</strong>`;
   }
 
-  let _remMode = 'wallet';
   function _syncRemModeUi() {
     const entryType = $('#rem-entry-type').value;
     const isDep = entryType === 'deposit';
@@ -3680,11 +3739,12 @@
     wBtn.disabled = wallets.length === 0;
     wBtn.className = useWallet
       ? 'px-3 py-2 rounded-xl text-xs font-semibold transition glass-pill-active'
-      : 'px-3 py-2 rounded-xl text-xs font-semibold transition glass-btn-ghost disabled:opacity-40';
+      : 'px-3 py-2 rounded-xl text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text-primary)] transition disabled:opacity-40';
     iBtn.className = !useWallet
       ? 'px-3 py-2 rounded-xl text-xs font-semibold transition glass-pill-active'
-      : 'px-3 py-2 rounded-xl text-xs font-semibold transition glass-btn-ghost';
+      : 'px-3 py-2 rounded-xl text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text-primary)] transition';
 
+    Motion.ElasticTabs?.syncAll(false);
     $('#rem-wallet').classList.toggle('hidden', !useWallet);
     if (useWallet && !$('#rem-wallet').value && wallets.length > 0) {
       $('#rem-wallet').value = String(wallets[0].id);
@@ -4589,6 +4649,7 @@
         ? 'bills-hist-filter-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold glass-pill-active transition'
         : 'bills-hist-filter-btn px-2.5 py-1 rounded-lg text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition';
     });
+    Motion.ElasticTabs?.syncAll(false);
 
     const combined = [...billPays, ...apExecs, ...riExecs]
       .filter((item) => !item.txId || !undoQueue.isPendingKey(`tx:${item.txId}`))
@@ -5966,6 +6027,7 @@
         ? 'an-tf-btn px-3 py-1.5 rounded-xl text-xs font-semibold glass-pill-active transition'
         : 'an-tf-btn px-3 py-1.5 rounded-xl text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] border border-transparent transition';
     });
+    Motion.ElasticTabs?.syncAll(false);
     if (!opts.force && state.analyticsCache[tf] && Array.isArray(state.analyticsCache[tf]?.spending_rhythm?.by_this_week)) {
       state.analyticsData = _reconcileAnalyticsWithPeople(state.analyticsCache[tf], state.people);
       renderAnalyticsScreen();
@@ -6973,8 +7035,9 @@
       const act = (btn.dataset.histQuickAction || '') === curAct;
       btn.className = act
         ? 'hist-quick-filter-btn px-3 py-1 rounded-full text-[11px] font-semibold glass-pill-active transition'
-        : 'hist-quick-filter-btn px-3 py-1 rounded-full text-[11px] font-semibold glass-btn-ghost transition';
+        : 'hist-quick-filter-btn px-3 py-1 rounded-full text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition';
     });
+    Motion.ElasticTabs?.syncAll(false);
 
     let items = (state.transactions || []).filter((tx) => {
       const k = tx._isReserveEntry ? `res_entry:${tx.id}` : `tx:${tx.id}`;
@@ -7819,8 +7882,9 @@
       const padCls = inPop ? 'px-2.5 py-1 text-[11px]' : 'px-3 py-1.5 text-xs';
       btn.className = active
         ? `notif-filter-btn ${padCls} rounded-full font-semibold glass-pill-active transition`
-        : `notif-filter-btn ${padCls} rounded-full font-semibold glass-btn-ghost transition`;
+        : `notif-filter-btn ${padCls} rounded-full font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition`;
     });
+    Motion.ElasticTabs?.syncAll(false);
 
     const all = data.notifications || [];
     const filtered = all.filter((n) => _notifMatchesFilter(n, state.notifFilter));
@@ -8848,7 +8912,7 @@
     const editingQa = Boolean(qaBox && activeEl && qaBox.contains(activeEl));
     const editingPw = Boolean(pwForm && activeEl && pwForm.contains(activeEl));
     const dirtyQa = Boolean(
-      expState?.splitEnabled ||
+      qaBox?.querySelector('.split-toggle')?.checked ||
       (qaBox &&
         Array.from(qaBox.querySelectorAll('input[type="number"], input[type="text"]')).some(
           (el) => (el.value || '').trim() !== (el.defaultValue || '').trim()

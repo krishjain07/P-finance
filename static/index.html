@@ -529,7 +529,7 @@
       position: absolute;
       pointer-events: none;
       z-index: 0;
-      will-change: left, right;
+      will-change: left, right, top, height;
     }
     .fl-elastic-pill-contrast {
       border-radius: 9999px;
@@ -548,16 +548,22 @@
       position: relative;
       z-index: 1;
     }
-    [role="tablist"] > .fl-elastic-tab-btn[aria-selected="true"].nav-btn,
-    [role="tablist"] > .fl-elastic-tab-btn[aria-selected="true"].drawer-tab-btn {
-      background: transparent !important;
-      box-shadow: none !important;
-      color: var(--pill-active-text) !important;
-    }
-    [role="tablist"] > .fl-elastic-tab-btn[aria-selected="true"].glass-pill-active {
+    [data-elastic-ready="1"] > .fl-elastic-tab-btn {
+      transition-property: color, opacity, transform !important;
       background: transparent !important;
       border-color: transparent !important;
       box-shadow: none !important;
+    }
+    [data-elastic-ready="1"] > .fl-elastic-tab-btn:not([aria-selected="true"]):hover {
+      background: var(--bg-row-hover) !important;
+    }
+    [data-elastic-ready="1"] > .fl-elastic-tab-btn[aria-selected="true"].nav-btn,
+    [data-elastic-ready="1"] > .fl-elastic-tab-btn[aria-selected="true"].drawer-tab-btn {
+      color: var(--pill-active-text) !important;
+    }
+    [data-elastic-ready="1"] > .fl-elastic-tab-btn[aria-selected="true"]:not(.nav-btn):not(.drawer-tab-btn) {
+      color: var(--accent) !important;
+      font-weight: 600;
     }
 
     /* 3. HoldToConfirmButton (1300ms linear fill + zero-jitter label) */
@@ -1200,8 +1206,8 @@
     <!-- Main Content Column -->
     <div class="flex-1 lg:pl-[92px] flex flex-col min-h-screen pb-20 md:pb-10">
 
-      <!-- Floating Top Pill Navigation Bar (z-30) -->
-      <header class="sticky top-0 z-30 py-3.5">
+      <!-- Floating Top Pill Navigation Bar (z-40 above dashboard deck, below z-50 modals) -->
+      <header class="sticky top-0 z-40 py-3.5">
         <div class="max-w-[1360px] w-full mx-auto px-4 sm:px-6 flex items-center justify-between gap-3 xl:gap-4">
           <div class="flex items-center gap-2.5 min-w-0">
             <div class="lg:hidden w-10 h-10 rounded-full bg-[var(--pill-active-bg)] text-[var(--pill-active-text)] flex items-center justify-center font-bold text-sm shrink-0">₹</div>
@@ -1260,11 +1266,13 @@
                     </button>
                   </div>
                 </div>
-                <div id="pop-notif-filters" class="px-4 py-2.5 border-b border-[var(--border-hairline-color)] flex flex-wrap items-center gap-1.5">
-                  <button type="button" data-notif-filter="all" class="notif-filter-btn px-2.5 py-1 rounded-full text-[11px] font-semibold glass-pill-active transition">All</button>
-                  <button type="button" data-notif-filter="bills_autopay" class="notif-filter-btn px-2.5 py-1 rounded-full text-[11px] font-semibold glass-btn-ghost transition">Bills &amp; Autopay</button>
-                  <button type="button" data-notif-filter="income" class="notif-filter-btn px-2.5 py-1 rounded-full text-[11px] font-semibold glass-btn-ghost transition">Income</button>
-                  <button type="button" data-notif-filter="collections" class="notif-filter-btn px-2.5 py-1 rounded-full text-[11px] font-semibold glass-btn-ghost transition">Collections</button>
+                <div class="px-4 py-2.5 border-b border-[var(--border-hairline-color)]">
+                  <div id="pop-notif-filters" class="inline-flex flex-wrap items-center gap-1 p-1 rounded-2xl glass-subcard">
+                    <button type="button" data-notif-filter="all" class="notif-filter-btn px-2.5 py-1 rounded-full text-[11px] font-semibold glass-pill-active transition">All</button>
+                    <button type="button" data-notif-filter="bills_autopay" class="notif-filter-btn px-2.5 py-1 rounded-full text-[11px] font-medium text-[var(--text-muted)] transition">Bills &amp; Autopay</button>
+                    <button type="button" data-notif-filter="income" class="notif-filter-btn px-2.5 py-1 rounded-full text-[11px] font-medium text-[var(--text-muted)] transition">Income</button>
+                    <button type="button" data-notif-filter="collections" class="notif-filter-btn px-2.5 py-1 rounded-full text-[11px] font-medium text-[var(--text-muted)] transition">Collections</button>
+                  </div>
                 </div>
                 <div id="header-notif-popover-list" class="p-3 overflow-y-auto flex-1 space-y-2"></div>
                 <div class="px-4 py-2.5 border-t border-[var(--border-hairline-color)] flex items-center justify-between gap-2">
@@ -1728,7 +1736,7 @@
                   <span class="text-xs text-[var(--text-muted)]">Combined chronological log of bill payments, auto-pay debits, and recurring income credits</span>
                 </div>
                 <div class="flex flex-wrap items-center gap-1.5">
-                  <div class="inline-flex items-center gap-1 p-0.5 rounded-xl glass-subcard">
+                  <div id="bills-hist-filter-bar" class="inline-flex items-center gap-1 p-0.5 rounded-xl glass-subcard">
                     <button type="button" data-bills-hist-filter="all" class="bills-hist-filter-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold glass-pill-active transition">All</button>
                     <button type="button" data-bills-hist-filter="bill" class="bills-hist-filter-btn px-2.5 py-1 rounded-lg text-[11px] font-medium text-[var(--text-muted)] transition">Bills</button>
                     <button type="button" data-bills-hist-filter="autopay" class="bills-hist-filter-btn px-2.5 py-1 rounded-lg text-[11px] font-medium text-[var(--text-muted)] transition">Auto-Pay</button>
@@ -1779,11 +1787,11 @@
             </div>
           </div>
 
-          <div class="flex flex-wrap items-center gap-2" id="notif-filters">
+          <div class="inline-flex flex-wrap items-center gap-1 p-1 rounded-2xl glass-subcard" id="notif-filters">
             <button type="button" data-notif-filter="all" class="notif-filter-btn px-3 py-1.5 rounded-full text-xs font-semibold glass-pill-active transition">All</button>
-            <button type="button" data-notif-filter="bills_autopay" class="notif-filter-btn px-3 py-1.5 rounded-full text-xs font-semibold glass-btn-ghost transition">Bills &amp; Autopay</button>
-            <button type="button" data-notif-filter="income" class="notif-filter-btn px-3 py-1.5 rounded-full text-xs font-semibold glass-btn-ghost transition">Income</button>
-            <button type="button" data-notif-filter="collections" class="notif-filter-btn px-3 py-1.5 rounded-full text-xs font-semibold glass-btn-ghost transition">Collections</button>
+            <button type="button" data-notif-filter="bills_autopay" class="notif-filter-btn px-3 py-1.5 rounded-full text-xs font-medium text-[var(--text-muted)] transition">Bills &amp; Autopay</button>
+            <button type="button" data-notif-filter="income" class="notif-filter-btn px-3 py-1.5 rounded-full text-xs font-medium text-[var(--text-muted)] transition">Income</button>
+            <button type="button" data-notif-filter="collections" class="notif-filter-btn px-3 py-1.5 rounded-full text-xs font-medium text-[var(--text-muted)] transition">Collections</button>
           </div>
 
           <div id="notifications-list" class="space-y-2.5"></div>
@@ -1852,7 +1860,7 @@
                     <span id="an-rhythm-subtitle" class="block text-xs text-[var(--text-muted)] truncate">Peak spending pattern across the selected timeframe</span>
                   </div>
                   <div class="flex items-center gap-1.5 shrink-0 self-start">
-                    <div class="flex items-center gap-1 glass-subcard p-0.5 rounded-xl whitespace-nowrap">
+                    <div id="an-rhythm-bar" class="flex items-center gap-1 glass-subcard p-0.5 rounded-xl whitespace-nowrap">
                       <button type="button" data-an-rhythm="this_week" class="an-rhythm-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold text-[var(--text-muted)] whitespace-nowrap transition">This Week</button>
                       <button type="button" data-an-rhythm="monthday" class="an-rhythm-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold text-[var(--text-muted)] whitespace-nowrap transition">Day of Month</button>
                       <button type="button" data-an-rhythm="weekday" class="an-rhythm-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold glass-pill-active whitespace-nowrap transition">Weekday</button>
@@ -1954,14 +1962,14 @@
                 <span class="text-[10px] opacity-70">&#9662;</span>
               </button>
             </div>
-            <div id="hist-quick-actions" class="flex flex-wrap items-center gap-1.5">
+            <div id="hist-quick-actions" class="inline-flex flex-wrap items-center gap-1 p-1 rounded-2xl glass-subcard">
               <button type="button" data-hist-quick-action="" class="hist-quick-filter-btn px-3 py-1 rounded-full text-[11px] font-semibold glass-pill-active transition">All Actions</button>
-              <button type="button" data-hist-quick-action="expense" class="hist-quick-filter-btn px-3 py-1 rounded-full text-[11px] font-semibold glass-btn-ghost transition">Expenses</button>
-              <button type="button" data-hist-quick-action="income" class="hist-quick-filter-btn px-3 py-1 rounded-full text-[11px] font-semibold glass-btn-ghost transition">Income</button>
-              <button type="button" data-hist-quick-action="transfer" class="hist-quick-filter-btn px-3 py-1 rounded-full text-[11px] font-semibold glass-btn-ghost transition">Transfers</button>
-              <button type="button" data-hist-quick-action="invest_buy" class="hist-quick-filter-btn px-3 py-1 rounded-full text-[11px] font-semibold glass-btn-ghost transition">Invest Buy</button>
-              <button type="button" data-hist-quick-action="invest_sell" class="hist-quick-filter-btn px-3 py-1 rounded-full text-[11px] font-semibold glass-btn-ghost transition">Invest Sell</button>
-              <button type="button" data-hist-quick-action="reserve_allocation" class="hist-quick-filter-btn px-3 py-1 rounded-full text-[11px] font-semibold glass-btn-ghost transition">Reserves</button>
+              <button type="button" data-hist-quick-action="expense" class="hist-quick-filter-btn px-3 py-1 rounded-full text-[11px] font-medium text-[var(--text-muted)] transition">Expenses</button>
+              <button type="button" data-hist-quick-action="income" class="hist-quick-filter-btn px-3 py-1 rounded-full text-[11px] font-medium text-[var(--text-muted)] transition">Income</button>
+              <button type="button" data-hist-quick-action="transfer" class="hist-quick-filter-btn px-3 py-1 rounded-full text-[11px] font-medium text-[var(--text-muted)] transition">Transfers</button>
+              <button type="button" data-hist-quick-action="invest_buy" class="hist-quick-filter-btn px-3 py-1 rounded-full text-[11px] font-medium text-[var(--text-muted)] transition">Invest Buy</button>
+              <button type="button" data-hist-quick-action="invest_sell" class="hist-quick-filter-btn px-3 py-1 rounded-full text-[11px] font-medium text-[var(--text-muted)] transition">Invest Sell</button>
+              <button type="button" data-hist-quick-action="reserve_allocation" class="hist-quick-filter-btn px-3 py-1 rounded-full text-[11px] font-medium text-[var(--text-muted)] transition">Reserves</button>
             </div>
             <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
               <select id="hist-filter-action" class="px-3 py-2 rounded-xl text-xs font-medium">
@@ -2144,7 +2152,7 @@
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-5">
                 <div>
                   <label class="block text-xs font-semibold text-[var(--text-muted)] mb-2">Theme</label>
-                  <div class="grid grid-cols-3 gap-2" id="theme-selector">
+                  <div class="grid grid-cols-3 gap-1 p-1 rounded-2xl glass-subcard" id="theme-selector">
                     <button type="button" data-theme-val="light" class="theme-opt-btn py-2 px-3 rounded-xl text-xs font-semibold">Light</button>
                     <button type="button" data-theme-val="dark" class="theme-opt-btn py-2 px-3 rounded-xl text-xs font-semibold">Dark</button>
                     <button type="button" data-theme-val="system" class="theme-opt-btn py-2 px-3 rounded-xl text-xs font-semibold">System</button>
@@ -2411,7 +2419,7 @@
         </div>
         <div id="rem-wallet-wrap" class="space-y-2.5">
           <label id="rem-wallet-label" class="block text-xs font-medium text-[var(--text-secondary)]">Account Action</label>
-          <div id="rem-mode-pills" class="grid grid-cols-2 gap-2">
+          <div id="rem-mode-pills" class="grid grid-cols-2 gap-1 p-1 rounded-2xl glass-subcard">
             <button type="button" id="rem-mode-wallet-btn" class="px-3 py-2 rounded-xl text-xs font-semibold transition">Debit Bank / Cash</button>
             <button type="button" id="rem-mode-iso-btn" class="px-3 py-2 rounded-xl text-xs font-semibold transition">Keep Isolated</button>
           </div>
@@ -2739,12 +2747,12 @@
 
   <script src="/static/motion/index.js?v=2"></script>
   <script src="/static/motion/ExpandableSearch.js?v=1"></script>
-  <script src="/static/motion/ElasticTabs.js?v=2"></script>
+  <script src="/static/motion/ElasticTabs.js?v=4"></script>
   <script src="/static/motion/SquashToggle.js?v=2"></script>
   <script src="/static/motion/OriginPopover.js?v=2"></script>
   <script src="/static/motion/HoldToConfirmButton.js?v=2"></script>
   <script src="/static/motion/UndoToastProvider.js?v=2"></script>
   <script src="/static/motion/StackedCardDeck.js?v=3"></script>
-  <script src="/static/app.js?v=52"></script>
+  <script src="/static/app.js?v=53"></script>
 </body>
 </html>
