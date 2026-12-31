@@ -613,6 +613,71 @@
       pointer-events: none;
     }
 
+    /* 5. StackedCardDeck (Dashboard Upcoming & Due Bills) */
+    #bills-deck-stage {
+      position: relative;
+      width: 100%;
+    }
+    .bills-deck-card {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      border-radius: 22px;
+      border: var(--border-hairline);
+      background: rgba(255, 253, 249, 0.92);
+      -webkit-backdrop-filter: blur(18px) saturate(145%);
+      backdrop-filter: blur(18px) saturate(145%);
+      box-shadow: 0 2px 6px rgba(23, 37, 31, 0.04), 0 14px 32px -16px rgba(23, 37, 31, 0.16);
+      transform-origin: 50% 0%;
+      will-change: transform, opacity;
+    }
+    html.dark .bills-deck-card {
+      background: linear-gradient(180deg, rgba(36, 55, 45, 0.88) 0%, rgba(23, 37, 31, 0.92) 100%);
+      border-top-color: rgba(241, 235, 221, 0.14);
+      box-shadow: 0 1px 0 rgba(241, 235, 221, 0.07) inset, 0 16px 36px -16px rgba(5, 10, 8, 0.78);
+    }
+    .bills-deck-card-tint-neg {
+      background: linear-gradient(135deg, var(--neg-soft) 0%, transparent 72%), rgba(255, 253, 249, 0.94);
+      border-color: var(--neg-border);
+    }
+    html.dark .bills-deck-card-tint-neg {
+      background: linear-gradient(135deg, var(--neg-soft) 0%, transparent 72%), linear-gradient(180deg, rgba(36, 55, 45, 0.90) 0%, rgba(23, 37, 31, 0.94) 100%);
+      border-color: var(--neg-border);
+    }
+    .bills-deck-card-tint-warn {
+      background: linear-gradient(135deg, var(--warn-soft) 0%, transparent 72%), rgba(255, 253, 249, 0.94);
+      border-color: var(--warn-border);
+    }
+    html.dark .bills-deck-card-tint-warn {
+      background: linear-gradient(135deg, var(--warn-soft) 0%, transparent 72%), linear-gradient(180deg, rgba(36, 55, 45, 0.90) 0%, rgba(23, 37, 31, 0.94) 100%);
+      border-color: var(--warn-border);
+    }
+    .bills-deck-card-tint-accent {
+      background: linear-gradient(135deg, var(--accent-soft) 0%, transparent 72%), rgba(255, 253, 249, 0.94);
+      border-color: var(--accent-border);
+    }
+    html.dark .bills-deck-card-tint-accent {
+      background: linear-gradient(135deg, var(--accent-soft) 0%, transparent 72%), linear-gradient(180deg, rgba(36, 55, 45, 0.90) 0%, rgba(23, 37, 31, 0.94) 100%);
+      border-color: var(--accent-border);
+    }
+    .bills-deck-content {
+      transition: opacity 170ms ease;
+    }
+    .bills-deck-card:not(.is-front):not(.is-expanded) .bills-deck-content {
+      opacity: 0;
+      pointer-events: none;
+    }
+    .bills-deck-chevron {
+      transition: transform 280ms var(--fl-ease);
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .bills-deck-chevron,
+      .bills-deck-content {
+        transition: opacity 120ms ease !important;
+      }
+    }
+
     /* Floating Popover / Modal Layer */
     .glass-modal {
       background: var(--bg-elevated);
@@ -984,16 +1049,25 @@
     @media (prefers-reduced-transparency: reduce) {
       .glass-base,
       .glass-card,
-      .glass-modal {
+      .glass-modal,
+      .bills-deck-card {
         -webkit-backdrop-filter: none !important;
         backdrop-filter: none !important;
       }
       .glass-base,
       .glass-card,
-      .glass-modal { background: #FFFDF9; }
+      .glass-modal,
+      .bills-deck-card { background: #FFFDF9; }
+      .bills-deck-card-tint-neg { background: #FDF0F2; }
+      .bills-deck-card-tint-warn { background: #FAF3E3; }
+      .bills-deck-card-tint-accent { background: #EEF2EC; }
       html.dark .glass-base { background: #17251F; }
       html.dark .glass-card { background: #213429; }
       html.dark .glass-modal { background: #22342B; }
+      html.dark .bills-deck-card { background: #213429; }
+      html.dark .bills-deck-card-tint-neg { background: #362226; }
+      html.dark .bills-deck-card-tint-warn { background: #333524; }
+      html.dark .bills-deck-card-tint-accent { background: #25382C; }
     }
 
     @media (prefers-contrast: more) {
@@ -2663,13 +2737,14 @@
     </div>
   </div>
 
-  <script src="/static/motion/index.js?v=1"></script>
+  <script src="/static/motion/index.js?v=2"></script>
   <script src="/static/motion/ExpandableSearch.js?v=1"></script>
   <script src="/static/motion/ElasticTabs.js?v=2"></script>
   <script src="/static/motion/SquashToggle.js?v=2"></script>
   <script src="/static/motion/OriginPopover.js?v=2"></script>
   <script src="/static/motion/HoldToConfirmButton.js?v=2"></script>
   <script src="/static/motion/UndoToastProvider.js?v=2"></script>
-  <script src="/static/app.js?v=50"></script>
+  <script src="/static/motion/StackedCardDeck.js?v=3"></script>
+  <script src="/static/app.js?v=52"></script>
 </body>
 </html>

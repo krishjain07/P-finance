@@ -54,6 +54,37 @@
     return { frames, durationMs: Math.round(durationSec * 1000) };
   }
 
+  /**
+   * Integrate a 1D damped harmonic oscillator from 0 -> 1 for spring transitions.
+   * Defaults match expand/collapse deck spec: stiffness 320, damping 28, mass 0.9.
+   */
+  function generateSpringProgress(opts = {}) {
+    const stiffness = opts.stiffness ?? 320;
+    const damping = opts.damping ?? 28;
+    const mass = opts.mass ?? 0.9;
+    const durationSec = opts.durationSec ?? 0.46;
+    const steps = opts.steps ?? 28;
+
+    const dt = durationSec / steps;
+    let p = 0; // position (0 -> 1)
+    let v = opts.velocity ?? 0;
+    const out = [];
+    for (let i = 0; i <= steps; i++) {
+      if (i === steps) {
+        out.push(1);
+        break;
+      }
+      out.push(p);
+      const subDt = dt / 4;
+      for (let s = 0; s < 4; s++) {
+        const a = (stiffness * (1 - p) - damping * v) / mass;
+        v += a * subDt;
+        p += v * subDt;
+      }
+    }
+    return { values: out, durationMs: Math.round(durationSec * 1000) };
+  }
+
   function safeAnimate(el, keyframes, options) {
     if (!el || typeof el.animate !== 'function') return null;
     try {
@@ -65,5 +96,6 @@
 
   Motion.prefersReducedMotion = prefersReducedMotion;
   Motion.generateSpringScaleFrames = generateSpringScaleFrames;
+  Motion.generateSpringProgress = generateSpringProgress;
   Motion.safeAnimate = safeAnimate;
 })(window);

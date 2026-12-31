@@ -59,4 +59,4 @@
 
 ## 4. Strict Preservation & Motion Contract
 - **Zero Functional Changes:** Database schemas, storage keys, balances, **Two-Cycle Cash Flow Waterfall**, IST scheduling/holiday logic, **Confirmed/Potential** & **This Cycle/Deferred** toggles (including active highlight + `.status-pill-inactive` blur), and Excel export stay 100% intact.
-- **Global 60fps Motion Primitives (`static/motion/`):** `ExpandableSearch`, `ElasticTabs`, `SquashToggle`, `OriginPopover`, `HoldToConfirmButton` (1300ms rose sweep), and `UndoToastProvider` (10s countdown queue) remain wired everywhere with full `@media (prefers-reduced-motion: reduce)` and `@media (prefers-reduced-transparency: reduce)` support.
+- **Global 60fps Motion Primitives (`static/motion/`):** `ExpandableSearch`, `ElasticTabs`, `SquashToggle`, `OriginPopover`, `HoldToConfirmButton` (1300ms rose sweep), `UndoToastProvider` (10s countdown queue), and `StackedCardDeck` (Dashboard *Upcoming & Due Bills* wallet-style stacked deck with 3-button cycling and spring expand/collapse) remain wired everywhere with full `@media (prefers-reduced-motion: reduce)` and `@media (prefers-reduced-transparency: reduce)` support.

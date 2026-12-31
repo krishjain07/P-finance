@@ -3256,6 +3256,7 @@ class FinanceAppTestSuite(unittest.TestCase):
             "/static/motion/OriginPopover.js",
             "/static/motion/HoldToConfirmButton.js",
             "/static/motion/UndoToastProvider.js",
+            "/static/motion/StackedCardDeck.js",
         )
         motion_sources = {}
         for mf in motion_files:
@@ -3273,6 +3274,7 @@ class FinanceAppTestSuite(unittest.TestCase):
         self.assertIn("damping: 22", motion_sources["/static/motion/SquashToggle.js"])
         self.assertIn("transformOrigin", motion_sources["/static/motion/OriginPopover.js"])
         self.assertIn("HOLD_DURATION_MS = 1300", motion_sources["/static/motion/HoldToConfirmButton.js"])
+        self.assertIn("PEEK_OFFSETS", motion_sources["/static/motion/StackedCardDeck.js"])
         self.assertIn("fl:hold-confirm", motion_sources["/static/motion/HoldToConfirmButton.js"])
         self.assertIn("focusout", motion_sources["/static/motion/HoldToConfirmButton.js"])
         self.assertIn("UNDO_WINDOW_MS = 10000", motion_sources["/static/motion/UndoToastProvider.js"])
@@ -3327,6 +3329,7 @@ class FinanceAppTestSuite(unittest.TestCase):
             "Motion.ExpandableSearch?.init",
             "Motion.OriginPopover?.openMenu",
             "Motion.SquashToggle?.bounceBySelector",
+            "Motion.StackedCardDeck.create",
         ):
             self.assertIn(contract_marker, js, f"Missing motion integration contract in app.js: {contract_marker}")
 
@@ -3334,6 +3337,7 @@ class FinanceAppTestSuite(unittest.TestCase):
         self.assertIn("@media (prefers-reduced-motion: reduce)", html)
         self.assertIn(".fl-hold-btn", html)
         self.assertIn(".fl-elastic-pill", html)
+        self.assertIn(".bills-deck-card", html)
 
 
 if __name__ == "__main__":

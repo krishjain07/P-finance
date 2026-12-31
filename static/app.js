@@ -50,6 +50,9 @@
     settledExpanded: false,
     editingGroupId: null,
     settingsPanel: null,
+    billsDeckIdx: 0,
+    billsDeckExpanded: false,
+    billsDeckInst: null,
   };
 
   const $ = (sel, root = document) => root.querySelector(sel);
@@ -972,67 +975,93 @@
   function renderHomeScreen() {
     const { kpis, wallets, card_reminders = [], bill_reminders = [], bills_summary = {} } = state.dashboard;
     const upcomingBills = (state.bills?.bills || []).filter((b) => b.status === 'upcoming');
-    const hasDuesOrUpcoming = card_reminders.length > 0 || bill_reminders.length > 0 || upcomingBills.length > 0;
+    const dueCount = card_reminders.length + bill_reminders.length;
 
     const remEl = $('#home-cc-reminders');
-    if (!hasDuesOrUpcoming) {
-      remEl.classList.add('hidden');
-      remEl.innerHTML = '';
-    } else {
-      remEl.classList.remove('hidden');
-      const totalCardDue = round2(card_reminders.reduce((s, c) => s + Number(c.billed_due || 0), 0));
-      const totalRecDue = round2(bill_reminders.reduce((s, b) => s + Number(b.amount || 0), 0));
-      const unifiedDue = round2(totalCardDue + totalRecDue);
+    state.billsDeckInst?.destroy?.();
+    state.billsDeckInst = null;
 
-      const ccHtml = card_reminders
-        .map((c) => {
-          const urgent = c.reminder_level === 'overdue' || c.reminder_level === 'due_today';
-          const soon = c.reminder_level === 'due_soon';
-          const wrapCls = urgent
-            ? 'glass-card border-[var(--neg-border)] bg-[var(--neg-soft)] text-[var(--neg-text)]'
-            : soon
-            ? 'glass-card border-[var(--warn-border)] bg-[var(--warn-soft)] text-[var(--warn-text)]'
-            : 'glass-card border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--text-primary)]';
-          const btnCls = urgent
-            ? 'glass-btn-rose'
-            : soon
-            ? 'bg-[var(--warn-soft)] hover:bg-[var(--warn-soft)] border border-[var(--warn-border)] text-[var(--warn-text)]'
-            : 'glass-btn-primary';
-          return `
-            <div class="rounded-[18px] px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${wrapCls}">
-              <div class="space-y-0.5">
+    remEl.classList.remove('hidden');
+    const totalCardDue = round2(card_reminders.reduce((s, c) => s + Number(c.billed_due || 0), 0));
+    const totalRecDue = round2(bill_reminders.reduce((s, b) => s + Number(b.amount || 0), 0));
+    const unifiedDue = round2(totalCardDue + totalRecDue);
+
+    if (dueCount <= 1) state.billsDeckExpanded = false;
+    state.billsDeckIdx = dueCount > 0 ? Math.max(0, Math.min(state.billsDeckIdx, dueCount - 1)) : 0;
+
+    const navBtnsHtml =
+      dueCount > 1
+        ? `<div class="inline-flex items-center gap-1 shrink-0">
+            <button type="button" data-deck-prev="1" data-squash-toggle="1" aria-label="Previous bill" title="Previous bill"
+              class="w-8 h-8 rounded-full glass-btn-ghost flex items-center justify-center transition">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/></svg>
+            </button>
+            <button type="button" data-deck-expand="1" data-squash-toggle="1" aria-label="Expand all bills" aria-expanded="false" title="Expand all bills"
+              class="w-8 h-8 rounded-full glass-btn-ghost flex items-center justify-center transition">
+              <svg class="bills-deck-chevron w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+            </button>
+            <button type="button" data-deck-next="1" data-squash-toggle="1" aria-label="Next bill" title="Next bill"
+              class="w-8 h-8 rounded-full glass-btn-ghost flex items-center justify-center transition">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
+            </button>
+          </div>`
+        : '';
+
+    const ccHtml = card_reminders
+      .map((c) => {
+        const urgent = c.reminder_level === 'overdue' || c.reminder_level === 'due_today';
+        const soon = c.reminder_level === 'due_soon';
+        const tintCls = urgent
+          ? 'bills-deck-card-tint-neg text-[var(--neg-text)]'
+          : soon
+          ? 'bills-deck-card-tint-warn text-[var(--warn-text)]'
+          : 'bills-deck-card-tint-accent text-[var(--text-primary)]';
+        const btnCls = urgent
+          ? 'glass-btn-rose'
+          : soon
+          ? 'bg-[var(--warn-soft)] hover:bg-[var(--warn-soft)] border border-[var(--warn-border)] text-[var(--warn-text)]'
+          : 'glass-btn-primary';
+        return `
+          <div data-deck-card="cc:${c.wallet_id}" class="bills-deck-card ${tintCls} px-4 py-3.5">
+            <div class="bills-deck-content flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div class="space-y-0.5 min-w-0">
                 <div class="text-xs sm:text-sm font-bold flex flex-wrap items-center gap-2">
                   <span>Credit Card Due: ${esc(c.name)}</span>
                   <span class="px-2.5 py-0.5 rounded-full bg-[var(--bg-well)] border border-[var(--border-strong)] text-[11px] font-bold">Billed Due: ${moneySpan(c.billed_due)}</span>
                 </div>
                 <div class="text-xs opacity-90">${esc(c.reminder_text)} • Unbilled (next bill ${esc(fmtShortDate(c.next_bill_date))}): ${moneySpan(c.unbilled_amount)}</div>
               </div>
-              <button type="button" data-pay-card="${c.wallet_id}" data-pay-amount="${c.billed_due.toFixed(2)}" data-pay-kind="billed"
-                class="px-3.5 py-2 rounded-xl text-xs font-semibold shrink-0 transition ${btnCls}">
-                Pay Billed Due →
-              </button>
-            </div>`;
-        })
-        .join('');
+              <div class="flex items-center gap-2 shrink-0 flex-wrap sm:flex-nowrap">
+                <button type="button" data-pay-card="${c.wallet_id}" data-pay-amount="${c.billed_due.toFixed(2)}" data-pay-kind="billed"
+                  class="px-3.5 py-2 rounded-xl text-xs font-semibold shrink-0 transition ${btnCls}">
+                  Pay Billed Due →
+                </button>
+                ${navBtnsHtml}
+              </div>
+            </div>
+          </div>`;
+      })
+      .join('');
 
-      const billHtml = bill_reminders
-        .map((b) => {
-          const isOverdue = b.status === 'overdue';
-          const isDueToday = b.days_until_due === 0;
-          const wrapCls = isOverdue
-            ? 'glass-card border-[var(--neg-border)] bg-[var(--neg-soft)] text-[var(--neg-text)]'
-            : isDueToday
-            ? 'glass-card border-[var(--warn-border)] bg-[var(--warn-soft)] text-[var(--warn-text)]'
-            : 'glass-card border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--text-primary)]';
-          const badgeCls = isOverdue
-            ? 'bg-[var(--neg-soft)] border border-[var(--neg-border)] text-[var(--neg-text)]'
-            : isDueToday
-            ? 'bg-[var(--warn-soft)] border border-[var(--warn-border)] text-[var(--warn-text)]'
-            : 'glass-pill-active';
-          const btnCls = isOverdue ? 'glass-btn-rose' : 'glass-btn-emerald';
-          return `
-            <div class="rounded-[18px] px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${wrapCls}">
-              <div class="space-y-0.5">
+    const billHtml = bill_reminders
+      .map((b) => {
+        const isOverdue = b.status === 'overdue';
+        const isDueToday = b.days_until_due === 0;
+        const tintCls = isOverdue
+          ? 'bills-deck-card-tint-neg text-[var(--neg-text)]'
+          : isDueToday
+          ? 'bills-deck-card-tint-warn text-[var(--warn-text)]'
+          : 'bills-deck-card-tint-accent text-[var(--text-primary)]';
+        const badgeCls = isOverdue
+          ? 'bg-[var(--neg-soft)] border border-[var(--neg-border)] text-[var(--neg-text)]'
+          : isDueToday
+          ? 'bg-[var(--warn-soft)] border border-[var(--warn-border)] text-[var(--warn-text)]'
+          : 'glass-pill-active';
+        const btnCls = isOverdue ? 'glass-btn-rose' : 'glass-btn-emerald';
+        return `
+          <div data-deck-card="bill:${b.id}" class="bills-deck-card ${tintCls} px-4 py-3.5">
+            <div class="bills-deck-content flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div class="space-y-0.5 min-w-0">
                 <div class="text-xs sm:text-sm font-bold flex flex-wrap items-center gap-2">
                   <span>Monthly Bill: ${esc(b.name)}</span>
                   <span class="px-2.5 py-0.5 rounded-full bg-[var(--bg-well)] border border-[var(--border-strong)] text-[11px] font-bold">${moneySpan(b.amount)}</span>
@@ -1040,37 +1069,67 @@
                 </div>
                 <div class="text-xs opacity-90">${esc(b.status_text)}${b.default_wallet_name ? ` • Default: ${esc(b.default_wallet_name)}` : ''}</div>
               </div>
-              <button type="button" data-bill-pay="${b.id}"
-                class="px-3.5 py-2 rounded-xl text-xs font-semibold shrink-0 transition ${btnCls}">
-                Pay Now →
-              </button>
-            </div>`;
-        })
-        .join('');
-
-      const upcomingBanner = upcomingBills.length > 0
-        ? `<div class="glass-subcard px-4 py-2.5 rounded-2xl flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div class="flex flex-wrap items-center gap-2 min-w-0">
-              <span class="px-2 py-0.5 rounded-full glass-pill-active text-[10px] font-bold">Upcoming Bills (${upcomingBills.length})</span>
-              <span class="text-[var(--text-secondary)] truncate">
-                ${upcomingBills.slice(0, 3).map((b) => `${esc(b.name)} ${fmtINR(b.amount)} (Due ${esc(fmtShortDate(b.due_date))})`).join(' • ')}${upcomingBills.length > 3 ? ` +${upcomingBills.length - 3} more` : ''}
-              </span>
+              <div class="flex items-center gap-2 shrink-0 flex-wrap sm:flex-nowrap">
+                <button type="button" data-bill-pay="${b.id}"
+                  class="px-3.5 py-2 rounded-xl text-xs font-semibold shrink-0 transition ${btnCls}">
+                  Pay Now →
+                </button>
+                ${navBtnsHtml}
+              </div>
             </div>
-            <button type="button" data-open-bills-tab="1" class="text-[11px] font-semibold text-[var(--accent)] hover:underline shrink-0">View All →</button>
-          </div>`
-        : '';
+          </div>`;
+      })
+      .join('');
 
-      const headerBar = `
-        <div class="flex flex-wrap items-center justify-between gap-2 px-1">
-          <div class="flex flex-wrap items-center gap-2">
-            <h3 class="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">Upcoming &amp; Due Bills</h3>
-            ${unifiedDue > 0 ? `<span class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[var(--neg-soft)] border border-[var(--neg-border)] text-[var(--neg-text)]">Total Due Now: ${moneySpan(unifiedDue)}</span>` : ''}
-            ${bills_summary?.upcoming_count > 0 ? `<span class="text-[11px] font-medium text-[var(--text-muted)]">Upcoming: ${moneySpan(bills_summary.upcoming_total)}</span>` : ''}
+    const upcomingBanner = upcomingBills.length > 0
+      ? `<div class="glass-subcard px-4 py-2.5 rounded-2xl flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div class="flex flex-wrap items-center gap-2 min-w-0">
+            <span class="px-2 py-0.5 rounded-full glass-pill-active text-[10px] font-bold">Upcoming Bills (${upcomingBills.length})</span>
+            <span class="text-[var(--text-secondary)] truncate">
+              ${upcomingBills.slice(0, 3).map((b) => `${esc(b.name)} ${fmtINR(b.amount)} (Due ${esc(fmtShortDate(b.due_date))})`).join(' • ')}${upcomingBills.length > 3 ? ` +${upcomingBills.length - 3} more` : ''}
+            </span>
           </div>
-          <button type="button" data-open-bills-tab="1" class="text-xs text-[var(--accent)] font-semibold hover:underline">Manage Recurring Bills →</button>
-        </div>`;
+          <button type="button" data-open-bills-tab="1" class="text-[11px] font-semibold text-[var(--accent)] hover:underline shrink-0">View All →</button>
+        </div>`
+      : '';
 
-      remEl.innerHTML = `${headerBar}${ccHtml}${billHtml}${upcomingBanner}`;
+    const emptyDeckCard = dueCount === 0 && upcomingBills.length === 0
+      ? `<div class="glass-card rounded-[22px] px-4 py-3 flex items-center justify-between gap-3">
+          <div class="flex items-center gap-2.5 text-xs sm:text-sm font-medium text-[var(--text-secondary)]">
+            <span class="w-2.5 h-2.5 rounded-full bg-[var(--pos)] shrink-0"></span>
+            <span>All caught up — no upcoming or due bills right now.</span>
+          </div>
+          <button type="button" data-open-bills-tab="1" class="text-xs font-semibold text-[var(--accent)] hover:underline shrink-0">Schedule Bill →</button>
+        </div>`
+      : '';
+
+    const headerBar = `
+      <div id="bills-deck-header" class="flex flex-wrap items-center justify-between gap-2 px-1">
+        <div class="flex flex-wrap items-center gap-2">
+          <h3 class="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">Upcoming &amp; Due Bills</h3>
+          ${unifiedDue > 0 ? `<span class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[var(--neg-soft)] border border-[var(--neg-border)] text-[var(--neg-text)] tabular-nums">Total Due Now: ${moneySpan(unifiedDue)}</span>` : ''}
+          <span id="bills-deck-pos" class="${dueCount > 1 ? '' : 'hidden'} text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[var(--bg-well)] border border-[var(--border-hairline-color)] text-[var(--text-secondary)] tabular-nums">${state.billsDeckIdx + 1} / ${dueCount}</span>
+          ${bills_summary?.upcoming_count > 0 ? `<span class="text-[11px] font-medium text-[var(--text-muted)]">Upcoming: ${moneySpan(bills_summary.upcoming_total)}</span>` : ''}
+        </div>
+        <button type="button" data-open-bills-tab="1" class="text-xs text-[var(--accent)] font-semibold hover:underline">Manage Recurring Bills →</button>
+      </div>`;
+
+    const deckStageHtml = dueCount > 0
+      ? `<div id="bills-deck-stage" class="relative" tabindex="0" aria-label="Upcoming and due bills deck">${ccHtml}${billHtml}</div>`
+      : '';
+
+    remEl.innerHTML = `${headerBar}${deckStageHtml}${emptyDeckCard}${upcomingBanner}`;
+
+    if (dueCount > 0 && Motion.StackedCardDeck) {
+      state.billsDeckInst = Motion.StackedCardDeck.create($('#bills-deck-stage'), {
+        initialIndex: state.billsDeckIdx,
+        initialExpanded: state.billsDeckExpanded,
+        positionEl: $('#bills-deck-pos'),
+        onChange: ({ activeIndex, expanded }) => {
+          state.billsDeckIdx = activeIndex;
+          state.billsDeckExpanded = expanded;
+        },
+      });
     }
 
     const ccSub =
