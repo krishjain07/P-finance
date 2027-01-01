@@ -41,30 +41,34 @@
        Dark Mode: Clean Obsidian Forest (#17251F) & Warm Cream (#F1EBDD)
        ===================================================================== */
     :root {
-      /* Exact Core Tokens — Light Mode */
+      /* Exact Core Tokens — Light Mode (Warm Cream + Alabaster Optical Glass) */
       --bg-canvas: #F1EBDD;
-      --bg-card: rgba(255, 253, 249, 0.78);
-      --bg-card-hover: rgba(255, 254, 252, 0.94);
-      --bg-chrome: rgba(255, 253, 249, 0.80);
+      --bg-card: rgba(255, 253, 249, 0.72);
+      --bg-card-webgl: rgba(255, 253, 249, 0.58);
+      --bg-card-hover: rgba(255, 254, 252, 0.88);
+      --bg-chrome: rgba(255, 253, 249, 0.76);
       --bg-well: rgba(23, 37, 31, 0.045);
-      --bg-elevated: #FFFFFF;
+      --bg-elevated: rgba(255, 253, 249, 0.95);
       --bg-row-hover: rgba(23, 37, 31, 0.04);
-      --bg-input: rgba(255, 255, 255, 0.88);
+      --bg-input: rgba(255, 255, 255, 0.86);
       --backdrop-scrim: rgba(23, 37, 31, 0.44);
-      --border-hairline-color: rgba(23, 37, 31, 0.08);
+      --border-hairline-color: rgba(23, 37, 31, 0.09);
       --border-hairline: 1px solid var(--border-hairline-color);
       --border-strong: rgba(23, 37, 31, 0.16);
-      --border-rim: rgba(255, 255, 255, 0.92);
+      --border-rim: rgba(255, 255, 255, 0.94);
+      --rim-highlight: rgba(255, 255, 255, 0.94);
+      --rim-left: rgba(255, 255, 255, 0.70);
+      --prism-caustic: rgba(214, 201, 154, 0.16);
       --text-primary: #17251F;
-      --text-secondary: rgba(23, 37, 31, 0.74);
-      --text-muted: rgba(23, 37, 31, 0.66);
+      --text-secondary: rgba(23, 37, 31, 0.76);
+      --text-muted: rgba(23, 37, 31, 0.68);
       --pill-active-bg: #17251F;
       --pill-active-text: #F1EBDD;
       --btn-primary-bg: #17251F;
       --btn-primary-bg-hover: #263B32;
       --btn-primary-text: #F1EBDD;
-      --btn-secondary-bg: rgba(23, 37, 31, 0.06);
-      --btn-secondary-bg-hover: rgba(23, 37, 31, 0.11);
+      --btn-secondary-bg: rgba(255, 253, 249, 0.62);
+      --btn-secondary-bg-hover: rgba(255, 254, 252, 0.86);
       --btn-secondary-text: #17251F;
 
       /* Restrained Accent & Semantic Financial Colors (Data Meaning Only) */
@@ -130,30 +134,34 @@
     }
 
     html.dark {
-      /* Exact Core Tokens — Dark Mode (Clean Obsidian Forest) */
+      /* Exact Core Tokens — Dark Mode (Clean Obsidian Forest + Deep Pine Optical Glass) */
       --bg-canvas: #17251F;
-      --bg-card: rgba(52, 75, 58, 0.30);
-      --bg-card-hover: rgba(52, 75, 58, 0.42);
-      --bg-chrome: rgba(23, 37, 31, 0.78);
+      --bg-card: rgba(52, 75, 58, 0.28);
+      --bg-card-webgl: rgba(52, 75, 58, 0.20);
+      --bg-card-hover: rgba(52, 75, 58, 0.40);
+      --bg-chrome: rgba(23, 37, 31, 0.74);
       --bg-well: rgba(23, 37, 31, 0.56);
-      --bg-elevated: rgba(34, 52, 43, 0.92);
+      --bg-elevated: rgba(20, 33, 27, 0.95);
       --bg-row-hover: rgba(241, 235, 221, 0.05);
-      --bg-input: rgba(18, 30, 25, 0.68);
+      --bg-input: rgba(18, 30, 25, 0.72);
       --backdrop-scrim: rgba(12, 20, 17, 0.72);
-      --border-hairline-color: rgba(241, 235, 221, 0.09);
+      --border-hairline-color: rgba(241, 235, 221, 0.10);
       --border-hairline: 1px solid var(--border-hairline-color);
-      --border-strong: rgba(241, 235, 221, 0.18);
-      --border-rim: rgba(241, 235, 221, 0.14);
+      --border-strong: rgba(241, 235, 221, 0.19);
+      --border-rim: rgba(241, 235, 221, 0.20);
+      --rim-highlight: rgba(241, 235, 221, 0.22);
+      --rim-left: rgba(241, 235, 221, 0.11);
+      --prism-caustic: rgba(214, 201, 154, 0.12);
       --text-primary: #F1EBDD;
-      --text-secondary: rgba(241, 235, 221, 0.72);
-      --text-muted: rgba(241, 235, 221, 0.58);
+      --text-secondary: rgba(241, 235, 221, 0.76);
+      --text-muted: rgba(241, 235, 221, 0.62);
       --pill-active-bg: #F1EBDD;
       --pill-active-text: #17251F;
       --btn-primary-bg: #D6C99A;
       --btn-primary-bg-hover: #F1EBDD;
       --btn-primary-text: #17251F;
-      --btn-secondary-bg: rgba(241, 235, 221, 0.07);
-      --btn-secondary-bg-hover: rgba(241, 235, 221, 0.13);
+      --btn-secondary-bg: rgba(52, 75, 58, 0.34);
+      --btn-secondary-bg-hover: rgba(52, 75, 58, 0.50);
       --btn-secondary-text: #F1EBDD;
 
       /* Restrained Accent & Semantic Financial Colors (Data Meaning Only) */
@@ -229,42 +237,58 @@
     }
     ::-webkit-scrollbar-thumb:hover { background-color: var(--fl-scrollbar-hover); }
 
-    /* Minimal atmospheric light field (90/8/2 quiet luxury restraint) */
+    /* Quiet-Luxury Ambient Backdrop Layer (feeds WebGL SDF refraction & CSS fallback) */
     #ambient-canvas {
       position: fixed;
       inset: 0;
       pointer-events: none;
-      z-index: 0;
+      z-index: -1;
       background:
-        radial-gradient(64% 46% at 50% 0%, rgba(214, 201, 154, 0.14) 0%, transparent 64%),
-        radial-gradient(48% 44% at 88% 92%, rgba(52, 75, 58, 0.05) 0%, transparent 60%);
+        radial-gradient(66% 48% at 50% 4%, rgba(255, 253, 249, 0.55) 0%, transparent 64%),
+        radial-gradient(54% 46% at 84% 22%, rgba(214, 201, 154, 0.14) 0%, transparent 62%),
+        radial-gradient(48% 44% at 14% 88%, rgba(52, 75, 58, 0.06) 0%, transparent 60%);
     }
 
     html.dark #ambient-canvas {
       background:
-        radial-gradient(72% 48% at 50% 0%, rgba(52, 75, 58, 0.34) 0%, transparent 68%);
+        radial-gradient(68% 50% at 48% 4%, rgba(52, 75, 58, 0.36) 0%, transparent 66%),
+        radial-gradient(44% 38% at 82% 18%, rgba(214, 201, 154, 0.06) 0%, transparent 60%),
+        radial-gradient(48% 42% at 14% 84%, rgba(52, 75, 58, 0.22) 0%, transparent 62%);
     }
 
-    /* ==================== TRANSLUCENT MATERIAL LAYERS ==================== */
+    /* ==================== 4 OPTICAL GLASS TIERS ==================== */
     .glass-base {
       background: var(--bg-chrome);
-      -webkit-backdrop-filter: blur(18px) saturate(150%);
-      backdrop-filter: blur(18px) saturate(150%);
+      -webkit-backdrop-filter: blur(18px) saturate(160%);
+      backdrop-filter: blur(18px) saturate(160%);
       border-color: var(--border-hairline-color);
+      box-shadow:
+        inset 0 1px 0 var(--rim-highlight),
+        inset 1px 0 0 var(--rim-left),
+        var(--fl-shadow-card);
     }
 
-    :where(.glass-card) {
+    :where(.optical-glass-surface, .glass-card) {
       background: var(--bg-card);
-      -webkit-backdrop-filter: blur(18px) saturate(145%);
-      backdrop-filter: blur(18px) saturate(145%);
+      -webkit-backdrop-filter: blur(18px) saturate(160%);
+      backdrop-filter: blur(18px) saturate(160%);
       border-radius: var(--radius-card);
       border: var(--border-hairline);
-      box-shadow: var(--fl-shadow-card);
+      box-shadow:
+        inset 0 1px 0 var(--rim-highlight),
+        inset 1px 0 0 var(--rim-left),
+        inset 0 -1px 0 var(--prism-caustic),
+        var(--fl-shadow-card);
       transition: background 0.16s ease, border-color 0.16s ease, box-shadow 0.18s ease, transform 0.16s var(--fl-ease);
     }
 
-    html.dark :where(.glass-card) {
-      border-top-color: rgba(241, 235, 221, 0.13);
+    :where(html.optical-webgl-active) :where(.optical-glass-surface, .glass-card) {
+      background: var(--bg-card-webgl);
+    }
+
+    html.dark :where(.optical-glass-surface, .glass-card) {
+      border-top-color: rgba(241, 235, 221, 0.18);
+      border-left-color: rgba(241, 235, 221, 0.12);
     }
 
     .glass-card-interactive {
@@ -273,7 +297,10 @@
     .glass-card-interactive:hover {
       background: var(--bg-card-hover);
       border-color: var(--border-strong);
-      box-shadow: var(--fl-shadow-card-hover);
+      box-shadow:
+        inset 0 1px 0 var(--rim-highlight),
+        inset 1px 0 0 var(--rim-left),
+        var(--fl-shadow-card-hover);
       transform: translateY(-2px);
     }
     .glass-card-interactive:active {
@@ -281,12 +308,31 @@
       transition-duration: 90ms;
     }
 
-    /* Subtle Recessed Well / Row */
-    :where(.glass-subcard) {
+    /* Tier 3: Optical Pill Tracks & Segmented Capsules */
+    :where(.optical-glass-pill) {
+      background: var(--bg-chrome);
+      -webkit-backdrop-filter: blur(18px) saturate(160%);
+      backdrop-filter: blur(18px) saturate(160%);
+      border: 1px solid var(--border-hairline-color);
+      box-shadow:
+        inset 0 1px 0 var(--rim-highlight),
+        inset 0 -1px 0 var(--prism-caustic),
+        0 2px 10px -4px rgba(23, 37, 31, 0.12);
+    }
+    html.dark :where(.optical-glass-pill) {
+      background: rgba(28, 44, 36, 0.62);
+      border-color: rgba(241, 235, 221, 0.12);
+    }
+
+    /* Tier 4: Optical Machined Controls & Inner Wells */
+    :where(.optical-glass-control, .glass-subcard) {
       background: var(--bg-well);
       border: var(--border-hairline);
       border-radius: var(--radius-control);
-      transition: border-color 0.14s ease, background 0.14s ease;
+      box-shadow:
+        inset 0 1px 0 var(--rim-highlight),
+        inset 1px 0 0 var(--rim-left);
+      transition: border-color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease;
     }
 
     /* ==================== HERO GRADIENT ACCOUNT CARDS ==================== */
@@ -546,15 +592,18 @@
     .fl-elastic-pill-contrast {
       border-radius: var(--radius-pill);
       background: var(--pill-active-bg);
-      box-shadow: 0 2px 10px rgba(23, 37, 31, 0.18);
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.22),
+        0 2px 10px rgba(23, 37, 31, 0.22);
     }
     .fl-elastic-pill-accent {
       border-radius: var(--radius-pill);
       background: var(--accent-soft);
       border: 1px solid var(--accent-border);
+      box-shadow: inset 0 1px 0 var(--rim-highlight);
     }
     html.dark .fl-elastic-pill-accent {
-      box-shadow: inset 0 1px 0 rgba(241, 235, 221, 0.10);
+      box-shadow: inset 0 1px 0 rgba(241, 235, 221, 0.16);
     }
     [role="tablist"] > .fl-elastic-tab-btn {
       position: relative;
@@ -643,17 +692,26 @@
       right: 0;
       border-radius: var(--radius-outer);
       border: var(--border-hairline);
-      background: rgba(255, 253, 249, 0.92);
-      -webkit-backdrop-filter: blur(18px) saturate(145%);
-      backdrop-filter: blur(18px) saturate(145%);
-      box-shadow: 0 2px 6px rgba(23, 37, 31, 0.04), 0 14px 32px -16px rgba(23, 37, 31, 0.16);
+      background: var(--bg-card);
+      -webkit-backdrop-filter: blur(18px) saturate(160%);
+      backdrop-filter: blur(18px) saturate(160%);
+      box-shadow:
+        inset 0 1px 0 var(--rim-highlight),
+        inset 1px 0 0 var(--rim-left),
+        inset 0 -1px 0 var(--prism-caustic),
+        0 2px 6px rgba(23, 37, 31, 0.04),
+        0 14px 32px -16px rgba(23, 37, 31, 0.16);
       transform-origin: 50% 0%;
       will-change: transform, opacity;
     }
     html.dark .bills-deck-card {
-      background: linear-gradient(180deg, rgba(36, 55, 45, 0.88) 0%, rgba(23, 37, 31, 0.92) 100%);
-      border-top-color: rgba(241, 235, 221, 0.14);
-      box-shadow: 0 1px 0 rgba(241, 235, 221, 0.07) inset, 0 16px 36px -16px rgba(5, 10, 8, 0.78);
+      background: linear-gradient(180deg, rgba(36, 55, 45, 0.86) 0%, rgba(23, 37, 31, 0.90) 100%);
+      border-top-color: rgba(241, 235, 221, 0.18);
+      border-left-color: rgba(241, 235, 221, 0.12);
+      box-shadow:
+        inset 0 1px 0 rgba(241, 235, 221, 0.18),
+        inset 1px 0 0 rgba(241, 235, 221, 0.09),
+        0 16px 36px -16px rgba(5, 10, 8, 0.78);
     }
     .bills-deck-card-tint-neg {
       background: linear-gradient(135deg, var(--neg-soft) 0%, transparent 72%), rgba(255, 253, 249, 0.94);
@@ -696,15 +754,18 @@
       }
     }
 
-    /* Floating Popover / Modal Layer */
-    :where(.glass-modal) {
+    /* Tier 2: Floating Optical Elevated Surfaces (Drawers, Modals, Popovers, Undo Toast) */
+    :where(.optical-glass-elevated, .glass-modal) {
       background: var(--bg-elevated);
-      -webkit-backdrop-filter: blur(20px) saturate(160%);
-      backdrop-filter: blur(20px) saturate(160%);
+      -webkit-backdrop-filter: blur(28px) saturate(180%);
+      backdrop-filter: blur(28px) saturate(180%);
       border: var(--border-hairline);
       border-color: var(--border-strong);
       border-top-color: var(--border-rim);
-      box-shadow: var(--fl-shadow-modal);
+      box-shadow:
+        inset 0 1px 0 var(--rim-highlight),
+        inset 1px 0 0 var(--rim-left),
+        var(--fl-shadow-modal);
       border-radius: var(--radius-outer);
     }
 
@@ -957,7 +1018,8 @@
       background: var(--btn-secondary-bg);
       border: 1px solid var(--border-strong);
       color: var(--btn-secondary-text);
-      transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.09s ease-out;
+      box-shadow: inset 0 1px 0 var(--rim-highlight), inset 1px 0 0 var(--rim-left);
+      transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease, transform 0.09s ease-out;
     }
     .glass-btn-ghost:hover {
       background: var(--btn-secondary-bg-hover);
@@ -1064,10 +1126,21 @@
       }
     }
 
+    /* Crisp Layered Frosted Glass Fallback (WebGL unavailable/lost) */
+    :where(html.optical-fallback) :where(.optical-glass-surface, .glass-card) {
+      background: var(--bg-card);
+      -webkit-backdrop-filter: blur(18px) saturate(160%);
+      backdrop-filter: blur(18px) saturate(160%);
+    }
+
     @media (prefers-reduced-transparency: reduce) {
       .glass-base,
       .glass-card,
       .glass-modal,
+      .optical-glass-surface,
+      .optical-glass-elevated,
+      .optical-glass-pill,
+      .optical-glass-control,
       .bills-deck-card {
         -webkit-backdrop-filter: none !important;
         backdrop-filter: none !important;
@@ -1075,13 +1148,19 @@
       .glass-base,
       .glass-card,
       .glass-modal,
+      .optical-glass-surface,
+      .optical-glass-elevated,
+      .optical-glass-pill,
       .bills-deck-card { background: #FFFDF9; }
       .bills-deck-card-tint-neg { background: #FDF0F2; }
       .bills-deck-card-tint-warn { background: #FAF3E3; }
       .bills-deck-card-tint-accent { background: #EEF2EC; }
       html.dark .glass-base { background: #17251F; }
-      html.dark .glass-card { background: #213429; }
-      html.dark .glass-modal { background: #22342B; }
+      html.dark .glass-card,
+      html.dark .optical-glass-surface,
+      html.dark .optical-glass-pill { background: #213429; }
+      html.dark .glass-modal,
+      html.dark .optical-glass-elevated { background: #1C2C24; }
       html.dark .bills-deck-card { background: #213429; }
       html.dark .bills-deck-card-tint-neg { background: #362226; }
       html.dark .bills-deck-card-tint-warn { background: #333524; }
@@ -1226,7 +1305,7 @@
             <h2 id="page-title" class="md:hidden text-sm font-semibold tracking-tight truncate">Home &amp; Quick Add</h2>
 
             <!-- Floating Pill Nav Bar (ElasticTabs) -->
-            <nav id="top-nav-tabs" class="hidden md:flex items-center gap-1 p-1.5 h-[46px] rounded-full glass-base border shadow-sm overflow-x-auto no-scrollbar max-w-full" aria-label="Top navigation">
+            <nav id="top-nav-tabs" class="hidden md:flex items-center gap-1 p-1.5 h-[46px] rounded-full optical-glass-pill glass-base shadow-sm overflow-x-auto no-scrollbar max-w-full" aria-label="Top navigation">
               <button data-nav="home" class="nav-btn h-full flex items-center px-3 xl:px-4 rounded-full text-xs xl:text-[13px] font-semibold whitespace-nowrap transition">Dashboard</button>
               <button data-nav="analytics" class="nav-btn h-full flex items-center px-3 xl:px-4 rounded-full text-xs xl:text-[13px] font-semibold whitespace-nowrap transition">Analytics</button>
               <button data-nav="people" class="nav-btn h-full flex items-center px-3 xl:px-4 rounded-full text-xs xl:text-[13px] font-semibold whitespace-nowrap transition">People &amp; Dues</button>
@@ -1241,7 +1320,7 @@
           <div class="flex items-center gap-2.5 shrink-0">
             <!-- ExpandableSearch (Collapsed 46px circle -> expands leftward without shifting siblings) -->
             <div id="header-search-wrap" class="hidden sm:block" data-expanded="false">
-              <div id="header-search-shell">
+              <div id="header-search-shell" class="optical-glass-pill">
                 <button id="header-search-trigger" type="button" aria-label="Search transactions" aria-expanded="false" title="Quick Search"
                   class="w-[46px] h-[46px] rounded-full flex items-center justify-center shrink-0 hover:text-[var(--accent)] transition">
                   <svg class="w-[18px] h-[18px]" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35m0 0A7.5 7.5 0 105.25 5.25a7.5 7.5 0 0011.4 11.4z"/></svg>
@@ -1265,7 +1344,7 @@
               </button>
 
               <!-- Anchored Popover (z-40) -->
-              <div id="header-notif-popover" class="hidden fixed sm:absolute right-3 sm:right-0 top-[62px] sm:top-full sm:mt-2.5 w-[calc(100vw-1.5rem)] sm:w-[448px] max-h-[78vh] glass-modal rounded-[28px] z-40 flex flex-col overflow-hidden">
+              <div id="header-notif-popover" class="hidden fixed sm:absolute right-3 sm:right-0 top-[62px] sm:top-full sm:mt-2.5 w-[calc(100vw-1.5rem)] sm:w-[448px] max-h-[78vh] optical-glass-elevated glass-modal rounded-[28px] z-40 flex flex-col overflow-hidden">
                 <div class="px-4 py-3 border-b border-[var(--border-hairline-color)] flex items-center justify-between gap-2">
                   <div class="flex items-center gap-2 min-w-0">
                     <h4 class="text-sm font-semibold tracking-tight truncate">Notifications</h4>
@@ -1279,7 +1358,7 @@
                   </div>
                 </div>
                 <div class="px-4 py-2.5 border-b border-[var(--border-hairline-color)]">
-                  <div id="pop-notif-filters" class="inline-flex flex-wrap items-center gap-1 p-1 rounded-full glass-subcard">
+                  <div id="pop-notif-filters" class="inline-flex flex-wrap items-center gap-1 p-1 rounded-full optical-glass-pill glass-subcard">
                     <button type="button" data-notif-filter="all" class="notif-filter-btn px-2.5 py-1 rounded-full text-[11px] font-semibold glass-pill-active transition">All</button>
                     <button type="button" data-notif-filter="bills_autopay" class="notif-filter-btn px-2.5 py-1 rounded-full text-[11px] font-medium text-[var(--text-muted)] transition">Bills &amp; Autopay</button>
                     <button type="button" data-notif-filter="income" class="notif-filter-btn px-2.5 py-1 rounded-full text-[11px] font-medium text-[var(--text-muted)] transition">Income</button>
@@ -1389,7 +1468,7 @@
               <p class="text-xs text-[var(--text-muted)] mt-0.5">Positive (+₹) owes you &middot; Negative (−₹) you owe &middot; Click any contact for full ledger</p>
             </div>
             <div class="flex flex-wrap items-center gap-2">
-              <div id="people-view-tabs" class="inline-flex items-center gap-1 p-1 rounded-full glass-subcard">
+              <div id="people-view-tabs" class="inline-flex items-center gap-1 p-1 rounded-full optical-glass-pill glass-subcard">
                 <button type="button" data-people-view="all" class="people-view-btn px-3 py-1.5 rounded-full text-xs font-semibold glass-pill-active transition">All</button>
                 <button type="button" data-people-view="receivables" class="people-view-btn px-3 py-1.5 rounded-full text-xs font-medium text-[var(--text-muted)] transition">Owed to You</button>
                 <button type="button" data-people-view="payables" class="people-view-btn px-3 py-1.5 rounded-full text-xs font-medium text-[var(--text-muted)] transition">You Owe</button>
@@ -1450,7 +1529,7 @@
         <!-- SCREEN 3: INVESTMENTS -->
         <section id="screen-investments" class="screen-section hidden space-y-6">
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div id="inv-subtabs" class="inline-flex flex-wrap items-center gap-1 p-1 rounded-full glass-subcard">
+            <div id="inv-subtabs" class="inline-flex flex-wrap items-center gap-1 p-1 rounded-full optical-glass-pill glass-subcard">
               <button type="button" data-inv-tab="all" class="inv-tab-btn px-3 py-1.5 rounded-full text-xs font-semibold glass-pill-active transition">All Holdings</button>
               <button type="button" data-inv-tab="silver" class="inv-tab-btn px-3 py-1.5 rounded-full text-xs font-medium text-[var(--text-muted)] transition">Silver</button>
               <button type="button" data-inv-tab="mf_stocks" class="inv-tab-btn px-3 py-1.5 rounded-full text-xs font-medium text-[var(--text-muted)] transition">MF &amp; Stocks</button>
@@ -1538,7 +1617,7 @@
               </p>
             </div>
             <div class="flex flex-wrap items-center gap-2 shrink-0">
-              <div id="reserves-filter-bar" class="inline-flex items-center gap-1 p-1 rounded-full glass-subcard">
+              <div id="reserves-filter-bar" class="inline-flex items-center gap-1 p-1 rounded-full optical-glass-pill glass-subcard">
                 <button type="button" data-res-filter="all" class="res-filter-btn px-2.5 py-1 rounded-full text-[11px] font-semibold glass-pill-active transition">All</button>
                 <button type="button" data-res-filter="active" class="res-filter-btn px-2.5 py-1 rounded-full text-[11px] font-medium text-[var(--text-muted)] transition">In Progress</button>
                 <button type="button" data-res-filter="completed" class="res-filter-btn px-2.5 py-1 rounded-full text-[11px] font-medium text-[var(--text-muted)] transition">Completed</button>
@@ -1616,7 +1695,7 @@
 
           <!-- Liquid Glass Sub-Tab Pills -->
           <div class="flex flex-wrap items-center justify-between gap-3">
-            <div id="bills-subtab-bar" class="inline-flex flex-wrap items-center gap-1 p-1 rounded-full glass-subcard">
+            <div id="bills-subtab-bar" class="inline-flex flex-wrap items-center gap-1 p-1 rounded-full optical-glass-pill glass-subcard">
               <button type="button" data-bills-subtab="overview" class="bills-subtab-btn px-3.5 py-1.5 rounded-full text-xs font-semibold glass-pill-active whitespace-nowrap transition">
                 Overview
               </button>
@@ -1748,7 +1827,7 @@
                   <span class="text-xs text-[var(--text-muted)]">Combined chronological log of bill payments, auto-pay debits, and recurring income credits</span>
                 </div>
                 <div class="flex flex-wrap items-center gap-1.5">
-                  <div id="bills-hist-filter-bar" class="inline-flex items-center gap-1 p-1 rounded-full glass-subcard">
+                  <div id="bills-hist-filter-bar" class="inline-flex items-center gap-1 p-1 rounded-full optical-glass-pill glass-subcard">
                     <button type="button" data-bills-hist-filter="all" class="bills-hist-filter-btn px-2.5 py-1 rounded-full text-[11px] font-semibold glass-pill-active transition">All</button>
                     <button type="button" data-bills-hist-filter="bill" class="bills-hist-filter-btn px-2.5 py-1 rounded-full text-[11px] font-medium text-[var(--text-muted)] transition">Bills</button>
                     <button type="button" data-bills-hist-filter="autopay" class="bills-hist-filter-btn px-2.5 py-1 rounded-full text-[11px] font-medium text-[var(--text-muted)] transition">Auto-Pay</button>
@@ -1799,7 +1878,7 @@
             </div>
           </div>
 
-          <div class="inline-flex flex-wrap items-center gap-1 p-1 rounded-full glass-subcard" id="notif-filters">
+          <div class="inline-flex flex-wrap items-center gap-1 p-1 rounded-full optical-glass-pill glass-subcard" id="notif-filters">
             <button type="button" data-notif-filter="all" class="notif-filter-btn px-3 py-1.5 rounded-full text-xs font-semibold glass-pill-active transition">All</button>
             <button type="button" data-notif-filter="bills_autopay" class="notif-filter-btn px-3 py-1.5 rounded-full text-xs font-medium text-[var(--text-muted)] transition">Bills &amp; Autopay</button>
             <button type="button" data-notif-filter="income" class="notif-filter-btn px-3 py-1.5 rounded-full text-xs font-medium text-[var(--text-muted)] transition">Income</button>
@@ -1822,7 +1901,7 @@
                 Two-cycle cash flow waterfall, live Safe-to-Spend advisor, and wealth breakdown.
               </p>
             </div>
-            <div id="an-timeframe-filters" class="flex flex-wrap items-center gap-1 p-1 rounded-full glass-subcard shrink-0">
+            <div id="an-timeframe-filters" class="flex flex-wrap items-center gap-1 p-1 rounded-full optical-glass-pill glass-subcard shrink-0">
               <button type="button" data-an-timeframe="this_month" class="an-tf-btn px-3 py-1.5 rounded-full text-xs font-semibold glass-pill-active transition">This Month</button>
               <button type="button" data-an-timeframe="last_month" class="an-tf-btn px-3 py-1.5 rounded-full text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] border border-transparent transition">Last Month</button>
               <button type="button" data-an-timeframe="last_3m" class="an-tf-btn px-3 py-1.5 rounded-full text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] border border-transparent transition">Last 3 Months</button>
@@ -1839,7 +1918,7 @@
 
           <!-- ZONE 2: Sub-Navigation Pills -->
           <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <div id="an-subtab-bar" class="inline-flex flex-wrap items-center gap-1 p-1 rounded-full glass-subcard">
+            <div id="an-subtab-bar" class="inline-flex flex-wrap items-center gap-1 p-1 rounded-full optical-glass-pill glass-subcard">
               <button type="button" data-an-subtab="overview" class="an-subtab-btn px-3.5 py-2 rounded-full text-xs font-semibold glass-pill-active transition">Overview &amp; Insights</button>
               <button type="button" data-an-subtab="spending" class="an-subtab-btn px-3.5 py-2 rounded-full text-xs font-medium text-[var(--text-muted)] transition">Spending Deep Dive</button>
               <button type="button" data-an-subtab="wealth" class="an-subtab-btn px-3.5 py-2 rounded-full text-xs font-medium text-[var(--text-muted)] transition">Wealth &amp; People</button>
@@ -1872,7 +1951,7 @@
                     <span id="an-rhythm-subtitle" class="block text-xs text-[var(--text-muted)] truncate">Peak spending pattern across the selected timeframe</span>
                   </div>
                   <div class="flex items-center gap-1.5 shrink-0 self-start">
-                    <div id="an-rhythm-bar" class="flex items-center gap-1 glass-subcard p-1 rounded-full whitespace-nowrap">
+                    <div id="an-rhythm-bar" class="flex items-center gap-1 optical-glass-pill glass-subcard p-1 rounded-full whitespace-nowrap">
                       <button type="button" data-an-rhythm="this_week" class="an-rhythm-btn px-2.5 py-1 rounded-full text-[11px] font-semibold text-[var(--text-muted)] whitespace-nowrap transition">This Week</button>
                       <button type="button" data-an-rhythm="monthday" class="an-rhythm-btn px-2.5 py-1 rounded-full text-[11px] font-semibold text-[var(--text-muted)] whitespace-nowrap transition">Day of Month</button>
                       <button type="button" data-an-rhythm="weekday" class="an-rhythm-btn px-2.5 py-1 rounded-full text-[11px] font-semibold glass-pill-active whitespace-nowrap transition">Weekday</button>
@@ -1974,7 +2053,7 @@
                 <span class="text-[10px] opacity-70">&#9662;</span>
               </button>
             </div>
-            <div id="hist-quick-actions" class="inline-flex flex-wrap items-center gap-1 p-1 rounded-full glass-subcard">
+            <div id="hist-quick-actions" class="inline-flex flex-wrap items-center gap-1 p-1 rounded-full optical-glass-pill glass-subcard">
               <button type="button" data-hist-quick-action="" class="hist-quick-filter-btn px-3 py-1 rounded-full text-[11px] font-semibold glass-pill-active transition">All Actions</button>
               <button type="button" data-hist-quick-action="expense" class="hist-quick-filter-btn px-3 py-1 rounded-full text-[11px] font-medium text-[var(--text-muted)] transition">Expenses</button>
               <button type="button" data-hist-quick-action="income" class="hist-quick-filter-btn px-3 py-1 rounded-full text-[11px] font-medium text-[var(--text-muted)] transition">Income</button>
@@ -2164,7 +2243,7 @@
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-5">
                 <div>
                   <label class="block text-xs font-semibold text-[var(--text-muted)] mb-2">Theme</label>
-                  <div class="grid grid-cols-3 gap-1 p-1 rounded-full glass-subcard" id="theme-selector">
+                  <div class="grid grid-cols-3 gap-1 p-1 rounded-full optical-glass-pill glass-subcard" id="theme-selector">
                     <button type="button" data-theme-val="light" class="theme-opt-btn py-2 px-3 rounded-full text-xs font-semibold">Light</button>
                     <button type="button" data-theme-val="dark" class="theme-opt-btn py-2 px-3 rounded-full text-xs font-semibold">Dark</button>
                     <button type="button" data-theme-val="system" class="theme-opt-btn py-2 px-3 rounded-full text-xs font-semibold">System</button>
@@ -2431,7 +2510,7 @@
         </div>
         <div id="rem-wallet-wrap" class="space-y-2.5">
           <label id="rem-wallet-label" class="block text-xs font-medium text-[var(--text-secondary)]">Account Action</label>
-          <div id="rem-mode-pills" class="grid grid-cols-2 gap-1 p-1 rounded-full glass-subcard">
+          <div id="rem-mode-pills" class="grid grid-cols-2 gap-1 p-1 rounded-full optical-glass-pill glass-subcard">
             <button type="button" id="rem-mode-wallet-btn" class="px-3 py-2 rounded-full text-xs font-semibold transition">Debit Bank / Cash</button>
             <button type="button" id="rem-mode-iso-btn" class="px-3 py-2 rounded-full text-xs font-semibold transition">Keep Isolated</button>
           </div>
@@ -2745,10 +2824,10 @@
 
   <!-- Account & Credit Card Slide-Over Detail Drawer (CreditPros Frosted Panel) -->
   <div id="account-detail-drawer" class="hidden fixed inset-0 z-50 bg-[var(--backdrop-scrim)] backdrop-blur-sm flex justify-end">
-    <div id="acct-drawer-panel" class="w-full sm:w-[440px] max-w-full h-full glass-modal rounded-none sm:rounded-l-[28px] flex flex-col overflow-hidden border-l border-[var(--border-strong)]">
+    <div id="acct-drawer-panel" class="w-full sm:w-[440px] max-w-full h-full optical-glass-elevated glass-modal rounded-none sm:rounded-l-[28px] flex flex-col overflow-hidden border-l border-[var(--border-strong)]">
       <div id="acct-drawer-hero" class="p-3 shrink-0"></div>
       <div class="px-4 py-2.5 border-b border-[var(--border-hairline-color)] shrink-0">
-        <div id="acct-drawer-tabs" class="inline-flex items-center gap-1 p-1 rounded-full glass-subcard">
+        <div id="acct-drawer-tabs" class="inline-flex items-center gap-1 p-1 rounded-full optical-glass-pill glass-subcard">
           <button type="button" data-drawer-tab="details" class="drawer-tab-btn px-3.5 py-1.5 rounded-full text-xs font-semibold transition">Details</button>
           <button type="button" data-drawer-tab="timeline" class="drawer-tab-btn px-3.5 py-1.5 rounded-full text-xs font-semibold transition">Timeline</button>
           <button type="button" data-drawer-tab="updates" class="drawer-tab-btn px-3.5 py-1.5 rounded-full text-xs font-semibold transition">Updates</button>
@@ -2759,14 +2838,15 @@
     </div>
   </div>
 
+  <script src="/static/glass/OpticalGlass.js?v=2"></script>
   <script src="/static/motion/index.js?v=2"></script>
   <script src="/static/motion/ExpandableSearch.js?v=1"></script>
-  <script src="/static/motion/ElasticTabs.js?v=4"></script>
+  <script src="/static/motion/ElasticTabs.js?v=5"></script>
   <script src="/static/motion/SquashToggle.js?v=2"></script>
-  <script src="/static/motion/OriginPopover.js?v=3"></script>
+  <script src="/static/motion/OriginPopover.js?v=4"></script>
   <script src="/static/motion/HoldToConfirmButton.js?v=2"></script>
-  <script src="/static/motion/UndoToastProvider.js?v=3"></script>
+  <script src="/static/motion/UndoToastProvider.js?v=4"></script>
   <script src="/static/motion/StackedCardDeck.js?v=3"></script>
-  <script src="/static/app.js?v=54"></script>
+  <script src="/static/app.js?v=55"></script>
 </body>
 </html>

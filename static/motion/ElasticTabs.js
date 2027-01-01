@@ -61,6 +61,7 @@
     let hasMeasured = false;
     let wasHidden = containerEl.offsetParent === null;
     let isTransitioning = false;
+    let trailingProp = '';
     let transitionTimer = 0;
     let rafId = 0;
     let roRaf = 0;
@@ -191,6 +192,7 @@
           }
           if (curIdx > prevIndex) {
             // Moving RIGHT: right edge leads fast (200ms, 0ms delay), left edge trails (360ms, 40ms delay)
+            trailingProp = 'left';
             pill.style.transition = [
               'right 0.20s cubic-bezier(0.22, 1, 0.36, 1) 0ms',
               'left 0.36s cubic-bezier(0.22, 1, 0.36, 1) 40ms',
@@ -200,6 +202,7 @@
             ].join(', ');
           } else {
             // Moving LEFT: left edge leads fast (200ms, 0ms delay), right edge trails (360ms, 40ms delay)
+            trailingProp = 'right';
             pill.style.transition = [
               'left 0.20s cubic-bezier(0.22, 1, 0.36, 1) 0ms',
               'right 0.36s cubic-bezier(0.22, 1, 0.36, 1) 40ms',
@@ -235,8 +238,9 @@
     }
 
     function onTransitionEnd(e) {
-      if (e.target === pill && (e.propertyName === 'left' || e.propertyName === 'right')) {
+      if (e.target === pill && (!trailingProp || e.propertyName === trailingProp)) {
         isTransitioning = false;
+        trailingProp = '';
         if (transitionTimer) {
           clearTimeout(transitionTimer);
           transitionTimer = 0;

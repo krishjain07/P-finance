@@ -167,6 +167,7 @@
     });
     _syncAppearanceSublabel();
     Motion.ElasticTabs?.syncAll(false);
+    window.FinOpticalGlass?.refreshTheme?.();
     if (state.dashboard) renderCharts();
     if (state.analyticsData && state.currentScreen === 'analytics') renderAnalyticsScreen();
   }
@@ -847,6 +848,7 @@
     if (screen === 'notifications') renderNotificationsScreen();
     if (screen === 'settings') renderSettingsScreen();
     Motion.ElasticTabs?.syncAll(false);
+    window.FinOpticalGlass?.sync?.();
     if (!opts.skipScroll) {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
@@ -1045,15 +1047,15 @@
       dueCount > 1
         ? `<div class="inline-flex items-center gap-1 shrink-0">
             <button type="button" data-deck-prev="1" data-squash-toggle="1" aria-label="Previous bill" title="Previous bill"
-              class="w-8 h-8 rounded-full glass-btn-ghost flex items-center justify-center transition">
+              class="w-8 h-8 rounded-full optical-glass-control glass-btn-ghost flex items-center justify-center transition">
               <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/></svg>
             </button>
             <button type="button" data-deck-expand="1" data-squash-toggle="1" aria-label="Expand all bills" aria-expanded="false" title="Expand all bills"
-              class="w-8 h-8 rounded-full glass-btn-ghost flex items-center justify-center transition">
+              class="w-8 h-8 rounded-full optical-glass-control glass-btn-ghost flex items-center justify-center transition">
               <svg class="bills-deck-chevron w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
             </button>
             <button type="button" data-deck-next="1" data-squash-toggle="1" aria-label="Next bill" title="Next bill"
-              class="w-8 h-8 rounded-full glass-btn-ghost flex items-center justify-center transition">
+              class="w-8 h-8 rounded-full optical-glass-control glass-btn-ghost flex items-center justify-center transition">
               <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
             </button>
           </div>`
@@ -1534,7 +1536,7 @@
 
             <!-- Split Mode Selector -->
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <div class="qa-split-mode-bar glass-subcard inline-flex rounded-full p-1">
+              <div class="qa-split-mode-bar optical-glass-pill glass-subcard inline-flex rounded-full p-1">
                 <button type="button" data-split-mode="equal" data-squash-toggle="1" class="split-mode-btn qa-split-mode-btn px-3 py-1 rounded-full text-xs font-semibold transition">Equal Split (1/N)</button>
                 <button type="button" data-split-mode="exact" data-squash-toggle="1" class="split-mode-btn qa-split-mode-btn px-3 py-1 rounded-full text-xs font-semibold transition">Exact Amounts (₹)</button>
               </div>

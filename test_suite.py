@@ -3343,11 +3343,24 @@ class FinanceAppTestSuite(unittest.TestCase):
         ):
             self.assertIn(contract_marker, js, f"Missing motion integration contract in app.js: {contract_marker}")
 
-        # Reduced-motion accessibility rules present in index.html
+        # Reduced-motion accessibility rules & Optical Glass tiers present in index.html
         self.assertIn("@media (prefers-reduced-motion: reduce)", html)
         self.assertIn(".fl-hold-btn", html)
         self.assertIn(".fl-elastic-pill", html)
         self.assertIn(".bills-deck-card", html)
+        self.assertIn("/static/glass/OpticalGlass.js", html)
+        r_glass = self.client.get("/static/glass/OpticalGlass.js")
+        self.assertEqual(r_glass.status_code, 200)
+        self.assertIn("sdRoundedBox", r_glass.text)
+        self.assertIn("refract(", r_glass.text)
+        self.assertIn("webglcontextlost", r_glass.text)
+        for optical_tier in (
+            "optical-glass-surface",
+            "optical-glass-elevated",
+            "optical-glass-pill",
+            "optical-glass-control",
+        ):
+            self.assertIn(optical_tier, html)
 
 
 if __name__ == "__main__":

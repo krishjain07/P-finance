@@ -257,7 +257,7 @@
     const root = ensureRoot();
     const toast = document.createElement('div');
     toast.setAttribute('role', 'status');
-    toast.className = 'fl-undo-toast pointer-events-auto relative overflow-hidden w-full glass-modal rounded-[24px] px-3.5 py-3 flex items-center justify-between gap-3 shadow-2xl border border-[var(--border-strong)]';
+    toast.className = 'fl-undo-toast pointer-events-auto relative overflow-hidden w-full optical-glass-elevated glass-modal rounded-[24px] px-3.5 py-3 flex items-center justify-between gap-3 shadow-2xl border border-[var(--border-strong)]';
     toast.innerHTML = `
       <div class="flex items-center gap-2.5 min-w-0">
         <span class="w-2 h-2 rounded-full bg-[var(--neg)] shrink-0"></span>
