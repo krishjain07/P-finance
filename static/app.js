@@ -104,7 +104,7 @@
         : type === 'info'
         ? 'bg-[var(--pill-active-bg)] border border-[var(--border-strong)] text-[var(--pill-active-text)]'
         : 'bg-[#059669]/95 border border-white/25 text-white';
-    el.className = `pointer-events-auto px-4 py-2.5 rounded-2xl backdrop-blur-xl shadow-xl text-xs sm:text-sm font-semibold ${colors} transition-all`;
+    el.className = `pointer-events-auto px-4 py-2.5 rounded-[20px] backdrop-blur-xl shadow-xl text-xs sm:text-sm font-semibold ${colors} transition-all`;
     el.textContent = msg;
     container.appendChild(el);
     setTimeout(() => {
@@ -162,8 +162,8 @@
     $$('.theme-opt-btn').forEach((btn) => {
       const active = btn.dataset.themeVal === state.theme;
       btn.className = active
-        ? 'theme-opt-btn py-2 px-3 rounded-xl text-xs font-semibold glass-pill-active transition'
-        : 'theme-opt-btn py-2 px-3 rounded-xl text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text-primary)] transition';
+        ? 'theme-opt-btn py-2 px-3 rounded-full text-xs font-semibold glass-pill-active transition'
+        : 'theme-opt-btn py-2 px-3 rounded-full text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text-primary)] transition';
     });
     _syncAppearanceSublabel();
     Motion.ElasticTabs?.syncAll(false);
@@ -1074,7 +1074,7 @@
           ? 'bg-[var(--warn-soft)] hover:bg-[var(--warn-soft)] border border-[var(--warn-border)] text-[var(--warn-text)]'
           : 'glass-btn-primary';
         return `
-          <div data-deck-card="cc:${c.wallet_id}" class="bills-deck-card ${tintCls} px-4 py-3.5">
+          <div data-deck-card="cc:${c.wallet_id}" class="bills-deck-card ${tintCls} p-4">
             <div class="bills-deck-content flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
               <div class="space-y-0.5 min-w-0">
                 <div class="text-xs sm:text-sm font-bold flex flex-wrap items-center gap-2">
@@ -1111,7 +1111,7 @@
           : 'glass-pill-active';
         const btnCls = isOverdue ? 'glass-btn-rose' : 'glass-btn-emerald';
         return `
-          <div data-deck-card="bill:${b.id}" class="bills-deck-card ${tintCls} px-4 py-3.5">
+          <div data-deck-card="bill:${b.id}" class="bills-deck-card ${tintCls} p-4">
             <div class="bills-deck-content flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
               <div class="space-y-0.5 min-w-0">
                 <div class="text-xs sm:text-sm font-bold flex flex-wrap items-center gap-2">
@@ -1134,7 +1134,7 @@
       .join('');
 
     const upcomingBanner = upcomingBills.length > 0
-      ? `<div class="glass-subcard px-4 py-2.5 rounded-2xl flex flex-wrap items-center justify-between gap-2 text-xs">
+      ? `<div class="glass-subcard px-3 py-2 rounded-[20px] flex flex-wrap items-center justify-between gap-2 text-xs">
           <div class="flex flex-wrap items-center gap-2 min-w-0">
             <span class="px-2 py-0.5 rounded-full glass-pill-active text-[10px] font-bold">Upcoming Bills (${upcomingBills.length})</span>
             <span class="text-[var(--text-secondary)] truncate">
@@ -1146,7 +1146,7 @@
       : '';
 
     const emptyDeckCard = dueCount === 0 && upcomingBills.length === 0
-      ? `<div class="glass-card rounded-[22px] px-4 py-3 flex items-center justify-between gap-3">
+      ? `<div class="glass-card rounded-[24px] px-4 py-3 flex items-center justify-between gap-3">
           <div class="flex items-center gap-2.5 text-xs sm:text-sm font-medium text-[var(--text-secondary)]">
             <span class="w-2.5 h-2.5 rounded-full bg-[var(--pos)] shrink-0"></span>
             <span>All caught up — no upcoming or due bills right now.</span>
@@ -1515,7 +1515,7 @@
           </div>
 
           <!-- Expandable Smart Split Panel -->
-          <div class="split-panel ${expState.isSplit ? '' : 'hidden'} glass-subcard rounded-2xl border-[var(--accent-border)] bg-[var(--accent-soft)] p-3.5 sm:p-4 space-y-3.5">
+          <div class="split-panel ${expState.isSplit ? '' : 'hidden'} glass-subcard rounded-[28px] border-[var(--accent-border)] bg-[var(--accent-soft)] p-3 space-y-3">
             <!-- Quick-Group Pills + Inline Add Person -->
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="flex flex-wrap items-center gap-1.5">
@@ -1534,9 +1534,9 @@
 
             <!-- Split Mode Selector -->
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <div class="qa-split-mode-bar glass-subcard inline-flex rounded-xl p-1">
-                <button type="button" data-split-mode="equal" data-squash-toggle="1" class="split-mode-btn qa-split-mode-btn px-3 py-1 rounded-lg text-xs font-semibold transition">Equal Split (1/N)</button>
-                <button type="button" data-split-mode="exact" data-squash-toggle="1" class="split-mode-btn qa-split-mode-btn px-3 py-1 rounded-lg text-xs font-semibold transition">Exact Amounts (₹)</button>
+              <div class="qa-split-mode-bar glass-subcard inline-flex rounded-full p-1">
+                <button type="button" data-split-mode="equal" data-squash-toggle="1" class="split-mode-btn qa-split-mode-btn px-3 py-1 rounded-full text-xs font-semibold transition">Equal Split (1/N)</button>
+                <button type="button" data-split-mode="exact" data-squash-toggle="1" class="split-mode-btn qa-split-mode-btn px-3 py-1 rounded-full text-xs font-semibold transition">Exact Amounts (₹)</button>
               </div>
               <div class="text-[11px] text-[var(--text-muted)] paid-by-split-hint"></div>
             </div>
@@ -1544,8 +1544,8 @@
             <!-- Participant Rows -->
             <div class="space-y-2">
               <!-- Me Row -->
-              <div class="glass-subcard flex items-center justify-between gap-2 px-3 py-2 rounded-xl">
-                <label class="flex items-center gap-2 text-xs sm:text-sm font-semibold cursor-pointer">
+              <div class="glass-subcard flex items-center justify-between gap-2 p-2 rounded-2xl">
+                <label class="flex items-center gap-2 text-xs sm:text-sm font-semibold cursor-pointer pl-1">
                   <input type="checkbox" class="include-me-check w-4 h-4 rounded text-[var(--accent)]" ${expState.includeMe ? 'checked' : ''} />
                   <span>Me (My Share)</span>
                 </label>
@@ -1559,7 +1559,7 @@
               <div class="split-participants-list space-y-2"></div>
 
               <!-- Searchable Pre-Populated Picker -->
-              <div class="glass-subcard p-2.5 rounded-xl border-dashed space-y-2">
+              <div class="glass-subcard p-2 rounded-2xl border-dashed space-y-2">
                 <div class="flex flex-col sm:flex-row gap-2">
                   <input type="text" class="person-filter-input flex-1 px-2.5 py-1.5 rounded-lg border text-xs" placeholder="Search friends/family to add..." />
                   <select class="person-picker-select flex-1 px-2.5 py-1.5 rounded-lg border text-xs"></select>
@@ -1569,7 +1569,7 @@
             </div>
 
             <!-- Live Validation Bar -->
-            <div class="split-validation-bar flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold"></div>
+            <div class="split-validation-bar flex items-center justify-between px-3 py-2 rounded-2xl text-xs font-semibold"></div>
           </div>
 
           <div class="flex items-center justify-end gap-2 pt-1">
@@ -1626,8 +1626,8 @@
         $$('.split-mode-btn', form).forEach((btn) => {
           const active = btn.dataset.splitMode === expState.splitMode;
           btn.className = active
-            ? 'split-mode-btn px-3 py-1 rounded-lg text-xs font-semibold glass-pill-active transition'
-            : 'split-mode-btn px-3 py-1 rounded-lg text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text-primary)] border border-transparent transition';
+            ? 'split-mode-btn qa-split-mode-btn px-3 py-1 rounded-full text-xs font-semibold glass-pill-active transition'
+            : 'split-mode-btn qa-split-mode-btn px-3 py-1 rounded-full text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text-primary)] border border-transparent transition';
         });
         splitModeTabs?.sync(false);
 
@@ -1683,8 +1683,8 @@
           participantsList.innerHTML = expState.participants
             .map(
               (p, idx) => `
-              <div class="glass-subcard flex items-center justify-between gap-2 px-3 py-2 rounded-xl">
-                <span class="text-xs sm:text-sm font-medium truncate">${esc(p.name)}</span>
+              <div class="glass-subcard flex items-center justify-between gap-2 p-2 rounded-2xl">
+                <span class="text-xs sm:text-sm font-medium truncate pl-1">${esc(p.name)}</span>
                 <div class="flex items-center gap-2">
                   <span class="text-xs text-[var(--text-muted)]">₹</span>
                   <input type="number" step="0.01" min="0" data-part-idx="${idx}"
@@ -1715,11 +1715,11 @@
 
         if (valid) {
           valBar.className =
-            'split-validation-bar flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold bg-[var(--pos-soft)] border border-[var(--pos-border)] text-[var(--pos-text)]';
+            'split-validation-bar flex items-center justify-between px-3 py-2 rounded-2xl text-xs font-semibold bg-[var(--pos-soft)] border border-[var(--pos-border)] text-[var(--pos-text)]';
           valBar.innerHTML = `<span>Remaining to allocate: ₹0.00</span><span>Ready ✓</span>`;
         } else {
           valBar.className =
-            'split-validation-bar flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold bg-[var(--warn-soft)] border border-[var(--warn-border)] text-[var(--warn-text)]';
+            'split-validation-bar flex items-center justify-between px-3 py-2 rounded-2xl text-xs font-semibold bg-[var(--warn-soft)] border border-[var(--warn-border)] text-[var(--warn-text)]';
           valBar.innerHTML = `<span>Remaining to allocate: ${fmtINR(remaining)}</span><span>${
             total <= 0 ? 'Enter Total Amount' : !hasPeople ? 'Select participants' : 'Must equal Total'
           }</span>`;
@@ -2528,7 +2528,7 @@
               <span class="font-bold text-[var(--pos-text)]">Transfer to Goal / Reserve:</span>
               Debits the selected <strong>Bank / Cash</strong> account so saved funds are immediately set aside, or choose <strong>Keep Isolated</strong>.
             </div>
-            <button type="button" class="qa-new-reserve-btn px-2.5 py-1 rounded-lg glass-btn-ghost text-xs font-semibold shrink-0">+ New Goal</button>
+            <button type="button" class="qa-new-reserve-btn px-3 py-1 rounded-full glass-btn-ghost text-xs font-semibold shrink-0">+ New Goal</button>
           </div>
           <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
             <div>
@@ -2776,8 +2776,8 @@
     $$('.people-view-btn').forEach((btn) => {
       const active = btn.dataset.peopleView === view;
       btn.className = active
-        ? 'people-view-btn px-3 py-1.5 rounded-xl text-xs font-semibold glass-pill-active transition'
-        : 'people-view-btn px-3 py-1.5 rounded-xl text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition';
+        ? 'people-view-btn px-3 py-1.5 rounded-full text-xs font-semibold glass-pill-active transition'
+        : 'people-view-btn px-3 py-1.5 rounded-full text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition';
     });
     const recCol = $('#people-receivables-col');
     const payCol = $('#people-payables-col');
@@ -2880,7 +2880,7 @@
         </div>`;
       return `
         <div data-person-id="${p.id}"
-          class="person-card glass-subcard cursor-pointer rounded-xl p-3 ${borderAccent} hover:border-[var(--accent-border)]/50 transition flex items-center justify-between gap-3">
+          class="person-card glass-subcard cursor-pointer rounded-2xl p-3 ${borderAccent} hover:border-[var(--accent-border)]/50 transition flex items-center justify-between gap-3">
           <div class="flex items-start gap-3 min-w-0">
             <div class="w-9 h-9 rounded-full ${avatarCls} flex items-center justify-center font-bold text-xs shrink-0 mt-0.5">${initial}</div>
             <div class="min-w-0">
@@ -2893,10 +2893,10 @@
             <div class="text-right">
               <div class="text-sm sm:text-base font-bold tabular-nums">${moneySpan(p.balance, valCls, true)}</div>
             </div>
-            <button type="button" data-quick-settle="${p.id}" class="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold ${quickBtnCls} transition">
+            <button type="button" data-quick-settle="${p.id}" class="px-3 py-1.5 rounded-full text-[11px] font-semibold ${quickBtnCls} transition">
               ${quickLabel}
             </button>
-            <button type="button" data-person-menu="${p.id}" aria-label="Actions for ${esc(p.name)}" class="w-7 h-7 rounded-lg glass-btn-ghost flex items-center justify-center text-xs font-bold">&vellip;</button>
+            <button type="button" data-person-menu="${p.id}" aria-label="Actions for ${esc(p.name)}" class="w-7 h-7 rounded-full glass-btn-ghost flex items-center justify-center text-xs font-bold">&vellip;</button>
           </div>
         </div>`;
     };
@@ -3209,7 +3209,7 @@
             ? `<span class="ml-1.5 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-[var(--warn-soft)] border border-[var(--warn-border)] text-[var(--warn-text)]">Liability Only</span>`
             : '';
           return `
-            <div data-undo-key="tx:${en.id}" class="glass-subcard p-3 rounded-xl flex items-center justify-between gap-2">
+            <div data-undo-key="tx:${en.id}" class="glass-subcard p-3 rounded-2xl flex items-center justify-between gap-2">
               <div class="min-w-0">
                 <div class="text-xs font-semibold truncate">${esc(en.summary)}${libBadge}</div>
                 <div class="text-[11px] text-[var(--text-muted)]">${esc(en.date)}${en.note ? ' • ' + esc(en.note) : ''}</div>
@@ -3219,7 +3219,7 @@
                 ${holdBtnHtml({
                   label: 'Delete',
                   holdLabel: 'Hold...',
-                  cls: 'px-2 py-1 rounded-lg glass-btn-rose text-[10px] font-semibold',
+                  cls: 'px-2.5 py-1 rounded-full glass-btn-rose text-[10px] font-semibold',
                   minWidthCls: 'min-w-[54px]',
                   attrs: `data-delete-tx="${en.id}"`,
                 })}
@@ -3245,8 +3245,8 @@
     $$('.inv-tab-btn').forEach((btn) => {
       const act = btn.dataset.invTab === iTab;
       btn.className = act
-        ? 'inv-tab-btn px-3 py-1.5 rounded-xl text-xs font-semibold glass-pill-active transition'
-        : 'inv-tab-btn px-3 py-1.5 rounded-xl text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition';
+        ? 'inv-tab-btn px-3 py-1.5 rounded-full text-xs font-semibold glass-pill-active transition'
+        : 'inv-tab-btn px-3 py-1.5 rounded-full text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition';
     });
     const hideZeroBtn = $('#inv-hide-zero-btn');
     if (hideZeroBtn) {
@@ -3538,8 +3538,8 @@
     $$('.res-filter-btn').forEach((btn) => {
       const act = btn.dataset.resFilter === (state.resFilter || 'all');
       btn.className = act
-        ? 'res-filter-btn px-2.5 py-1 rounded-xl text-[11px] font-semibold glass-pill-active transition'
-        : 'res-filter-btn px-2.5 py-1 rounded-xl text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition';
+        ? 'res-filter-btn px-2.5 py-1 rounded-full text-[11px] font-semibold glass-pill-active transition'
+        : 'res-filter-btn px-2.5 py-1 rounded-full text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition';
     });
     Motion.ElasticTabs?.syncAll(false);
 
@@ -3576,7 +3576,7 @@
           const pctWidth = hasTarget ? Math.min(100, Math.max(0, r.progress_pct)) : 0;
           const completed = hasTarget && r.current_amount >= r.target_amount - 0.005;
           return `
-            <div data-undo-key="reserve:${r.id}" class="glass-card glass-card-interactive p-4 sm:p-5 flex flex-col justify-between gap-3.5">
+            <div data-undo-key="reserve:${r.id}" class="glass-card glass-card-interactive rounded-[28px] p-4 flex flex-col justify-between gap-3.5">
               <div class="space-y-3">
                 <div class="flex items-start justify-between gap-2">
                   <div class="min-w-0">
@@ -3593,7 +3593,7 @@
                     }">
                       ${completed ? 'Funded ✓' : hasTarget ? `${r.progress_pct.toFixed(1)}%` : 'Open Fund'}
                     </span>
-                    <button type="button" data-res-menu="${r.id}" aria-label="Goal options" class="w-6 h-6 rounded-lg glass-btn-ghost flex items-center justify-center text-xs font-bold">&vellip;</button>
+                    <button type="button" data-res-menu="${r.id}" aria-label="Goal options" class="w-6 h-6 rounded-full glass-btn-ghost flex items-center justify-center text-xs font-bold">&vellip;</button>
                   </div>
                 </div>
 
@@ -3738,11 +3738,11 @@
     iBtn.textContent = isDep ? 'Keep Isolated' : 'Spend Only (Isolated)';
     wBtn.disabled = wallets.length === 0;
     wBtn.className = useWallet
-      ? 'px-3 py-2 rounded-xl text-xs font-semibold transition glass-pill-active'
-      : 'px-3 py-2 rounded-xl text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text-primary)] transition disabled:opacity-40';
+      ? 'px-3 py-2 rounded-full text-xs font-semibold transition glass-pill-active'
+      : 'px-3 py-2 rounded-full text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text-primary)] transition disabled:opacity-40';
     iBtn.className = !useWallet
-      ? 'px-3 py-2 rounded-xl text-xs font-semibold transition glass-pill-active'
-      : 'px-3 py-2 rounded-xl text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text-primary)] transition';
+      ? 'px-3 py-2 rounded-full text-xs font-semibold transition glass-pill-active'
+      : 'px-3 py-2 rounded-full text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text-primary)] transition';
 
     Motion.ElasticTabs?.syncAll(false);
     $('#rem-wallet').classList.toggle('hidden', !useWallet);
@@ -4035,7 +4035,7 @@
           const isCompleted = a.status === 'completed';
           const isPaused = a.status === 'paused';
           return `
-            <div data-undo-key="autopay:${a.id}" class="glass-card glass-card-interactive p-4 sm:p-5 flex flex-col justify-between gap-3.5">
+            <div data-undo-key="autopay:${a.id}" class="glass-card glass-card-interactive rounded-[28px] p-4 flex flex-col justify-between gap-3.5">
               <div class="space-y-3">
                 <div class="flex items-start justify-between gap-2">
                   <div class="min-w-0">
@@ -4281,8 +4281,8 @@
     $$('.bills-subtab-btn').forEach((btn) => {
       const isAct = btn.dataset.billsSubtab === activeTab;
       btn.className = isAct
-        ? 'bills-subtab-btn px-3.5 py-1.5 rounded-xl text-xs font-semibold glass-pill-active whitespace-nowrap transition inline-flex items-center gap-1.5'
-        : 'bills-subtab-btn px-3.5 py-1.5 rounded-xl text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] whitespace-nowrap transition inline-flex items-center gap-1.5';
+        ? 'bills-subtab-btn px-3.5 py-1.5 rounded-full text-xs font-semibold glass-pill-active whitespace-nowrap transition inline-flex items-center gap-1.5'
+        : 'bills-subtab-btn px-3.5 py-1.5 rounded-full text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] whitespace-nowrap transition inline-flex items-center gap-1.5';
     });
     ['overview', 'bills', 'autopay', 'income', 'history'].forEach((t) => {
       const panel = $(`#bills-panel-${t}`);
@@ -4571,7 +4571,7 @@
         .join('');
 
       widgetsRow.innerHTML = `
-        <div class="lg:col-span-4 glass-card p-5 flex flex-col justify-between gap-4">
+        <div class="lg:col-span-4 glass-card rounded-[28px] p-4 flex flex-col justify-between gap-4">
           <div class="flex items-start justify-between gap-2">
             <div>
               <div class="text-sm font-semibold tracking-tight">Payments on Time</div>
@@ -4587,7 +4587,7 @@
           </div>
         </div>
 
-        <div class="lg:col-span-8 glass-card p-5 flex flex-col justify-between gap-3.5">
+        <div class="lg:col-span-8 glass-card rounded-[28px] p-4 flex flex-col justify-between gap-3.5">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
               <div class="text-sm font-semibold tracking-tight">${refYear} Cycle Activity Timeline</div>
@@ -4646,8 +4646,8 @@
     $$('.bills-hist-filter-btn').forEach((btn) => {
       const act = btn.dataset.billsHistFilter === filter;
       btn.className = act
-        ? 'bills-hist-filter-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold glass-pill-active transition'
-        : 'bills-hist-filter-btn px-2.5 py-1 rounded-lg text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition';
+        ? 'bills-hist-filter-btn px-2.5 py-1 rounded-full text-[11px] font-semibold glass-pill-active transition'
+        : 'bills-hist-filter-btn px-2.5 py-1 rounded-full text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition';
     });
     Motion.ElasticTabs?.syncAll(false);
 
@@ -4742,7 +4742,7 @@
           const payBtnCls = b.status === 'overdue' ? 'glass-btn-rose' : b.status === 'due' ? 'glass-btn-emerald' : 'glass-btn-primary';
           const payBtnLabel = b.status === 'upcoming' ? 'Pay Early' : 'Pay Now';
           return `
-            <div data-undo-key="bill:${b.id}" class="glass-card glass-card-interactive p-4 sm:p-5 flex flex-col justify-between gap-3.5 ${borderAccent}">
+            <div data-undo-key="bill:${b.id}" class="glass-card glass-card-interactive rounded-[28px] p-4 flex flex-col justify-between gap-3.5 ${borderAccent}">
               <div class="space-y-3">
                 <div class="flex items-start justify-between gap-2">
                   <div class="min-w-0">
@@ -5144,7 +5144,7 @@
           const durText = ri.duration_months > 0 ? `${ri.executed_count}/${ri.duration_months} mo (${ri.remaining_count} left)` : `${ri.executed_count} credited • Ongoing`;
           const canControl = ri.status === 'active' || ri.status === 'paused';
           return `
-            <div data-undo-key="ri:${ri.id}" class="glass-card p-4 space-y-3">
+            <div data-undo-key="ri:${ri.id}" class="glass-card rounded-[28px] p-4 space-y-3">
               <div class="flex items-start justify-between gap-2">
                 <div class="min-w-0">
                   <div class="text-sm font-bold truncate">${esc(ri.name)}</div>
@@ -5163,13 +5163,13 @@
               </div>
               ${ri.note ? `<div class="text-[11px] text-[var(--text-muted)] truncate">${esc(ri.note)}</div>` : ''}
               <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
-                <button type="button" data-ri-edit="${ri.id}" class="px-2.5 py-1 rounded-lg glass-btn-ghost text-[11px] font-semibold">Edit</button>
-                ${canControl ? `<button type="button" data-ri-toggle="${ri.id}" class="px-2.5 py-1 rounded-lg glass-btn-ghost text-[11px] font-semibold">${ri.status === 'paused' ? 'Resume' : 'Pause'}</button>` : ''}
-                ${canControl ? `<button type="button" data-ri-cancel="${ri.id}" class="px-2.5 py-1 rounded-lg glass-btn-ghost text-[11px] font-semibold text-[var(--warn-text)]">Cancel</button>` : ''}
+                <button type="button" data-ri-edit="${ri.id}" class="px-2.5 py-1.5 rounded-xl glass-btn-ghost text-[11px] font-semibold">Edit</button>
+                ${canControl ? `<button type="button" data-ri-toggle="${ri.id}" class="px-2.5 py-1.5 rounded-xl glass-btn-ghost text-[11px] font-semibold">${ri.status === 'paused' ? 'Resume' : 'Pause'}</button>` : ''}
+                ${canControl ? `<button type="button" data-ri-cancel="${ri.id}" class="px-2.5 py-1.5 rounded-xl glass-btn-ghost text-[11px] font-semibold text-[var(--warn-text)]">Cancel</button>` : ''}
                 ${holdBtnHtml({
                   label: 'Delete',
                   holdLabel: 'Hold...',
-                  cls: 'px-2.5 py-1 rounded-lg glass-btn-rose text-[11px] font-semibold ml-auto',
+                  cls: 'px-2.5 py-1.5 rounded-xl glass-btn-rose text-[11px] font-semibold ml-auto',
                   minWidthCls: 'min-w-[62px]',
                   attrs: `data-ri-delete="${ri.id}"`,
                 })}
@@ -6024,8 +6024,8 @@
     $$('.an-tf-btn').forEach((btn) => {
       const active = btn.dataset.anTimeframe === tf;
       btn.className = active
-        ? 'an-tf-btn px-3 py-1.5 rounded-xl text-xs font-semibold glass-pill-active transition'
-        : 'an-tf-btn px-3 py-1.5 rounded-xl text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] border border-transparent transition';
+        ? 'an-tf-btn px-3 py-1.5 rounded-full text-xs font-semibold glass-pill-active transition'
+        : 'an-tf-btn px-3 py-1.5 rounded-full text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] border border-transparent transition';
     });
     Motion.ElasticTabs?.syncAll(false);
     if (!opts.force && state.analyticsCache[tf] && Array.isArray(state.analyticsCache[tf]?.spending_rhythm?.by_this_week)) {
@@ -6451,11 +6451,11 @@
     const c1BarCls = c1IsUncovered ? 'bg-[var(--neg)]' : (c1Status === 'collect_confirmed' ? 'bg-[var(--accent)]' : 'bg-[var(--pos)]');
 
     const c1CalloutHtml = c1Status === 'collect_confirmed' && c1HasCashShortfall
-      ? `<div class="text-[11px] font-medium text-[var(--accent)] bg-[var(--accent-soft)] border border-[var(--accent-border)] rounded-xl px-3 py-2">
+      ? `<div class="text-[11px] font-medium text-[var(--accent)] bg-[var(--accent-soft)] border border-[var(--accent-border)] rounded-md px-3 py-2">
            Shortfall of ${moneySpan(c1CashShort)} in bank cash — collect ${moneySpan(c1CashShort)} from Confirmed (Green) friends/family to clear billed dues without touching reserves.
          </div>`
       : c1IsUncovered
-        ? `<div class="text-[11px] font-medium text-[var(--neg-text)] bg-[var(--neg-soft)] border border-[var(--neg-border)] rounded-xl px-3 py-2">
+        ? `<div class="text-[11px] font-medium text-[var(--neg-text)] bg-[var(--neg-soft)] border border-[var(--neg-border)] rounded-md px-3 py-2">
              Uncovered deficit of ${moneySpan(c1Uncov)} after Liquid Cash${c1.confirmed_receivables > 0 ? ` + ${moneySpan(c1.confirmed_receivables)} Confirmed (Green)` : ''} — cover ${moneySpan(c1Uncov)} from next salary or expense cuts (never Reserves).
            </div>`
         : '';
@@ -6484,7 +6484,7 @@
         <!-- Two Side-by-Side Waterfall Columns -->
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
           <!-- Column 1: Cycle 1 — Current Obligations -->
-          <div class="glass-subcard p-5 rounded-2xl flex flex-col justify-between space-y-4">
+          <div class="glass-subcard p-2.5 sm:p-3 rounded-2xl flex flex-col justify-between space-y-4">
             <div class="space-y-3">
               <div class="flex items-start justify-between gap-3">
                 <div>
@@ -6557,7 +6557,7 @@
           </div>
 
           <!-- Column 2: Cycle 2 — Backed by Next Recurring Income -->
-          <div class="glass-subcard p-5 rounded-2xl flex flex-col justify-between space-y-4">
+          <div class="glass-subcard p-2.5 sm:p-3 rounded-2xl flex flex-col justify-between space-y-4">
             <div class="space-y-3">
               <div class="flex items-start justify-between gap-3">
                 <div>
@@ -6620,28 +6620,28 @@
             <span class="text-[11px] text-[var(--text-muted)]">Zero-based cash flow &middot; &lt;30% utilization &middot; Potential (Red) &amp; Reserves excluded</span>
           </div>
           <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
-            <div class="glass-subcard p-3.5 rounded-xl space-y-1.5">
+            <div class="glass-subcard p-3 rounded-2xl space-y-1.5">
               <div class="flex items-center gap-1.5 text-[11px] font-semibold ${advBadgeCls[adv.pay_tone] || 'text-[var(--accent)]'}">
                 <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"/></svg>
                 <span>${esc(adv.pay_label || 'Liquidity & Bill Routing')}</span>
               </div>
               <p class="text-[11px] text-[var(--text-secondary)] leading-relaxed">${esc(adv.pay_text || '')}</p>
             </div>
-            <div class="glass-subcard p-3.5 rounded-xl space-y-1.5">
+            <div class="glass-subcard p-3 rounded-2xl space-y-1.5">
               <div class="flex items-center gap-1.5 text-[11px] font-semibold ${advBadgeCls[adv.util_tone] || 'text-[var(--warn-text)]'}">
                 <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
                 <span>${esc(adv.util_label || 'Credit Utilization (<30%)')}</span>
               </div>
               <p class="text-[11px] text-[var(--text-secondary)] leading-relaxed">${esc(adv.util_text || '')}</p>
             </div>
-            <div class="glass-subcard p-3.5 rounded-xl space-y-1.5">
+            <div class="glass-subcard p-3 rounded-2xl space-y-1.5">
               <div class="flex items-center gap-1.5 text-[11px] font-semibold ${advBadgeCls[adv.collect_tone] || 'text-[var(--accent)]'}">
                 <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
                 <span>${esc(adv.collect_label || 'Receivable Playbook')}</span>
               </div>
               <p class="text-[11px] text-[var(--text-secondary)] leading-relaxed">${esc(adv.collect_text || '')}</p>
             </div>
-            <div class="glass-subcard p-3.5 rounded-xl space-y-1.5">
+            <div class="glass-subcard p-3 rounded-2xl space-y-1.5">
               <div class="flex items-center gap-1.5 text-[11px] font-semibold ${advBadgeCls[adv.daily_tone] || 'text-[var(--accent)]'}">
                 <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
                 <span>${esc(adv.daily_label || 'Income-Backed Daily Cap')}</span>
@@ -6716,8 +6716,8 @@
     $$('.an-subtab-btn').forEach((btn) => {
       const active = btn.dataset.anSubtab === activeSub;
       btn.className = active
-        ? 'an-subtab-btn px-3.5 py-2 rounded-xl text-xs font-semibold glass-pill-active transition'
-        : 'an-subtab-btn px-3.5 py-2 rounded-xl text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition';
+        ? 'an-subtab-btn px-3.5 py-2 rounded-full text-xs font-semibold glass-pill-active transition'
+        : 'an-subtab-btn px-3.5 py-2 rounded-full text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition';
     });
     $('#an-panel-overview')?.classList.toggle('hidden', activeSub !== 'overview');
     $('#an-panel-spending')?.classList.toggle('hidden', activeSub !== 'spending');
@@ -6762,7 +6762,7 @@
       ? topEx
           .map(
             (tx, i) => `
-          <div class="glass-subcard p-2.5 rounded-xl flex items-center justify-between gap-2">
+          <div class="glass-subcard p-2.5 rounded-2xl flex items-center justify-between gap-2">
             <div class="min-w-0">
               <div class="flex items-center gap-1.5">
                 <span class="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-[var(--accent-soft)] text-[var(--accent)] tabular-nums">#${i + 1}</span>
@@ -6837,7 +6837,7 @@
           ? openFr
               .map(
                 (p) => `
-              <div class="flex items-center justify-between text-xs px-2.5 py-1.5 rounded-lg bg-[var(--bg-well)]">
+              <div class="flex items-center justify-between text-xs px-3 py-1.5 rounded-xl bg-[var(--bg-well)]">
                 <span class="font-medium truncate">${esc(p.name)}</span>
                 <span class="font-bold tabular-nums">${moneySpan(p.balance, p.balance >= 0 ? 'text-[var(--pos-text)]' : 'text-[var(--neg-text)]', true)}</span>
               </div>`
@@ -6881,8 +6881,8 @@
     $$('.an-rhythm-btn').forEach((btn) => {
       const active = btn.dataset.anRhythm === state.analyticsRhythm;
       btn.className = active
-        ? 'an-rhythm-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold glass-pill-active whitespace-nowrap transition'
-        : 'an-rhythm-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold text-[var(--text-muted)] whitespace-nowrap transition';
+        ? 'an-rhythm-btn px-2.5 py-1 rounded-full text-[11px] font-semibold glass-pill-active whitespace-nowrap transition'
+        : 'an-rhythm-btn px-2.5 py-1 rounded-full text-[11px] font-semibold text-[var(--text-muted)] whitespace-nowrap transition';
     });
 
     Motion.ElasticTabs?.syncAll(false);
@@ -7080,7 +7080,7 @@
             ? `<span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[var(--accent)]">${isDep ? `From ${esc(tx.wallet_name)}` : `To ${esc(tx.wallet_name)}`}</span>`
             : `<span class="text-[10px] px-2 py-0.5 rounded-full bg-white/10 border border-[var(--border-strong)] text-[var(--text-muted)]">Excluded from Net Worth</span>`;
           return `
-            <div data-undo-key="res_entry:${tx.id}" class="glass-card glass-card-interactive p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div data-undo-key="res_entry:${tx.id}" class="glass-card glass-card-interactive rounded-[28px] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div class="min-w-0">
                 <div class="flex flex-wrap items-center gap-2">
                   <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${badgeCls}">${badgeLbl}</span>
@@ -7096,7 +7096,7 @@
                   ${holdBtnHtml({
                     label: 'Delete',
                     holdLabel: 'Hold...',
-                    cls: 'px-2.5 py-1 rounded-lg glass-btn-rose text-xs font-semibold',
+                    cls: 'px-2.5 py-1 rounded-xl glass-btn-rose text-xs font-semibold',
                     minWidthCls: 'min-w-[64px]',
                     attrs: `data-del-res-entry="${tx.id}"`,
                   })}
@@ -7149,7 +7149,7 @@
           : '';
 
         return `
-          <div data-undo-key="tx:${tx.id}" class="glass-card glass-card-interactive p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div data-undo-key="tx:${tx.id}" class="glass-card glass-card-interactive rounded-[28px] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div class="min-w-0">
               <div class="flex flex-wrap items-center gap-2">
                 <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${bCls}">${label}</span>
@@ -7164,11 +7164,11 @@
             <div class="flex sm:flex-col items-center sm:items-end justify-between gap-2 shrink-0">
               <div class="text-base font-bold">${moneySpan(tx.amount)}</div>
               <div class="flex items-center gap-1.5">
-                <button type="button" data-edit-tx="${tx.id}" class="px-2.5 py-1 rounded-lg glass-btn-ghost text-xs font-semibold">Edit</button>
+                <button type="button" data-edit-tx="${tx.id}" class="px-2.5 py-1 rounded-xl glass-btn-ghost text-xs font-semibold">Edit</button>
                 ${holdBtnHtml({
                   label: 'Delete',
                   holdLabel: 'Hold...',
-                  cls: 'px-2.5 py-1 rounded-lg glass-btn-rose text-xs font-semibold',
+                  cls: 'px-2.5 py-1 rounded-xl glass-btn-rose text-xs font-semibold',
                   minWidthCls: 'min-w-[64px]',
                   attrs: `data-delete-tx="${tx.id}"`,
                 })}
@@ -7346,7 +7346,7 @@
           const remText = cc ? cc.reminder_text : `Bill Day ${w.billing_day || 16} • Due +${w.due_days || 19} days`;
 
           return `
-          <div class="glass-subcard p-3.5 rounded-xl space-y-3">
+          <div class="glass-subcard p-2.5 rounded-2xl space-y-3">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <div class="flex items-center gap-2">
@@ -7357,27 +7357,27 @@
                 <div class="text-[11px] text-[var(--accent)] mt-0.5 font-medium">${esc(remText)}</div>
               </div>
               <div class="flex items-center gap-2">
-                <button type="button" data-save-w-open="${w.id}" class="px-3 py-1.5 rounded-lg glass-btn-primary text-xs font-semibold">Save</button>
-                <button type="button" data-toggle-w-arch="${w.id}" data-arch-state="${w.is_archived ? '1' : '0'}" class="px-2.5 py-1.5 rounded-lg glass-btn-ghost text-xs font-semibold">
+                <button type="button" data-save-w-open="${w.id}" class="px-3 py-1.5 rounded-md glass-btn-primary text-xs font-semibold">Save</button>
+                <button type="button" data-toggle-w-arch="${w.id}" data-arch-state="${w.is_archived ? '1' : '0'}" class="px-2.5 py-1.5 rounded-md glass-btn-ghost text-xs font-semibold">
                   ${w.is_archived ? 'Restore' : 'Archive'}
                 </button>
               </div>
             </div>
 
             <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
-              <div class="glass-subcard px-2.5 py-1.5 rounded-lg">
+              <div class="glass-subcard px-2.5 py-1.5 rounded-md">
                 <div class="text-[var(--text-muted)]">Total Limit</div>
                 <div class="font-bold tabular-nums">${totalLim > 0 ? fmtINR(totalLim) : 'Not set'}</div>
               </div>
-              <div class="glass-subcard px-2.5 py-1.5 rounded-lg">
+              <div class="glass-subcard px-2.5 py-1.5 rounded-md">
                 <div class="text-[var(--text-muted)]">Remaining Limit</div>
                 <div class="font-bold text-[var(--pos-text)] tabular-nums">${remLim}</div>
               </div>
-              <div class="glass-subcard px-2.5 py-1.5 rounded-lg">
+              <div class="glass-subcard px-2.5 py-1.5 rounded-md">
                 <div class="text-[var(--text-muted)]">Billed Amount</div>
                 <div class="font-bold ${billedAmt > 0 ? 'text-[var(--neg-text)]' : ''} tabular-nums">${fmtINR(billedAmt)}</div>
               </div>
-              <div class="glass-subcard px-2.5 py-1.5 rounded-lg">
+              <div class="glass-subcard px-2.5 py-1.5 rounded-md">
                 <div class="text-[var(--text-muted)]">Unbilled Amount</div>
                 <div class="font-bold tabular-nums">${fmtINR(unbilledAmt)}</div>
               </div>
@@ -7387,35 +7387,35 @@
               <div>
                 <label class="block text-[10px] text-[var(--text-muted)] mb-1">Total Limit (₹)</label>
                 <input type="number" step="100" min="0" value="${w.credit_limit || 0}" data-w-limit="${w.id}"
-                  class="w-full px-2.5 py-1.5 rounded-lg border text-xs text-right tabular-nums" />
+                  class="w-full px-2.5 py-1.5 rounded-md border text-xs text-right tabular-nums" />
               </div>
               <div>
                 <label class="block text-[10px] text-[var(--text-muted)] mb-1">Prev. Billed Due (₹)</label>
                 <input type="number" step="0.01" min="0" value="${w.opening_billed ?? (w.opening_balance < 0 ? -w.opening_balance : 0)}" data-w-obilled="${w.id}"
-                  class="w-full px-2.5 py-1.5 rounded-lg border text-xs text-right tabular-nums" />
+                  class="w-full px-2.5 py-1.5 rounded-md border text-xs text-right tabular-nums" />
               </div>
               <div>
                 <label class="block text-[10px] text-[var(--text-muted)] mb-1">Prev. Unbilled (₹)</label>
                 <input type="number" step="0.01" min="0" value="${w.opening_unbilled ?? 0}" data-w-ounbilled="${w.id}"
-                  class="w-full px-2.5 py-1.5 rounded-lg border text-xs text-right tabular-nums" />
+                  class="w-full px-2.5 py-1.5 rounded-md border text-xs text-right tabular-nums" />
               </div>
               <div>
                 <label class="block text-[10px] text-[var(--text-muted)] mb-1">Bill Day (1–31)</label>
                 <input type="number" min="1" max="31" value="${w.billing_day || 16}" data-w-bday="${w.id}"
-                  class="w-full px-2.5 py-1.5 rounded-lg border text-xs text-right tabular-nums" />
+                  class="w-full px-2.5 py-1.5 rounded-md border text-xs text-right tabular-nums" />
               </div>
               <div>
                 <label class="block text-[10px] text-[var(--text-muted)] mb-1">Due Days After Bill</label>
                 <input type="number" min="1" max="60" value="${w.due_days || 19}" data-w-ddays="${w.id}"
-                  class="w-full px-2.5 py-1.5 rounded-lg border text-xs text-right tabular-nums" />
+                  class="w-full px-2.5 py-1.5 rounded-md border text-xs text-right tabular-nums" />
               </div>
             </div>
           </div>`;
         }
 
         return `
-        <div class="glass-subcard p-3 rounded-xl flex flex-wrap items-center justify-between gap-2">
-          <div>
+        <div class="glass-subcard p-2 rounded-2xl flex flex-wrap items-center justify-between gap-2">
+          <div class="pl-1">
             <div class="text-xs sm:text-sm font-bold">${esc(w.name)} ${w.is_archived ? '<span class="text-[10px] text-[var(--warn-text)]">(Archived)</span>' : ''}</div>
             <div class="text-[11px] text-[var(--text-muted)]">${esc(typeLabel)} • ${esc(w.description)} • Balance: ${fmtINR(w.balance)}</div>
           </div>
@@ -7436,8 +7436,8 @@
     $('#settings-people-list').innerHTML = state.meta.all_people
       .map(
         (p) => `
-        <div class="glass-subcard px-3 py-2 rounded-xl flex items-center justify-between gap-2">
-          <div class="min-w-0">
+        <div class="glass-subcard p-2 rounded-2xl flex items-center justify-between gap-2">
+          <div class="min-w-0 pl-1">
             <span class="text-xs font-semibold">${esc(p.name)}</span>
             ${p.is_archived ? '<span class="text-[10px] text-[var(--warn-text)] ml-1">(Archived)</span>' : ''}
           </div>
@@ -7457,8 +7457,8 @@
       .filter((g) => !undoQueue.isPendingKey(`group:${g.id}`))
       .map(
         (g) => `
-        <div data-undo-key="group:${g.id}" class="glass-subcard px-3 py-2 rounded-xl flex items-center justify-between gap-2">
-          <div class="min-w-0">
+        <div data-undo-key="group:${g.id}" class="glass-subcard p-2 rounded-2xl flex items-center justify-between gap-2">
+          <div class="min-w-0 pl-1">
             <div class="text-xs font-bold">${esc(g.name)}</div>
             <div class="text-[11px] text-[var(--text-muted)] truncate">${g.member_ids.map((id) => esc(peopleById[id] || '')).filter(Boolean).join(', ') || 'No members'}</div>
           </div>
@@ -7493,14 +7493,14 @@
         .filter((c) => !undoQueue.isPendingKey(`cat:${c.id}`))
         .map(
           (c) => `
-          <div data-undo-key="cat:${c.id}" class="glass-subcard px-3 py-1.5 rounded-xl flex items-center justify-between gap-2 text-xs">
-            <span class="font-medium">${esc(c.name)}</span>
+          <div data-undo-key="cat:${c.id}" class="glass-subcard p-2 rounded-2xl flex items-center justify-between gap-2 text-xs">
+            <span class="font-medium pl-1">${esc(c.name)}</span>
             <div class="flex items-center gap-1.5">
-              <button type="button" data-rename-cat="${c.id}" data-cur-cat="${esc(c.name)}" class="px-2 py-0.5 rounded glass-btn-ghost text-[11px]">Rename</button>
+              <button type="button" data-rename-cat="${c.id}" data-cur-cat="${esc(c.name)}" class="px-2 py-0.5 rounded-lg glass-btn-ghost text-[11px]">Rename</button>
               ${holdBtnHtml({
                 label: 'Delete',
                 holdLabel: 'Hold...',
-                cls: 'px-2 py-0.5 rounded glass-btn-rose text-[11px] font-semibold',
+                cls: 'px-2 py-0.5 rounded-lg glass-btn-rose text-[11px] font-semibold',
                 minWidthCls: 'min-w-[52px]',
                 attrs: `data-delete-cat="${c.id}"`,
               })}
@@ -7849,7 +7849,7 @@
         const shortfallMsg = sfIdx >= 0 ? rawMsg.slice(sfIdx).trim() : '';
 
         return `
-          <div class="glass-card glass-card-interactive ${compact ? 'p-3' : 'p-3.5 sm:p-4'} flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${unreadCls}">
+          <div class="glass-card glass-card-interactive ${compact ? 'rounded-2xl p-2' : 'rounded-[24px] p-3'} flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${unreadCls}">
             <div class="min-w-0">
               <div class="flex flex-wrap items-center gap-1.5">
                 ${!n.is_read ? `<span class="w-2 h-2 rounded-full ${n.severity === 'danger' ? 'bg-[var(--neg)]' : 'bg-[var(--accent)]'}"></span>` : ''}
@@ -7858,12 +7858,12 @@
               </div>
               <div class="${compact ? 'text-xs' : 'text-sm'} font-bold mt-1">${esc(n.title)}</div>
               <div class="text-xs text-[var(--text-secondary)] mt-0.5">${esc(mainMsg)}</div>
-              ${shortfallMsg ? `<div class="mt-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--neg-soft)] border border-[var(--neg-border)] text-[var(--neg-text)] text-[11px] font-semibold tabular-nums">${esc(shortfallMsg)}</div>` : ''}
+              ${shortfallMsg ? `<div class="mt-1.5 px-2.5 py-1.5 ${compact ? 'rounded-lg' : 'rounded-xl'} bg-[var(--neg-soft)] border border-[var(--neg-border)] text-[var(--neg-text)] text-[11px] font-semibold tabular-nums">${esc(shortfallMsg)}</div>` : ''}
             </div>
             <div class="flex flex-wrap items-center gap-1.5 shrink-0">
-              ${n.notif_type === 'cc_collection_reminder' ? `<button type="button" data-open-people-tab="1" class="px-2.5 py-1 rounded-lg glass-btn-emerald text-[11px] font-semibold">Collect from Friends →</button>` : ''}
-              ${n.bill_id || n.autopay_id || n.notif_type === 'card_due' ? `<button type="button" data-open-bills-tab="1" class="px-2.5 py-1 rounded-lg glass-btn-ghost text-[11px] font-semibold">View Bills →</button>` : ''}
-              ${!n.is_read ? `<button type="button" data-notif-read="${n.id}" class="px-2.5 py-1 rounded-lg glass-btn-primary text-[11px] font-semibold">Mark Read</button>` : ''}
+              ${n.notif_type === 'cc_collection_reminder' ? `<button type="button" data-open-people-tab="1" class="px-2.5 py-1 ${compact ? 'rounded-lg' : 'rounded-xl'} glass-btn-emerald text-[11px] font-semibold">Collect from Friends →</button>` : ''}
+              ${n.bill_id || n.autopay_id || n.notif_type === 'card_due' ? `<button type="button" data-open-bills-tab="1" class="px-2.5 py-1 ${compact ? 'rounded-lg' : 'rounded-xl'} glass-btn-ghost text-[11px] font-semibold">View Bills →</button>` : ''}
+              ${!n.is_read ? `<button type="button" data-notif-read="${n.id}" class="px-2.5 py-1 ${compact ? 'rounded-lg' : 'rounded-xl'} glass-btn-primary text-[11px] font-semibold">Mark Read</button>` : ''}
             </div>
           </div>`;
       })
@@ -8659,7 +8659,7 @@
     const sparkSvg = _buildSparklineSvg(txs, isCard);
 
     $('#acct-drawer-hero').innerHTML = `
-      <div class="cp-grad-card ${heroGrad} p-5 space-y-4">
+      <div class="cp-grad-card ${heroGrad} rounded-2xl p-4 space-y-4">
         <div class="flex items-center justify-between gap-3">
           <div class="flex items-center gap-2.5 min-w-0">
             <span class="w-8 h-8 rounded-full bg-white/15 border border-white/25 flex items-center justify-center text-xs font-bold shrink-0">${isCard ? '💳' : '🏦'}</span>
@@ -8718,27 +8718,27 @@
       if (isCard && cc) {
         bodyEl.innerHTML = `
           <div class="space-y-2.5 text-xs tabular-nums">
-            <div class="glass-subcard p-3.5 flex items-center justify-between">
+            <div class="glass-subcard rounded-2xl p-3 flex items-center justify-between">
               <span class="text-[var(--text-muted)]">Total Credit Limit</span>
               <span class="font-bold">${cc.credit_limit > 0 ? moneySpan(cc.credit_limit) : 'Not set'}</span>
             </div>
-            <div class="glass-subcard p-3.5 flex items-center justify-between">
+            <div class="glass-subcard rounded-2xl p-3 flex items-center justify-between">
               <span class="text-[var(--text-muted)]">Remaining Available Limit</span>
               <span class="font-bold text-[var(--pos-text)]">${cc.credit_limit > 0 ? moneySpan(cc.available_limit, 'text-[var(--pos-text)]') : 'Not set'}</span>
             </div>
-            <div class="glass-subcard p-3.5 flex items-center justify-between">
+            <div class="glass-subcard rounded-2xl p-3 flex items-center justify-between">
               <span class="text-[var(--text-muted)]">Billed Amount (Statement Due)</span>
               <span class="font-bold ${cc.billed_due > 0 ? 'text-[var(--neg-text)]' : ''}">${moneySpan(cc.billed_due)}</span>
             </div>
-            <div class="glass-subcard p-3.5 flex items-center justify-between">
+            <div class="glass-subcard rounded-2xl p-3 flex items-center justify-between">
               <span class="text-[var(--text-muted)]">Unbilled Amount (Current Cycle)</span>
               <span class="font-bold">${moneySpan(cc.unbilled_amount)}</span>
             </div>
-            <div class="glass-subcard p-3.5 flex items-center justify-between">
+            <div class="glass-subcard rounded-2xl p-3 flex items-center justify-between">
               <span class="text-[var(--text-muted)]">Billing Day &amp; Payment Window</span>
               <span class="font-semibold">${ordinalDay(cc.billing_day)} &middot; ${cc.due_days}d due window</span>
             </div>
-            <div class="glass-subcard p-3.5 flex items-center justify-between">
+            <div class="glass-subcard rounded-2xl p-3 flex items-center justify-between">
               <span class="text-[var(--text-muted)]">Due Status</span>
               <span class="font-semibold ${cc.billed_due > 0 && cc.days_until_due <= 5 ? 'text-[var(--warn-text)]' : ''}">${esc(cc.reminder_text || `Next bill ${fmtShortDate(cc.next_bill_date)}`)}</span>
             </div>
@@ -8746,19 +8746,19 @@
       } else {
         bodyEl.innerHTML = `
           <div class="space-y-2.5 text-xs tabular-nums">
-            <div class="glass-subcard p-3.5 flex items-center justify-between">
+            <div class="glass-subcard rounded-2xl p-3 flex items-center justify-between">
               <span class="text-[var(--text-muted)]">Current Balance</span>
               <span class="font-bold">${moneySpan(w.balance)}</span>
             </div>
-            <div class="glass-subcard p-3.5 flex items-center justify-between">
+            <div class="glass-subcard rounded-2xl p-3 flex items-center justify-between">
               <span class="text-[var(--text-muted)]">Account Type</span>
               <span class="font-semibold uppercase">${esc(w.wallet_type)}</span>
             </div>
-            <div class="glass-subcard p-3.5 flex items-center justify-between">
+            <div class="glass-subcard rounded-2xl p-3 flex items-center justify-between">
               <span class="text-[var(--text-muted)]">Opening Balance</span>
               <span class="font-semibold">${moneySpan(w.opening_balance || 0)}</span>
             </div>
-            <div class="glass-subcard p-3.5 flex items-center justify-between gap-3">
+            <div class="glass-subcard rounded-2xl p-3 flex items-center justify-between gap-3">
               <span class="text-[var(--text-muted)]">Notes</span>
               <span class="font-medium text-right">${esc(w.description || '—')}</span>
             </div>
@@ -8802,8 +8802,8 @@
               const val = _drawerTxSignedAmount(t, w.id);
               const isCredit = val > 0;
               return `
-                <div data-undo-key="tx:${t.id}" class="glass-subcard p-3 flex items-center justify-between gap-2 text-xs">
-                  <div class="min-w-0">
+                <div data-undo-key="tx:${t.id}" class="glass-subcard rounded-2xl p-2 flex items-center justify-between gap-2 text-xs">
+                  <div class="min-w-0 pl-1">
                     <div class="font-semibold truncate">${esc(t.category_name || t.action_type)}</div>
                     <div class="text-[11px] text-[var(--text-muted)] truncate">${esc(fmtShortDate(t.date))}${t.note ? ` &middot; ${esc(t.note)}` : ''}</div>
                   </div>

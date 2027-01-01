@@ -257,16 +257,16 @@
     const root = ensureRoot();
     const toast = document.createElement('div');
     toast.setAttribute('role', 'status');
-    toast.className = 'fl-undo-toast pointer-events-auto relative overflow-hidden w-full glass-modal px-4 py-3 flex items-center justify-between gap-3 shadow-2xl border border-[var(--border-strong)]';
+    toast.className = 'fl-undo-toast pointer-events-auto relative overflow-hidden w-full glass-modal rounded-[24px] px-3.5 py-3 flex items-center justify-between gap-3 shadow-2xl border border-[var(--border-strong)]';
     toast.innerHTML = `
       <div class="flex items-center gap-2.5 min-w-0">
         <span class="w-2 h-2 rounded-full bg-[var(--neg)] shrink-0"></span>
         <span class="text-xs sm:text-[13px] font-medium truncate">Deleted &lsquo;<span class="font-semibold">${escHtml(label)}</span>&rsquo;</span>
       </div>
       <div class="flex items-center gap-1.5 shrink-0">
-        <button type="button" data-undo-action="undo" class="px-3 py-1 rounded-full glass-btn-primary text-[11px] font-bold">Undo</button>
+        <button type="button" data-undo-action="undo" class="px-3 py-1.5 rounded-xl glass-btn-primary text-[11px] font-bold">Undo</button>
         <button type="button" data-undo-action="dismiss" aria-label="Dismiss and delete now" title="Confirm delete now"
-          class="w-6 h-6 rounded-full hover:bg-[var(--bg-row-hover)] flex items-center justify-center text-[var(--text-muted)] text-xs font-bold transition">&times;</button>
+          class="w-7 h-7 rounded-xl hover:bg-[var(--bg-row-hover)] flex items-center justify-center text-[var(--text-muted)] text-xs font-bold transition">&times;</button>
       </div>
       <div class="fl-undo-progress" aria-hidden="true"></div>
     `;

@@ -50,13 +50,25 @@
 
 ---
 
-## 3. Navigation, Cards & Widgets
+## 3. Concentric Border-Radius System (`outer = inner + padding`)
+Every nested surface follows parallel concentric arcs with zero pinched corners (`rounded-2xl` inside `rounded-2xl` separated by padding is forbidden; edge-to-edge full-width children rely on parent `overflow-hidden`):
+- `--radius-outer`: `28px` (`rounded-[28px]`) — Outer cards, modals & slide-over drawer (`p-4` / `16px` padding wrapping `12px` inner controls, or `p-3` / `12px` wrapping `16px` middle cards).
+- `--radius-card`: `24px` (`rounded-[24px]`) — Standard containers & cards (`p-3` / `12px` wrapping `12px` inner items, or `p-2` / `8px` wrapping `16px` inner items).
+- `--radius-compact`: `20px` (`rounded-[20px]`) — Compact cards, floating menus & popovers (`p-2` / `8px` wrapping `12px` inner items).
+- `--radius-inner`: `16px` (`rounded-[16px]` / `rounded-2xl`) — Tight groups & nested middle cards (`p-1.5` / `6px` wrapping `10px` buttons/badges, or `p-2` / `8px` wrapping `8px` inner controls).
+- `--radius-control`: `12px` (`rounded-xl`) — Form inputs, primary buttons, list items, and calendar month tiles inside `16px` (`p-4`) shells.
+- `--radius-micro`: `10px` (`rounded-[10px]`) — Compact nested controls inside `16px` (`p-1.5`) tight groups.
+- `--radius-pill`: `9999px` (`rounded-full`) — All segmented pill tracks (`p-1` / `p-1.5`) and their inner buttons & `ElasticTabs` gliding capsules.
+
+---
+
+## 4. Navigation, Cards & Widgets
 - **Navigation Shell:** Slim 68px floating vertical icon rail (`lg+`), floating top pill bar (`ElasticTabs`), right-anchored leftward `ExpandableSearch`, Notifications bell (`OriginPopover`, top bar only), Privacy Blur `SquashToggle`, and Lock trigger.
 - **Bank & Credit Card Tiles (`.cp-grad-*`):** Restrained deep metallic pine, espresso-bronze, charcoal-forest, and antique champagne gradients with `#F1EBDD` tabular numerals and hairline inner rims.
 - **Data Visualizations (Chart.js):** Subdued pine/champagne/moss/emerald/rose series (`#344B3A` / `#D6C99A`, `#A6A078`, `#65745A`, `#059669` / `#10B981`, `#E11D48` / `#F43F5E`), hairline grids (`rgba(23,37,31,0.07)` light / `rgba(241,235,221,0.06)` dark), and `--bg-elevated` floating tooltips.
 
 ---
 
-## 4. Strict Preservation & Motion Contract
+## 5. Strict Preservation & Motion Contract
 - **Zero Functional Changes:** Database schemas, storage keys, balances, **Two-Cycle Cash Flow Waterfall**, IST scheduling/holiday logic, **Confirmed/Potential** & **This Cycle/Deferred** toggles (including active highlight + `.status-pill-inactive` blur), and Excel export stay 100% intact.
 - **Global 60fps Motion Primitives (`static/motion/`):** `ExpandableSearch`, `ElasticTabs`, `SquashToggle`, `OriginPopover`, `HoldToConfirmButton` (1300ms rose sweep), `UndoToastProvider` (10s countdown queue), and `StackedCardDeck` (Dashboard *Upcoming & Due Bills* wallet-style stacked deck with 3-button cycling and spring expand/collapse) remain wired everywhere with full `@media (prefers-reduced-motion: reduce)` and `@media (prefers-reduced-transparency: reduce)` support.

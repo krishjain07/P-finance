@@ -118,6 +118,15 @@
       --fl-ease: cubic-bezier(0.22, 1, 0.36, 1);
       --fl-scrollbar: rgba(23, 37, 31, 0.18);
       --fl-scrollbar-hover: rgba(23, 37, 31, 0.32);
+
+      /* Concentric Border-Radius Scale (outer = inner + padding) */
+      --radius-outer: 28px;
+      --radius-card: 24px;
+      --radius-compact: 20px;
+      --radius-inner: 16px;
+      --radius-control: 12px;
+      --radius-micro: 10px;
+      --radius-pill: 9999px;
     }
 
     html.dark {
@@ -244,17 +253,17 @@
       border-color: var(--border-hairline-color);
     }
 
-    .glass-card {
+    :where(.glass-card) {
       background: var(--bg-card);
       -webkit-backdrop-filter: blur(18px) saturate(145%);
       backdrop-filter: blur(18px) saturate(145%);
-      border-radius: 24px;
+      border-radius: var(--radius-card);
       border: var(--border-hairline);
       box-shadow: var(--fl-shadow-card);
       transition: background 0.16s ease, border-color 0.16s ease, box-shadow 0.18s ease, transform 0.16s var(--fl-ease);
     }
 
-    html.dark .glass-card {
+    html.dark :where(.glass-card) {
       border-top-color: rgba(241, 235, 221, 0.13);
     }
 
@@ -273,18 +282,18 @@
     }
 
     /* Subtle Recessed Well / Row */
-    .glass-subcard {
+    :where(.glass-subcard) {
       background: var(--bg-well);
       border: var(--border-hairline);
-      border-radius: 14px;
+      border-radius: var(--radius-control);
       transition: border-color 0.14s ease, background 0.14s ease;
     }
 
     /* ==================== HERO GRADIENT ACCOUNT CARDS ==================== */
-    .cp-grad-card {
+    :where(.cp-grad-card) {
       position: relative;
       overflow: hidden;
-      border-radius: 24px;
+      border-radius: var(--radius-outer);
       color: #F1EBDD;
       border: 1px solid rgba(241, 235, 221, 0.16);
       box-shadow: inset 0 1px 0 rgba(241, 235, 221, 0.18), 0 18px 36px -18px rgba(23, 37, 31, 0.45);
@@ -388,7 +397,7 @@
       justify-content: space-between;
       gap: 0.4rem;
       padding: 0.5rem 0.35rem;
-      border-radius: 14px;
+      border-radius: var(--radius-control);
       background: var(--bg-well);
       border: var(--border-hairline);
       transition: transform 0.14s ease, border-color 0.14s ease;
@@ -396,6 +405,9 @@
     .cp-month-tile:hover {
       border-color: var(--border-strong);
       transform: translateY(-1px);
+    }
+    #acct-drawer-body .cp-month-tile {
+      border-radius: var(--radius-inner);
     }
     .cp-month-check {
       width: 24px;
@@ -532,12 +544,12 @@
       will-change: left, right, top, height;
     }
     .fl-elastic-pill-contrast {
-      border-radius: 9999px;
+      border-radius: var(--radius-pill);
       background: var(--pill-active-bg);
       box-shadow: 0 2px 10px rgba(23, 37, 31, 0.18);
     }
     .fl-elastic-pill-accent {
-      border-radius: 12px;
+      border-radius: var(--radius-pill);
       background: var(--accent-soft);
       border: 1px solid var(--accent-border);
     }
@@ -629,7 +641,7 @@
       top: 0;
       left: 0;
       right: 0;
-      border-radius: 22px;
+      border-radius: var(--radius-outer);
       border: var(--border-hairline);
       background: rgba(255, 253, 249, 0.92);
       -webkit-backdrop-filter: blur(18px) saturate(145%);
@@ -685,7 +697,7 @@
     }
 
     /* Floating Popover / Modal Layer */
-    .glass-modal {
+    :where(.glass-modal) {
       background: var(--bg-elevated);
       -webkit-backdrop-filter: blur(20px) saturate(160%);
       backdrop-filter: blur(20px) saturate(160%);
@@ -693,7 +705,7 @@
       border-color: var(--border-strong);
       border-top-color: var(--border-rim);
       box-shadow: var(--fl-shadow-modal);
-      border-radius: 20px;
+      border-radius: var(--radius-outer);
     }
 
     /* ==================== FORM CONTROLS ==================== */
@@ -835,7 +847,7 @@
       align-items: center;
       gap: 0.3rem;
       padding: 0.22rem 0.58rem;
-      border-radius: 0.55rem;
+      border-radius: var(--radius-pill);
       font-size: 10.5px;
       font-weight: 600;
       line-height: 1.25;
@@ -1095,9 +1107,9 @@
 
   <!-- ==================== LOCK SCREEN (z-[70]) ==================== -->
   <div id="lock-screen" class="hidden fixed inset-0 z-[70] flex items-center justify-center bg-[var(--backdrop-scrim)] backdrop-blur-md p-4">
-    <div class="w-full max-w-[380px] glass-modal p-7 space-y-6 relative z-10">
-      <div class="flex items-center gap-3.5">
-        <div class="w-11 h-11 rounded-2xl glass-pill-active flex items-center justify-center shrink-0">
+    <div class="w-full max-w-[380px] glass-modal rounded-[28px] p-4 space-y-4 relative z-10">
+      <div class="flex items-center gap-3">
+        <div class="w-11 h-11 rounded-xl glass-pill-active flex items-center justify-center shrink-0">
           <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" d="M12 3l7 4v5c0 5-3.5 8.5-7 9-3.5-.5-7-4-7-9V7l7-4z"/>
             <path stroke-linecap="round" stroke-linejoin="round" d="M9.5 12h5M9.5 9.5h5M12 9.5v5.5"/>
@@ -1148,7 +1160,7 @@
     <!-- Slim Desktop Vertical Icon Rail (68px floating pill rail — CreditPros Rhythm) -->
     <aside class="hidden lg:flex lg:flex-col lg:w-[68px] lg:fixed lg:inset-y-3 lg:left-3 rounded-[28px] glass-base border z-30 items-center py-3.5 justify-between shadow-lg">
       <button type="button" data-nav="home" title="FinLedger Dashboard"
-        class="w-10 h-10 rounded-2xl bg-[var(--pill-active-bg)] text-[var(--pill-active-text)] flex items-center justify-center font-bold text-base shadow-md shrink-0 transition hover:scale-105">
+        class="w-10 h-10 rounded-[14px] bg-[var(--pill-active-bg)] text-[var(--pill-active-text)] flex items-center justify-center font-bold text-base shadow-md shrink-0 transition hover:scale-105">
         ₹
       </button>
 
@@ -1253,21 +1265,21 @@
               </button>
 
               <!-- Anchored Popover (z-40) -->
-              <div id="header-notif-popover" class="hidden fixed sm:absolute right-3 sm:right-0 top-[62px] sm:top-full sm:mt-2.5 w-[calc(100vw-1.5rem)] sm:w-[448px] max-h-[78vh] glass-modal z-40 flex flex-col overflow-hidden">
+              <div id="header-notif-popover" class="hidden fixed sm:absolute right-3 sm:right-0 top-[62px] sm:top-full sm:mt-2.5 w-[calc(100vw-1.5rem)] sm:w-[448px] max-h-[78vh] glass-modal rounded-[28px] z-40 flex flex-col overflow-hidden">
                 <div class="px-4 py-3 border-b border-[var(--border-hairline-color)] flex items-center justify-between gap-2">
                   <div class="flex items-center gap-2 min-w-0">
                     <h4 class="text-sm font-semibold tracking-tight truncate">Notifications</h4>
                     <span id="pop-notif-now-ist" class="px-2 py-0.5 rounded-full glass-pill-active text-[10px] font-semibold font-mono shrink-0">IST</span>
                   </div>
                   <div class="flex items-center gap-1.5 shrink-0">
-                    <button id="pop-notif-expand-btn" type="button" class="px-2.5 py-1 rounded-lg glass-btn-ghost text-[11px] font-semibold">Full View</button>
-                    <button id="pop-notif-close-btn" type="button" aria-label="Close notifications" class="w-7 h-7 rounded-lg flex items-center justify-center hover:bg-[var(--bg-row-hover)] text-[var(--text-muted)] transition">
+                    <button id="pop-notif-expand-btn" type="button" class="px-2.5 py-1 rounded-xl glass-btn-ghost text-[11px] font-semibold">Full View</button>
+                    <button id="pop-notif-close-btn" type="button" aria-label="Close notifications" class="w-7 h-7 rounded-xl flex items-center justify-center hover:bg-[var(--bg-row-hover)] text-[var(--text-muted)] transition">
                       <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
                     </button>
                   </div>
                 </div>
                 <div class="px-4 py-2.5 border-b border-[var(--border-hairline-color)]">
-                  <div id="pop-notif-filters" class="inline-flex flex-wrap items-center gap-1 p-1 rounded-2xl glass-subcard">
+                  <div id="pop-notif-filters" class="inline-flex flex-wrap items-center gap-1 p-1 rounded-full glass-subcard">
                     <button type="button" data-notif-filter="all" class="notif-filter-btn px-2.5 py-1 rounded-full text-[11px] font-semibold glass-pill-active transition">All</button>
                     <button type="button" data-notif-filter="bills_autopay" class="notif-filter-btn px-2.5 py-1 rounded-full text-[11px] font-medium text-[var(--text-muted)] transition">Bills &amp; Autopay</button>
                     <button type="button" data-notif-filter="income" class="notif-filter-btn px-2.5 py-1 rounded-full text-[11px] font-medium text-[var(--text-muted)] transition">Income</button>
@@ -1275,7 +1287,7 @@
                   </div>
                 </div>
                 <div id="header-notif-popover-list" class="p-3 overflow-y-auto flex-1 space-y-2"></div>
-                <div class="px-4 py-2.5 border-t border-[var(--border-hairline-color)] flex items-center justify-between gap-2">
+                <div class="px-4 py-3 border-t border-[var(--border-hairline-color)] flex items-center justify-between gap-2">
                   <button id="pop-notif-mark-all-btn" type="button" class="px-3 py-1.5 rounded-xl glass-btn-primary text-[11px] font-semibold">Mark All Read</button>
                   <button id="pop-notif-clear-read-btn" type="button" data-hold-confirm="1" data-hold-label="Hold..." aria-label="Hold for 1.3 seconds to clear read notifications" title="Click and hold to clear read notifications"
                     class="fl-hold-btn min-w-[104px] px-3 py-1.5 rounded-xl glass-btn-ghost text-[var(--neg-text)] text-[11px] font-semibold">
@@ -1327,8 +1339,8 @@
           </div>
 
           <!-- Quick-Add Transaction Dock -->
-          <div class="glass-card overflow-hidden">
-            <div class="border-b border-[var(--border-hairline-color)] px-3 py-2.5 bg-[var(--bg-well)]">
+          <div class="glass-card rounded-[28px] overflow-hidden">
+            <div class="border-b border-[var(--border-hairline-color)] p-4 bg-[var(--bg-well)]">
               <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1.5" id="qa-tabs">
                 <button type="button" data-qa-tab="expense" class="qa-tab-btn py-2 px-2.5 rounded-xl text-xs sm:text-[13px] font-semibold transition">Expense</button>
                 <button type="button" data-qa-tab="income" class="qa-tab-btn py-2 px-2.5 rounded-xl text-xs sm:text-[13px] font-semibold transition">Income</button>
@@ -1338,12 +1350,12 @@
                 <button type="button" data-qa-tab="reserve" class="qa-tab-btn py-2 px-2.5 rounded-xl text-xs sm:text-[13px] font-semibold transition">Add to Reserve</button>
               </div>
             </div>
-            <div id="qa-form-container" class="p-4 sm:p-6"></div>
+            <div id="qa-form-container" class="p-4"></div>
           </div>
 
           <!-- Charts Row -->
           <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <div class="glass-card p-5">
+            <div class="glass-card rounded-[24px] p-4">
               <div class="flex items-center justify-between gap-2 mb-4">
                 <h3 class="text-[15px] font-semibold tracking-tight">Asset Allocation</h3>
                 <button id="home-alloc-menu-btn" type="button" aria-label="Allocation chart actions" class="w-8 h-8 rounded-full glass-btn-ghost flex items-center justify-center text-xs font-bold">&hellip;</button>
@@ -1353,7 +1365,7 @@
                 <p id="chart-allocation-empty" class="hidden text-xs text-[var(--text-muted)]">Add assets or balances to view allocation</p>
               </div>
             </div>
-            <div class="glass-card p-5">
+            <div class="glass-card rounded-[24px] p-4">
               <div class="flex items-center justify-between gap-2 mb-4">
                 <div>
                   <h3 class="text-[15px] font-semibold tracking-tight">Expense Breakdown</h3>
@@ -1377,10 +1389,10 @@
               <p class="text-xs text-[var(--text-muted)] mt-0.5">Positive (+₹) owes you &middot; Negative (−₹) you owe &middot; Click any contact for full ledger</p>
             </div>
             <div class="flex flex-wrap items-center gap-2">
-              <div id="people-view-tabs" class="inline-flex items-center gap-1 p-1 rounded-2xl glass-subcard">
-                <button type="button" data-people-view="all" class="people-view-btn px-3 py-1.5 rounded-xl text-xs font-semibold glass-pill-active transition">All</button>
-                <button type="button" data-people-view="receivables" class="people-view-btn px-3 py-1.5 rounded-xl text-xs font-medium text-[var(--text-muted)] transition">Owed to You</button>
-                <button type="button" data-people-view="payables" class="people-view-btn px-3 py-1.5 rounded-xl text-xs font-medium text-[var(--text-muted)] transition">You Owe</button>
+              <div id="people-view-tabs" class="inline-flex items-center gap-1 p-1 rounded-full glass-subcard">
+                <button type="button" data-people-view="all" class="people-view-btn px-3 py-1.5 rounded-full text-xs font-semibold glass-pill-active transition">All</button>
+                <button type="button" data-people-view="receivables" class="people-view-btn px-3 py-1.5 rounded-full text-xs font-medium text-[var(--text-muted)] transition">Owed to You</button>
+                <button type="button" data-people-view="payables" class="people-view-btn px-3 py-1.5 rounded-full text-xs font-medium text-[var(--text-muted)] transition">You Owe</button>
               </div>
               <button id="people-menu-btn" type="button" class="px-3 py-2 rounded-xl glass-btn-ghost text-xs font-semibold inline-flex items-center gap-1.5">
                 <span>Filter &amp; Sort</span>
@@ -1399,8 +1411,8 @@
           <div id="people-summary-strip" class="grid grid-cols-1 sm:grid-cols-3 gap-3.5"></div>
 
           <div id="people-columns-grid" class="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
-            <div id="people-receivables-col" class="glass-card p-5 space-y-3.5" style="border-color: var(--pos-border);">
-              <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border-hairline-color)]">
+            <div id="people-receivables-col" class="glass-card rounded-[28px] p-3 space-y-3" style="border-color: var(--pos-border);">
+              <div class="flex flex-wrap items-center justify-between gap-2 px-1.5 pb-2.5 border-b border-[var(--border-hairline-color)]">
                 <div class="flex items-center gap-2.5">
                   <span class="w-2.5 h-2.5 rounded-full bg-[var(--pos)]"></span>
                   <h4 class="text-sm font-semibold text-[var(--pos-text)]">Receivables (Owes You)</h4>
@@ -1412,8 +1424,8 @@
               <div id="people-receivables-list" class="space-y-2.5"></div>
             </div>
 
-            <div id="people-payables-col" class="glass-card p-5 space-y-3.5" style="border-color: var(--neg-border);">
-              <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border-hairline-color)]">
+            <div id="people-payables-col" class="glass-card rounded-[28px] p-3 space-y-3" style="border-color: var(--neg-border);">
+              <div class="flex flex-wrap items-center justify-between gap-2 px-1.5 pb-2.5 border-b border-[var(--border-hairline-color)]">
                 <div class="flex items-center gap-2.5">
                   <span class="w-2.5 h-2.5 rounded-full bg-[var(--neg)]"></span>
                   <h4 class="text-sm font-semibold text-[var(--neg-text)]">Payables (You Owe)</h4>
@@ -1426,23 +1438,23 @@
             </div>
           </div>
 
-          <div class="glass-card overflow-hidden">
-            <button id="toggle-settled-people" type="button" class="w-full px-5 py-3.5 flex items-center justify-between text-xs font-semibold text-[var(--text-secondary)] hover:bg-[var(--bg-row-hover)] transition">
+          <div class="glass-card rounded-[24px] overflow-hidden">
+            <button id="toggle-settled-people" type="button" class="w-full px-4 py-3.5 flex items-center justify-between text-xs font-semibold text-[var(--text-secondary)] hover:bg-[var(--bg-row-hover)] transition">
               <span>Settled Contacts (₹0.00) <span id="settled-people-count" class="ml-1 text-[var(--text-muted)]"></span></span>
               <span id="settled-chevron" class="text-[var(--accent)]">Show</span>
             </button>
-            <div id="people-settled-list" class="hidden p-5 pt-0 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5"></div>
+            <div id="people-settled-list" class="hidden p-3 pt-0 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5"></div>
           </div>
         </section>
 
         <!-- SCREEN 3: INVESTMENTS -->
         <section id="screen-investments" class="screen-section hidden space-y-6">
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div id="inv-subtabs" class="inline-flex flex-wrap items-center gap-1 p-1 rounded-2xl glass-subcard">
-              <button type="button" data-inv-tab="all" class="inv-tab-btn px-3 py-1.5 rounded-xl text-xs font-semibold glass-pill-active transition">All Holdings</button>
-              <button type="button" data-inv-tab="silver" class="inv-tab-btn px-3 py-1.5 rounded-xl text-xs font-medium text-[var(--text-muted)] transition">Silver</button>
-              <button type="button" data-inv-tab="mf_stocks" class="inv-tab-btn px-3 py-1.5 rounded-xl text-xs font-medium text-[var(--text-muted)] transition">MF &amp; Stocks</button>
-              <button type="button" data-inv-tab="trades" class="inv-tab-btn px-3 py-1.5 rounded-xl text-xs font-medium text-[var(--text-muted)] transition">Trade Log</button>
+            <div id="inv-subtabs" class="inline-flex flex-wrap items-center gap-1 p-1 rounded-full glass-subcard">
+              <button type="button" data-inv-tab="all" class="inv-tab-btn px-3 py-1.5 rounded-full text-xs font-semibold glass-pill-active transition">All Holdings</button>
+              <button type="button" data-inv-tab="silver" class="inv-tab-btn px-3 py-1.5 rounded-full text-xs font-medium text-[var(--text-muted)] transition">Silver</button>
+              <button type="button" data-inv-tab="mf_stocks" class="inv-tab-btn px-3 py-1.5 rounded-full text-xs font-medium text-[var(--text-muted)] transition">MF &amp; Stocks</button>
+              <button type="button" data-inv-tab="trades" class="inv-tab-btn px-3 py-1.5 rounded-full text-xs font-medium text-[var(--text-muted)] transition">Trade Log</button>
             </div>
             <div class="flex flex-wrap items-center gap-2">
               <button id="inv-hide-zero-btn" type="button" data-squash-toggle="1" class="inv-hide-zero-btn px-3 py-1.5 rounded-xl glass-btn-ghost text-xs font-semibold">Hide Zero Qty</button>
@@ -1455,7 +1467,7 @@
 
           <div id="inv-summary-strip" class="grid grid-cols-1 sm:grid-cols-3 gap-3.5"></div>
 
-          <div id="inv-silver-card" class="glass-card p-5 space-y-4"></div>
+          <div id="inv-silver-card" class="glass-card rounded-[28px] p-4 space-y-4"></div>
 
           <div id="inv-mf-card" class="glass-card overflow-hidden">
             <div class="px-5 py-4 border-b border-[var(--border-hairline-color)] flex items-center justify-between gap-2">
@@ -1526,10 +1538,10 @@
               </p>
             </div>
             <div class="flex flex-wrap items-center gap-2 shrink-0">
-              <div id="reserves-filter-bar" class="inline-flex items-center gap-1 p-1 rounded-2xl glass-subcard">
-                <button type="button" data-res-filter="all" class="res-filter-btn px-2.5 py-1 rounded-xl text-[11px] font-semibold glass-pill-active transition">All</button>
-                <button type="button" data-res-filter="active" class="res-filter-btn px-2.5 py-1 rounded-xl text-[11px] font-medium text-[var(--text-muted)] transition">In Progress</button>
-                <button type="button" data-res-filter="completed" class="res-filter-btn px-2.5 py-1 rounded-xl text-[11px] font-medium text-[var(--text-muted)] transition">Completed</button>
+              <div id="reserves-filter-bar" class="inline-flex items-center gap-1 p-1 rounded-full glass-subcard">
+                <button type="button" data-res-filter="all" class="res-filter-btn px-2.5 py-1 rounded-full text-[11px] font-semibold glass-pill-active transition">All</button>
+                <button type="button" data-res-filter="active" class="res-filter-btn px-2.5 py-1 rounded-full text-[11px] font-medium text-[var(--text-muted)] transition">In Progress</button>
+                <button type="button" data-res-filter="completed" class="res-filter-btn px-2.5 py-1 rounded-full text-[11px] font-medium text-[var(--text-muted)] transition">Completed</button>
               </div>
               <button id="reserves-menu-btn" type="button" class="px-3 py-2 rounded-xl glass-btn-ghost text-xs font-semibold inline-flex items-center gap-1.5">
                 <span>Sort</span>
@@ -1604,23 +1616,23 @@
 
           <!-- Liquid Glass Sub-Tab Pills -->
           <div class="flex flex-wrap items-center justify-between gap-3">
-            <div id="bills-subtab-bar" class="inline-flex flex-wrap items-center gap-1 p-1 rounded-2xl glass-subcard">
-              <button type="button" data-bills-subtab="overview" class="bills-subtab-btn px-3.5 py-1.5 rounded-xl text-xs font-semibold glass-pill-active whitespace-nowrap transition">
+            <div id="bills-subtab-bar" class="inline-flex flex-wrap items-center gap-1 p-1 rounded-full glass-subcard">
+              <button type="button" data-bills-subtab="overview" class="bills-subtab-btn px-3.5 py-1.5 rounded-full text-xs font-semibold glass-pill-active whitespace-nowrap transition">
                 Overview
               </button>
-              <button type="button" data-bills-subtab="bills" class="bills-subtab-btn px-3.5 py-1.5 rounded-xl text-xs font-medium text-[var(--text-muted)] whitespace-nowrap transition inline-flex items-center gap-1.5">
+              <button type="button" data-bills-subtab="bills" class="bills-subtab-btn px-3.5 py-1.5 rounded-full text-xs font-medium text-[var(--text-muted)] whitespace-nowrap transition inline-flex items-center gap-1.5">
                 <span>Bills</span>
                 <span id="bills-tab-count-bills" class="px-1.5 py-0.2 rounded-full bg-[var(--bg-well)] text-[10px] font-bold tabular-nums">0</span>
               </button>
-              <button type="button" data-bills-subtab="autopay" class="bills-subtab-btn px-3.5 py-1.5 rounded-xl text-xs font-medium text-[var(--text-muted)] whitespace-nowrap transition inline-flex items-center gap-1.5">
+              <button type="button" data-bills-subtab="autopay" class="bills-subtab-btn px-3.5 py-1.5 rounded-full text-xs font-medium text-[var(--text-muted)] whitespace-nowrap transition inline-flex items-center gap-1.5">
                 <span>Auto-Pay</span>
                 <span id="bills-tab-count-autopay" class="px-1.5 py-0.2 rounded-full bg-[var(--bg-well)] text-[10px] font-bold tabular-nums">0</span>
               </button>
-              <button type="button" data-bills-subtab="income" class="bills-subtab-btn px-3.5 py-1.5 rounded-xl text-xs font-medium text-[var(--text-muted)] whitespace-nowrap transition inline-flex items-center gap-1.5">
+              <button type="button" data-bills-subtab="income" class="bills-subtab-btn px-3.5 py-1.5 rounded-full text-xs font-medium text-[var(--text-muted)] whitespace-nowrap transition inline-flex items-center gap-1.5">
                 <span>Income</span>
                 <span id="bills-tab-count-income" class="px-1.5 py-0.2 rounded-full bg-[var(--bg-well)] text-[10px] font-bold tabular-nums">0</span>
               </button>
-              <button type="button" data-bills-subtab="history" class="bills-subtab-btn px-3.5 py-1.5 rounded-xl text-xs font-medium text-[var(--text-muted)] whitespace-nowrap transition inline-flex items-center gap-1.5">
+              <button type="button" data-bills-subtab="history" class="bills-subtab-btn px-3.5 py-1.5 rounded-full text-xs font-medium text-[var(--text-muted)] whitespace-nowrap transition inline-flex items-center gap-1.5">
                 <span>History</span>
                 <span id="bills-tab-count-history" class="px-1.5 py-0.2 rounded-full bg-[var(--bg-well)] text-[10px] font-bold tabular-nums">0</span>
               </button>
@@ -1736,11 +1748,11 @@
                   <span class="text-xs text-[var(--text-muted)]">Combined chronological log of bill payments, auto-pay debits, and recurring income credits</span>
                 </div>
                 <div class="flex flex-wrap items-center gap-1.5">
-                  <div id="bills-hist-filter-bar" class="inline-flex items-center gap-1 p-0.5 rounded-xl glass-subcard">
-                    <button type="button" data-bills-hist-filter="all" class="bills-hist-filter-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold glass-pill-active transition">All</button>
-                    <button type="button" data-bills-hist-filter="bill" class="bills-hist-filter-btn px-2.5 py-1 rounded-lg text-[11px] font-medium text-[var(--text-muted)] transition">Bills</button>
-                    <button type="button" data-bills-hist-filter="autopay" class="bills-hist-filter-btn px-2.5 py-1 rounded-lg text-[11px] font-medium text-[var(--text-muted)] transition">Auto-Pay</button>
-                    <button type="button" data-bills-hist-filter="income" class="bills-hist-filter-btn px-2.5 py-1 rounded-lg text-[11px] font-medium text-[var(--text-muted)] transition">Income</button>
+                  <div id="bills-hist-filter-bar" class="inline-flex items-center gap-1 p-1 rounded-full glass-subcard">
+                    <button type="button" data-bills-hist-filter="all" class="bills-hist-filter-btn px-2.5 py-1 rounded-full text-[11px] font-semibold glass-pill-active transition">All</button>
+                    <button type="button" data-bills-hist-filter="bill" class="bills-hist-filter-btn px-2.5 py-1 rounded-full text-[11px] font-medium text-[var(--text-muted)] transition">Bills</button>
+                    <button type="button" data-bills-hist-filter="autopay" class="bills-hist-filter-btn px-2.5 py-1 rounded-full text-[11px] font-medium text-[var(--text-muted)] transition">Auto-Pay</button>
+                    <button type="button" data-bills-hist-filter="income" class="bills-hist-filter-btn px-2.5 py-1 rounded-full text-[11px] font-medium text-[var(--text-muted)] transition">Income</button>
                   </div>
                   <span id="bills-unified-hist-count" class="text-xs text-[var(--text-muted)] tabular-nums ml-1"></span>
                 </div>
@@ -1787,7 +1799,7 @@
             </div>
           </div>
 
-          <div class="inline-flex flex-wrap items-center gap-1 p-1 rounded-2xl glass-subcard" id="notif-filters">
+          <div class="inline-flex flex-wrap items-center gap-1 p-1 rounded-full glass-subcard" id="notif-filters">
             <button type="button" data-notif-filter="all" class="notif-filter-btn px-3 py-1.5 rounded-full text-xs font-semibold glass-pill-active transition">All</button>
             <button type="button" data-notif-filter="bills_autopay" class="notif-filter-btn px-3 py-1.5 rounded-full text-xs font-medium text-[var(--text-muted)] transition">Bills &amp; Autopay</button>
             <button type="button" data-notif-filter="income" class="notif-filter-btn px-3 py-1.5 rounded-full text-xs font-medium text-[var(--text-muted)] transition">Income</button>
@@ -1810,27 +1822,27 @@
                 Two-cycle cash flow waterfall, live Safe-to-Spend advisor, and wealth breakdown.
               </p>
             </div>
-            <div id="an-timeframe-filters" class="flex flex-wrap items-center gap-1 p-1 rounded-2xl glass-subcard shrink-0">
-              <button type="button" data-an-timeframe="this_month" class="an-tf-btn px-3 py-1.5 rounded-xl text-xs font-semibold glass-pill-active transition">This Month</button>
-              <button type="button" data-an-timeframe="last_month" class="an-tf-btn px-3 py-1.5 rounded-xl text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] border border-transparent transition">Last Month</button>
-              <button type="button" data-an-timeframe="last_3m" class="an-tf-btn px-3 py-1.5 rounded-xl text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] border border-transparent transition">Last 3 Months</button>
-              <button type="button" data-an-timeframe="last_6m" class="an-tf-btn px-3 py-1.5 rounded-xl text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] border border-transparent transition">Last 6 Months</button>
-              <button type="button" data-an-timeframe="this_year" class="an-tf-btn px-3 py-1.5 rounded-xl text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] border border-transparent transition">This Year</button>
-              <button type="button" data-an-timeframe="all_time" class="an-tf-btn px-3 py-1.5 rounded-xl text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] border border-transparent transition">All Time</button>
+            <div id="an-timeframe-filters" class="flex flex-wrap items-center gap-1 p-1 rounded-full glass-subcard shrink-0">
+              <button type="button" data-an-timeframe="this_month" class="an-tf-btn px-3 py-1.5 rounded-full text-xs font-semibold glass-pill-active transition">This Month</button>
+              <button type="button" data-an-timeframe="last_month" class="an-tf-btn px-3 py-1.5 rounded-full text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] border border-transparent transition">Last Month</button>
+              <button type="button" data-an-timeframe="last_3m" class="an-tf-btn px-3 py-1.5 rounded-full text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] border border-transparent transition">Last 3 Months</button>
+              <button type="button" data-an-timeframe="last_6m" class="an-tf-btn px-3 py-1.5 rounded-full text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] border border-transparent transition">Last 6 Months</button>
+              <button type="button" data-an-timeframe="this_year" class="an-tf-btn px-3 py-1.5 rounded-full text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] border border-transparent transition">This Year</button>
+              <button type="button" data-an-timeframe="all_time" class="an-tf-btn px-3 py-1.5 rounded-full text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] border border-transparent transition">All Time</button>
             </div>
           </div>
 
           <!-- ZONE 1: Executive Summary (Always Visible) -->
-          <div id="analytics-spend-capacity" class="glass-card p-5 sm:p-6"></div>
+          <div id="analytics-spend-capacity" class="glass-card rounded-[28px] p-3"></div>
 
           <div id="analytics-kpi-strip" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 items-stretch"></div>
 
           <!-- ZONE 2: Sub-Navigation Pills -->
           <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <div id="an-subtab-bar" class="inline-flex flex-wrap items-center gap-1.5 p-1 rounded-2xl glass-subcard">
-              <button type="button" data-an-subtab="overview" class="an-subtab-btn px-3.5 py-2 rounded-xl text-xs font-semibold glass-pill-active transition">Overview &amp; Insights</button>
-              <button type="button" data-an-subtab="spending" class="an-subtab-btn px-3.5 py-2 rounded-xl text-xs font-medium text-[var(--text-muted)] transition">Spending Deep Dive</button>
-              <button type="button" data-an-subtab="wealth" class="an-subtab-btn px-3.5 py-2 rounded-xl text-xs font-medium text-[var(--text-muted)] transition">Wealth &amp; People</button>
+            <div id="an-subtab-bar" class="inline-flex flex-wrap items-center gap-1 p-1 rounded-full glass-subcard">
+              <button type="button" data-an-subtab="overview" class="an-subtab-btn px-3.5 py-2 rounded-full text-xs font-semibold glass-pill-active transition">Overview &amp; Insights</button>
+              <button type="button" data-an-subtab="spending" class="an-subtab-btn px-3.5 py-2 rounded-full text-xs font-medium text-[var(--text-muted)] transition">Spending Deep Dive</button>
+              <button type="button" data-an-subtab="wealth" class="an-subtab-btn px-3.5 py-2 rounded-full text-xs font-medium text-[var(--text-muted)] transition">Wealth &amp; People</button>
             </div>
           </div>
 
@@ -1860,10 +1872,10 @@
                     <span id="an-rhythm-subtitle" class="block text-xs text-[var(--text-muted)] truncate">Peak spending pattern across the selected timeframe</span>
                   </div>
                   <div class="flex items-center gap-1.5 shrink-0 self-start">
-                    <div id="an-rhythm-bar" class="flex items-center gap-1 glass-subcard p-0.5 rounded-xl whitespace-nowrap">
-                      <button type="button" data-an-rhythm="this_week" class="an-rhythm-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold text-[var(--text-muted)] whitespace-nowrap transition">This Week</button>
-                      <button type="button" data-an-rhythm="monthday" class="an-rhythm-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold text-[var(--text-muted)] whitespace-nowrap transition">Day of Month</button>
-                      <button type="button" data-an-rhythm="weekday" class="an-rhythm-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold glass-pill-active whitespace-nowrap transition">Weekday</button>
+                    <div id="an-rhythm-bar" class="flex items-center gap-1 glass-subcard p-1 rounded-full whitespace-nowrap">
+                      <button type="button" data-an-rhythm="this_week" class="an-rhythm-btn px-2.5 py-1 rounded-full text-[11px] font-semibold text-[var(--text-muted)] whitespace-nowrap transition">This Week</button>
+                      <button type="button" data-an-rhythm="monthday" class="an-rhythm-btn px-2.5 py-1 rounded-full text-[11px] font-semibold text-[var(--text-muted)] whitespace-nowrap transition">Day of Month</button>
+                      <button type="button" data-an-rhythm="weekday" class="an-rhythm-btn px-2.5 py-1 rounded-full text-[11px] font-semibold glass-pill-active whitespace-nowrap transition">Weekday</button>
                     </div>
                     <button type="button" data-an-chart-menu="rhythm" aria-label="Rhythm chart options" class="w-7 h-7 rounded-full glass-btn-ghost flex items-center justify-center text-xs font-bold shrink-0">&hellip;</button>
                   </div>
@@ -1879,7 +1891,7 @@
           <!-- Sub-Tab 2: Spending Deep Dive -->
           <div id="an-panel-spending" class="an-subpanel hidden space-y-5">
             <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
-              <div class="lg:col-span-7 glass-card p-5 sm:p-6 space-y-4">
+              <div class="lg:col-span-7 glass-card rounded-[28px] p-4 space-y-4">
                 <div class="flex items-center justify-between">
                   <h4 class="text-[15px] font-semibold tracking-tight">Expense Breakdown</h4>
                   <span id="an-cat-total-label" class="text-xs font-semibold text-[var(--text-muted)] tabular-nums"></span>
@@ -1904,8 +1916,8 @@
                 </div>
               </div>
 
-              <div class="lg:col-span-5 glass-card p-5 sm:p-6 space-y-3.5">
-                <div class="flex items-center justify-between">
+              <div class="lg:col-span-5 glass-card rounded-[28px] p-3 space-y-3">
+                <div class="flex items-center justify-between px-1">
                   <h4 class="text-[15px] font-semibold tracking-tight">Top 5 Largest Expenses</h4>
                   <span class="text-xs text-[var(--text-muted)]">My personal share</span>
                 </div>
@@ -1917,7 +1929,7 @@
           <!-- Sub-Tab 3: Wealth & People -->
           <div id="an-panel-wealth" class="an-subpanel hidden space-y-5">
             <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
-              <div class="lg:col-span-5 glass-card p-5 sm:p-6">
+              <div class="lg:col-span-5 glass-card rounded-[28px] p-4">
                 <div class="mb-4">
                   <h4 class="text-[15px] font-semibold tracking-tight">Wealth &amp; Asset Allocation</h4>
                   <span class="text-xs text-[var(--text-muted)]">Liquid Cash, Silver, MF &amp; Stocks, Receivables</span>
@@ -1928,7 +1940,7 @@
                 </div>
               </div>
 
-              <div class="lg:col-span-7 glass-card p-5 sm:p-6 space-y-3.5">
+              <div class="lg:col-span-7 glass-card rounded-[28px] p-4 space-y-3.5">
                 <div class="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h4 class="text-[15px] font-semibold tracking-tight">Investment Cost vs. Current Value</h4>
@@ -1941,15 +1953,15 @@
             </div>
 
             <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
-              <div class="lg:col-span-7 glass-card p-5 sm:p-6 space-y-3" id="an-friends-card"></div>
-              <div class="lg:col-span-5 glass-card p-5 sm:p-6 space-y-3" id="an-reserves-card"></div>
+              <div class="lg:col-span-7 glass-card rounded-[28px] p-4 space-y-3" id="an-friends-card"></div>
+              <div class="lg:col-span-5 glass-card rounded-[28px] p-4 space-y-3" id="an-reserves-card"></div>
             </div>
           </div>
         </section>
 
         <!-- SCREEN 4: TRANSACTION HISTORY LEDGER -->
         <section id="screen-history" class="screen-section hidden space-y-4">
-          <div class="glass-card p-4 space-y-3">
+          <div class="glass-card rounded-[28px] p-4 space-y-3">
             <div class="flex flex-col sm:flex-row gap-2.5">
               <input id="hist-search" type="search" placeholder="Search notes, people, categories, wallets..."
                 class="flex-1 px-3.5 py-2.5 rounded-xl text-sm" />
@@ -1962,7 +1974,7 @@
                 <span class="text-[10px] opacity-70">&#9662;</span>
               </button>
             </div>
-            <div id="hist-quick-actions" class="inline-flex flex-wrap items-center gap-1 p-1 rounded-2xl glass-subcard">
+            <div id="hist-quick-actions" class="inline-flex flex-wrap items-center gap-1 p-1 rounded-full glass-subcard">
               <button type="button" data-hist-quick-action="" class="hist-quick-filter-btn px-3 py-1 rounded-full text-[11px] font-semibold glass-pill-active transition">All Actions</button>
               <button type="button" data-hist-quick-action="expense" class="hist-quick-filter-btn px-3 py-1 rounded-full text-[11px] font-medium text-[var(--text-muted)] transition">Expenses</button>
               <button type="button" data-hist-quick-action="income" class="hist-quick-filter-btn px-3 py-1 rounded-full text-[11px] font-medium text-[var(--text-muted)] transition">Income</button>
@@ -2001,9 +2013,9 @@
 
           <div id="settings-menu" class="space-y-4">
             <button type="button" data-settings-open="profile"
-              class="w-full text-left glass-card glass-card-interactive p-5 flex items-center justify-between gap-4">
+              class="w-full text-left glass-card glass-card-interactive rounded-[28px] p-4 flex items-center justify-between gap-4">
               <div class="flex items-center gap-4 min-w-0">
-                <div id="settings-profile-avatar" class="w-12 h-12 rounded-2xl glass-pill-active flex items-center justify-center font-bold text-lg shrink-0">A</div>
+                <div id="settings-profile-avatar" class="w-12 h-12 rounded-xl glass-pill-active flex items-center justify-center font-bold text-lg shrink-0">A</div>
                 <div class="min-w-0">
                   <div class="text-[15px] font-semibold">Profile &amp; Security</div>
                   <div id="settings-sub-profile" class="text-xs text-[var(--text-muted)] truncate mt-0.5">User ID, Password &amp; App Lock</div>
@@ -2115,10 +2127,10 @@
             </div>
 
             <!-- Panel 1: Profile & Security -->
-            <div data-settings-panel="profile" class="settings-panel hidden glass-card p-5 space-y-5">
+            <div data-settings-panel="profile" class="settings-panel hidden glass-card rounded-[28px] p-4 space-y-5">
               <div class="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[var(--border-hairline-color)]">
                 <div class="flex items-center gap-3.5">
-                  <div id="settings-detail-avatar" class="w-11 h-11 rounded-2xl glass-pill-active flex items-center justify-center font-bold text-base">A</div>
+                  <div id="settings-detail-avatar" class="w-11 h-11 rounded-xl glass-pill-active flex items-center justify-center font-bold text-base">A</div>
                   <div>
                     <div id="settings-profile-name" class="text-sm font-semibold">@admin</div>
                     <div class="text-xs text-[var(--text-muted)]">Personal Vault Account</div>
@@ -2148,14 +2160,14 @@
             </div>
 
             <!-- Panel 2: Appearance & Privacy -->
-            <div data-settings-panel="appearance" class="settings-panel hidden glass-card p-5 space-y-4">
+            <div data-settings-panel="appearance" class="settings-panel hidden glass-card rounded-[28px] p-4 space-y-4">
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-5">
                 <div>
                   <label class="block text-xs font-semibold text-[var(--text-muted)] mb-2">Theme</label>
-                  <div class="grid grid-cols-3 gap-1 p-1 rounded-2xl glass-subcard" id="theme-selector">
-                    <button type="button" data-theme-val="light" class="theme-opt-btn py-2 px-3 rounded-xl text-xs font-semibold">Light</button>
-                    <button type="button" data-theme-val="dark" class="theme-opt-btn py-2 px-3 rounded-xl text-xs font-semibold">Dark</button>
-                    <button type="button" data-theme-val="system" class="theme-opt-btn py-2 px-3 rounded-xl text-xs font-semibold">System</button>
+                  <div class="grid grid-cols-3 gap-1 p-1 rounded-full glass-subcard" id="theme-selector">
+                    <button type="button" data-theme-val="light" class="theme-opt-btn py-2 px-3 rounded-full text-xs font-semibold">Light</button>
+                    <button type="button" data-theme-val="dark" class="theme-opt-btn py-2 px-3 rounded-full text-xs font-semibold">Dark</button>
+                    <button type="button" data-theme-val="system" class="theme-opt-btn py-2 px-3 rounded-full text-xs font-semibold">System</button>
                   </div>
                 </div>
                 <div class="flex items-center justify-between p-3.5 rounded-xl glass-subcard self-end">
@@ -2171,7 +2183,7 @@
             </div>
 
             <!-- Panel 3: Manage Wallets & Bank Accounts -->
-            <div data-settings-panel="wallets" class="settings-panel hidden glass-card p-5 space-y-4">
+            <div data-settings-panel="wallets" class="settings-panel hidden glass-card rounded-[28px] p-3 space-y-4">
               <div id="settings-wallets-list" class="space-y-3"></div>
               <form id="settings-add-wallet-form" class="pt-4 border-t border-[var(--border-hairline-color)] space-y-2.5">
                 <div class="grid grid-cols-1 sm:grid-cols-5 gap-2">
@@ -2194,7 +2206,7 @@
             </div>
 
             <!-- Panel 4: Manage Friends & Family -->
-            <div data-settings-panel="people" class="settings-panel hidden glass-card p-5 space-y-3.5">
+            <div data-settings-panel="people" class="settings-panel hidden glass-card rounded-[28px] p-3 space-y-3.5">
               <div id="settings-people-list" class="space-y-2 max-h-96 overflow-y-auto pr-1"></div>
               <form id="settings-add-person-form" class="pt-3.5 border-t border-[var(--border-hairline-color)] flex gap-2">
                 <input id="new-person-name" type="text" placeholder="Friend / family name" required class="flex-1 px-3 py-2 rounded-xl text-xs" />
@@ -2204,7 +2216,7 @@
             </div>
 
             <!-- Panel 5: Quick-Split Groups -->
-            <div data-settings-panel="groups" class="settings-panel hidden glass-card p-5 space-y-3.5">
+            <div data-settings-panel="groups" class="settings-panel hidden glass-card rounded-[28px] p-3 space-y-3.5">
               <div id="settings-groups-list" class="space-y-2 max-h-80 overflow-y-auto pr-1"></div>
               <form id="settings-add-group-form" class="pt-3.5 border-t border-[var(--border-hairline-color)] space-y-2.5">
                 <div class="flex gap-2">
@@ -2216,7 +2228,7 @@
             </div>
 
             <!-- Panel 6: Manage Categories -->
-            <div data-settings-panel="categories" class="settings-panel hidden glass-card p-5 space-y-4">
+            <div data-settings-panel="categories" class="settings-panel hidden glass-card rounded-[28px] p-3 space-y-4">
               <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
                 <div class="space-y-2.5">
                   <div class="text-xs font-semibold text-[var(--text-muted)] uppercase tracking-wider">Expense Categories</div>
@@ -2238,7 +2250,7 @@
             </div>
 
             <!-- Panel 7: Data Backup & Export -->
-            <div data-settings-panel="backup" class="settings-panel hidden glass-card p-5 space-y-4">
+            <div data-settings-panel="backup" class="settings-panel hidden glass-card rounded-[28px] p-4 space-y-4">
               <div class="flex items-center justify-between gap-2">
                 <div id="settings-storage-status" class="flex-1 glass-subcard p-3.5 rounded-xl text-xs"></div>
                 <button id="settings-backup-menu-btn" type="button" class="px-3 py-2 rounded-xl glass-btn-ghost text-xs font-semibold shrink-0 inline-flex items-center gap-1.5">
@@ -2311,46 +2323,46 @@
   <!-- ==================== MODALS (z-50 Top Glass Layer) ==================== -->
   <!-- Person Detail Modal -->
   <div id="person-modal" class="hidden fixed inset-0 z-50 bg-[var(--backdrop-scrim)] backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-    <div class="glass-modal w-full sm:max-w-lg max-h-[85vh] flex flex-col">
-      <div class="px-5 py-4 border-b border-[var(--border-hairline-color)] flex items-center justify-between gap-3">
+    <div class="glass-modal rounded-[28px] w-full sm:max-w-lg max-h-[85vh] flex flex-col">
+      <div class="px-4 py-3 border-b border-[var(--border-hairline-color)] flex items-center justify-between gap-3">
         <div class="min-w-0">
           <h3 id="pm-name" class="font-semibold text-base truncate"></h3>
           <p id="pm-balance-label" class="text-xs font-semibold mt-0.5"></p>
         </div>
         <div class="flex items-center gap-2 shrink-0">
           <button id="pm-settle-btn" class="hidden px-3 py-1.5 rounded-xl glass-btn-primary text-xs font-semibold">Settle Up</button>
-          <button id="pm-close-btn" aria-label="Close modal" class="w-8 h-8 rounded-lg flex items-center justify-center hover:bg-[var(--bg-row-hover)] text-[var(--text-muted)] transition">
+          <button id="pm-close-btn" aria-label="Close modal" class="w-8 h-8 rounded-xl flex items-center justify-center hover:bg-[var(--bg-row-hover)] text-[var(--text-muted)] transition">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
           </button>
         </div>
       </div>
-      <div id="pm-entries" class="p-5 overflow-y-auto space-y-2.5 flex-1"></div>
+      <div id="pm-entries" class="p-3 overflow-y-auto space-y-2.5 flex-1"></div>
     </div>
   </div>
 
   <!-- Edit Transaction Modal -->
   <div id="edit-tx-modal" class="hidden fixed inset-0 z-50 bg-[var(--backdrop-scrim)] backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-    <div class="glass-modal w-full sm:max-w-xl max-h-[90vh] flex flex-col">
-      <div class="px-5 py-4 border-b border-[var(--border-hairline-color)] flex items-center justify-between">
+    <div class="glass-modal rounded-[28px] w-full sm:max-w-xl max-h-[90vh] flex flex-col">
+      <div class="px-4 py-3 border-b border-[var(--border-hairline-color)] flex items-center justify-between">
         <h3 class="font-semibold text-base">Edit Transaction</h3>
-        <button id="etm-close-btn" aria-label="Close modal" class="w-8 h-8 rounded-lg flex items-center justify-center hover:bg-[var(--bg-row-hover)] text-[var(--text-muted)] transition">
+        <button id="etm-close-btn" aria-label="Close modal" class="w-8 h-8 rounded-xl flex items-center justify-center hover:bg-[var(--bg-row-hover)] text-[var(--text-muted)] transition">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
         </button>
       </div>
-      <div id="etm-body" class="p-5 overflow-y-auto flex-1"></div>
+      <div id="etm-body" class="p-4 overflow-y-auto flex-1"></div>
     </div>
   </div>
 
   <!-- Create / Edit Goal / Reserve Modal -->
   <div id="reserve-goal-modal" class="hidden fixed inset-0 z-50 bg-[var(--backdrop-scrim)] backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-    <div class="glass-modal w-full sm:max-w-md max-h-[90vh] flex flex-col">
-      <div class="px-5 py-4 border-b border-[var(--border-hairline-color)] flex items-center justify-between">
+    <div class="glass-modal rounded-[28px] w-full sm:max-w-md max-h-[90vh] flex flex-col">
+      <div class="px-4 py-3 border-b border-[var(--border-hairline-color)] flex items-center justify-between">
         <h3 id="rgm-title" class="font-semibold text-base">New Goal / Reserve</h3>
-        <button id="rgm-close-btn" type="button" aria-label="Close modal" class="w-8 h-8 rounded-lg flex items-center justify-center hover:bg-[var(--bg-row-hover)] text-[var(--text-muted)] transition">
+        <button id="rgm-close-btn" type="button" aria-label="Close modal" class="w-8 h-8 rounded-xl flex items-center justify-center hover:bg-[var(--bg-row-hover)] text-[var(--text-muted)] transition">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
         </button>
       </div>
-      <form id="rgm-form" class="p-5 overflow-y-auto space-y-4">
+      <form id="rgm-form" class="p-4 overflow-y-auto space-y-4">
         <input id="rgm-id" type="hidden" value="" />
         <div>
           <label class="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">Goal / Fund Name</label>
@@ -2393,17 +2405,17 @@
 
   <!-- Deposit / Withdraw Reserve Entry Modal -->
   <div id="reserve-entry-modal" class="hidden fixed inset-0 z-50 bg-[var(--backdrop-scrim)] backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-    <div class="glass-modal w-full sm:max-w-md max-h-[90vh] flex flex-col">
-      <div class="px-5 py-4 border-b border-[var(--border-hairline-color)] flex items-center justify-between gap-2">
+    <div class="glass-modal rounded-[28px] w-full sm:max-w-md max-h-[90vh] flex flex-col">
+      <div class="px-4 py-3 border-b border-[var(--border-hairline-color)] flex items-center justify-between gap-2">
         <div class="min-w-0">
           <h3 id="rem-title" class="font-semibold text-base truncate">Withdraw / Spend from Reserve</h3>
           <p id="rem-subtitle" class="text-xs text-[var(--text-muted)] mt-0.5 truncate"></p>
         </div>
-        <button id="rem-close-btn" type="button" aria-label="Close modal" class="w-8 h-8 rounded-lg flex items-center justify-center hover:bg-[var(--bg-row-hover)] text-[var(--text-muted)] transition shrink-0">
+        <button id="rem-close-btn" type="button" aria-label="Close modal" class="w-8 h-8 rounded-xl flex items-center justify-center hover:bg-[var(--bg-row-hover)] text-[var(--text-muted)] transition shrink-0">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
         </button>
       </div>
-      <form id="rem-form" class="p-5 overflow-y-auto space-y-4">
+      <form id="rem-form" class="p-4 overflow-y-auto space-y-4">
         <input id="rem-reserve-id" type="hidden" value="" />
         <input id="rem-entry-type" type="hidden" value="withdrawal" />
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -2419,9 +2431,9 @@
         </div>
         <div id="rem-wallet-wrap" class="space-y-2.5">
           <label id="rem-wallet-label" class="block text-xs font-medium text-[var(--text-secondary)]">Account Action</label>
-          <div id="rem-mode-pills" class="grid grid-cols-2 gap-1 p-1 rounded-2xl glass-subcard">
-            <button type="button" id="rem-mode-wallet-btn" class="px-3 py-2 rounded-xl text-xs font-semibold transition">Debit Bank / Cash</button>
-            <button type="button" id="rem-mode-iso-btn" class="px-3 py-2 rounded-xl text-xs font-semibold transition">Keep Isolated</button>
+          <div id="rem-mode-pills" class="grid grid-cols-2 gap-1 p-1 rounded-full glass-subcard">
+            <button type="button" id="rem-mode-wallet-btn" class="px-3 py-2 rounded-full text-xs font-semibold transition">Debit Bank / Cash</button>
+            <button type="button" id="rem-mode-iso-btn" class="px-3 py-2 rounded-full text-xs font-semibold transition">Keep Isolated</button>
           </div>
           <select id="rem-wallet" class="w-full px-3.5 py-2.5 rounded-xl text-sm"></select>
         </div>
@@ -2440,17 +2452,17 @@
 
   <!-- Link / Change Wallet on Existing Reserve Entry Modal -->
   <div id="reserve-link-wallet-modal" class="hidden fixed inset-0 z-50 bg-[var(--backdrop-scrim)] backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-    <div class="glass-modal w-full sm:max-w-sm flex flex-col">
-      <div class="px-5 py-4 border-b border-[var(--border-hairline-color)] flex items-center justify-between gap-2">
+    <div class="glass-modal rounded-[28px] w-full sm:max-w-sm flex flex-col">
+      <div class="px-4 py-3 border-b border-[var(--border-hairline-color)] flex items-center justify-between gap-2">
         <div class="min-w-0">
           <h3 class="font-semibold text-base">Link / Change Account</h3>
           <p id="rlm-subtitle" class="text-xs text-[var(--text-muted)] mt-0.5 truncate"></p>
         </div>
-        <button id="rlm-close-btn" type="button" aria-label="Close modal" class="w-8 h-8 rounded-lg flex items-center justify-center hover:bg-[var(--bg-row-hover)] text-[var(--text-muted)] transition shrink-0">
+        <button id="rlm-close-btn" type="button" aria-label="Close modal" class="w-8 h-8 rounded-xl flex items-center justify-center hover:bg-[var(--bg-row-hover)] text-[var(--text-muted)] transition shrink-0">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
         </button>
       </div>
-      <form id="rlm-form" class="p-5 space-y-4">
+      <form id="rlm-form" class="p-4 space-y-4">
         <input id="rlm-entry-id" type="hidden" value="" />
         <div>
           <label class="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">Bank Account / Cash Wallet</label>
@@ -2467,14 +2479,14 @@
 
   <!-- Create / Edit Recurring Monthly Bill Modal -->
   <div id="bill-modal" class="hidden fixed inset-0 z-50 bg-[var(--backdrop-scrim)] backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-    <div class="glass-modal w-full sm:max-w-md max-h-[90vh] flex flex-col">
-      <div class="px-5 py-4 border-b border-[var(--border-hairline-color)] flex items-center justify-between">
+    <div class="glass-modal rounded-[28px] w-full sm:max-w-md max-h-[90vh] flex flex-col">
+      <div class="px-4 py-3 border-b border-[var(--border-hairline-color)] flex items-center justify-between">
         <h3 id="bm-title" class="font-semibold text-base">Add Recurring Bill</h3>
-        <button id="bm-close-btn" type="button" aria-label="Close modal" class="w-8 h-8 rounded-lg flex items-center justify-center hover:bg-[var(--bg-row-hover)] text-[var(--text-muted)] transition">
+        <button id="bm-close-btn" type="button" aria-label="Close modal" class="w-8 h-8 rounded-xl flex items-center justify-center hover:bg-[var(--bg-row-hover)] text-[var(--text-muted)] transition">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
         </button>
       </div>
-      <form id="bm-form" class="p-5 overflow-y-auto space-y-4">
+      <form id="bm-form" class="p-4 overflow-y-auto space-y-4">
         <input id="bm-id" type="hidden" value="" />
         <div>
           <label class="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">Bill Name</label>
@@ -2531,17 +2543,17 @@
 
   <!-- Pay Recurring Bill Modal -->
   <div id="pay-bill-modal" class="hidden fixed inset-0 z-50 bg-[var(--backdrop-scrim)] backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-    <div class="glass-modal w-full sm:max-w-md max-h-[90vh] flex flex-col">
-      <div class="px-5 py-4 border-b border-[var(--border-hairline-color)] flex items-center justify-between gap-2">
+    <div class="glass-modal rounded-[28px] w-full sm:max-w-md max-h-[90vh] flex flex-col">
+      <div class="px-4 py-3 border-b border-[var(--border-hairline-color)] flex items-center justify-between gap-2">
         <div class="min-w-0">
           <h3 id="pbm-title" class="font-semibold text-base truncate">Pay Recurring Bill</h3>
           <p id="pbm-subtitle" class="text-xs text-[var(--text-muted)] mt-0.5 truncate"></p>
         </div>
-        <button id="pbm-close-btn" type="button" aria-label="Close modal" class="w-8 h-8 rounded-lg flex items-center justify-center hover:bg-[var(--bg-row-hover)] text-[var(--text-muted)] transition shrink-0">
+        <button id="pbm-close-btn" type="button" aria-label="Close modal" class="w-8 h-8 rounded-xl flex items-center justify-center hover:bg-[var(--bg-row-hover)] text-[var(--text-muted)] transition shrink-0">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
         </button>
       </div>
-      <form id="pbm-form" class="p-5 overflow-y-auto space-y-4">
+      <form id="pbm-form" class="p-4 overflow-y-auto space-y-4">
         <input id="pbm-bill-id" type="hidden" value="" />
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
@@ -2578,14 +2590,14 @@
 
   <!-- Create / Edit Auto-Pay Mandate Modal -->
   <div id="autopay-modal" class="hidden fixed inset-0 z-50 bg-[var(--backdrop-scrim)] backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-    <div class="glass-modal w-full sm:max-w-md max-h-[90vh] flex flex-col">
-      <div class="px-5 py-4 border-b border-[var(--border-hairline-color)] flex items-center justify-between">
+    <div class="glass-modal rounded-[28px] w-full sm:max-w-md max-h-[90vh] flex flex-col">
+      <div class="px-4 py-3 border-b border-[var(--border-hairline-color)] flex items-center justify-between">
         <h3 id="apm-title" class="font-semibold text-base">Add Auto-Pay Mandate</h3>
-        <button id="apm-close-btn" type="button" aria-label="Close modal" class="w-8 h-8 rounded-lg flex items-center justify-center hover:bg-[var(--bg-row-hover)] text-[var(--text-muted)] transition">
+        <button id="apm-close-btn" type="button" aria-label="Close modal" class="w-8 h-8 rounded-xl flex items-center justify-center hover:bg-[var(--bg-row-hover)] text-[var(--text-muted)] transition">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
         </button>
       </div>
-      <form id="apm-form" class="p-5 overflow-y-auto space-y-4">
+      <form id="apm-form" class="p-4 overflow-y-auto space-y-4">
         <input id="apm-id" type="hidden" value="" />
         <div>
           <label class="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">Auto-Pay Name</label>
@@ -2646,14 +2658,14 @@
 
   <!-- Create / Edit Recurring Income Modal -->
   <div id="rec-income-modal" class="hidden fixed inset-0 z-50 bg-[var(--backdrop-scrim)] backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-    <div class="glass-modal w-full sm:max-w-md max-h-[90vh] flex flex-col">
-      <div class="px-5 py-4 border-b border-[var(--border-hairline-color)] flex items-center justify-between">
+    <div class="glass-modal rounded-[28px] w-full sm:max-w-md max-h-[90vh] flex flex-col">
+      <div class="px-4 py-3 border-b border-[var(--border-hairline-color)] flex items-center justify-between">
         <h3 id="rim-title" class="font-semibold text-base">Add Recurring Income</h3>
-        <button id="rim-close-btn" type="button" aria-label="Close modal" class="w-8 h-8 rounded-lg flex items-center justify-center hover:bg-[var(--bg-row-hover)] text-[var(--text-muted)] transition">
+        <button id="rim-close-btn" type="button" aria-label="Close modal" class="w-8 h-8 rounded-xl flex items-center justify-center hover:bg-[var(--bg-row-hover)] text-[var(--text-muted)] transition">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
         </button>
       </div>
-      <form id="rim-form" class="p-5 overflow-y-auto space-y-4">
+      <form id="rim-form" class="p-4 overflow-y-auto space-y-4">
         <input id="rim-id" type="hidden" value="" />
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
@@ -2733,15 +2745,17 @@
 
   <!-- Account & Credit Card Slide-Over Detail Drawer (CreditPros Frosted Panel) -->
   <div id="account-detail-drawer" class="hidden fixed inset-0 z-50 bg-[var(--backdrop-scrim)] backdrop-blur-sm flex justify-end">
-    <div id="acct-drawer-panel" class="w-full sm:w-[440px] max-w-full h-full glass-modal !rounded-none sm:!rounded-l-[28px] flex flex-col overflow-hidden border-l border-[var(--border-strong)]">
-      <div id="acct-drawer-hero" class="p-5 pb-4 shrink-0"></div>
-      <div id="acct-drawer-tabs" class="px-5 pt-2 pb-2.5 border-b border-[var(--border-hairline-color)] flex items-center gap-1.5 shrink-0">
-        <button type="button" data-drawer-tab="details" class="drawer-tab-btn px-3.5 py-1.5 rounded-full text-xs font-semibold transition">Details</button>
-        <button type="button" data-drawer-tab="timeline" class="drawer-tab-btn px-3.5 py-1.5 rounded-full text-xs font-semibold transition">Timeline</button>
-        <button type="button" data-drawer-tab="updates" class="drawer-tab-btn px-3.5 py-1.5 rounded-full text-xs font-semibold transition">Updates</button>
+    <div id="acct-drawer-panel" class="w-full sm:w-[440px] max-w-full h-full glass-modal rounded-none sm:rounded-l-[28px] flex flex-col overflow-hidden border-l border-[var(--border-strong)]">
+      <div id="acct-drawer-hero" class="p-3 shrink-0"></div>
+      <div class="px-4 py-2.5 border-b border-[var(--border-hairline-color)] shrink-0">
+        <div id="acct-drawer-tabs" class="inline-flex items-center gap-1 p-1 rounded-full glass-subcard">
+          <button type="button" data-drawer-tab="details" class="drawer-tab-btn px-3.5 py-1.5 rounded-full text-xs font-semibold transition">Details</button>
+          <button type="button" data-drawer-tab="timeline" class="drawer-tab-btn px-3.5 py-1.5 rounded-full text-xs font-semibold transition">Timeline</button>
+          <button type="button" data-drawer-tab="updates" class="drawer-tab-btn px-3.5 py-1.5 rounded-full text-xs font-semibold transition">Updates</button>
+        </div>
       </div>
-      <div id="acct-drawer-body" class="p-5 overflow-y-auto flex-1 space-y-4"></div>
-      <div id="acct-drawer-actions" class="px-5 py-3.5 border-t border-[var(--border-hairline-color)] flex flex-wrap items-center gap-2 shrink-0"></div>
+      <div id="acct-drawer-body" class="p-3 overflow-y-auto flex-1 space-y-3"></div>
+      <div id="acct-drawer-actions" class="px-4 py-3 border-t border-[var(--border-hairline-color)] flex flex-wrap items-center gap-2 shrink-0"></div>
     </div>
   </div>
 
@@ -2749,10 +2763,10 @@
   <script src="/static/motion/ExpandableSearch.js?v=1"></script>
   <script src="/static/motion/ElasticTabs.js?v=4"></script>
   <script src="/static/motion/SquashToggle.js?v=2"></script>
-  <script src="/static/motion/OriginPopover.js?v=2"></script>
+  <script src="/static/motion/OriginPopover.js?v=3"></script>
   <script src="/static/motion/HoldToConfirmButton.js?v=2"></script>
-  <script src="/static/motion/UndoToastProvider.js?v=2"></script>
+  <script src="/static/motion/UndoToastProvider.js?v=3"></script>
   <script src="/static/motion/StackedCardDeck.js?v=3"></script>
-  <script src="/static/app.js?v=53"></script>
+  <script src="/static/app.js?v=54"></script>
 </body>
 </html>

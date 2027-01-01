@@ -164,7 +164,7 @@
       floatingEl = document.createElement('div');
       floatingEl.id = 'fl-floating-menu-popover';
       floatingEl.setAttribute('role', 'menu');
-      floatingEl.className = 'hidden fixed z-[90] min-w-[200px] max-w-[270px] glass-modal p-1.5 space-y-0.5 text-xs shadow-2xl';
+      floatingEl.className = 'hidden fixed z-[90] min-w-[200px] max-w-[270px] glass-modal rounded-[20px] p-2 space-y-0.5 text-xs shadow-2xl';
       document.body.appendChild(floatingEl);
     }
     return floatingEl;
