@@ -1380,13 +1380,13 @@
       .join('');
 
     function _walletGradCls(w, idx) {
-      if (w.wallet_type === 'credit_card') return 'cp-grad-card-cc';
+      if (w.wallet_type === 'credit_card') return 'glass-aura-cc';
       const nm = String(w.name || '').toLowerCase();
-      if (nm.includes('icici')) return 'cp-grad-olive';
-      if (nm.includes('sbi')) return 'cp-grad-bronze';
-      if (nm.includes('sbm')) return 'cp-grad-slate';
-      if (w.wallet_type === 'cash' || nm.includes('cash')) return 'cp-grad-gold';
-      return ['cp-grad-olive', 'cp-grad-bronze', 'cp-grad-slate', 'cp-grad-gold'][idx % 4];
+      if (nm.includes('icici')) return 'glass-aura-sapphire';
+      if (nm.includes('sbi')) return 'glass-aura-indigo';
+      if (nm.includes('sbm')) return 'glass-aura-ice';
+      if (w.wallet_type === 'cash' || nm.includes('cash')) return 'glass-aura-emerald';
+      return ['glass-aura-sapphire', 'glass-aura-indigo', 'glass-aura-ice', 'glass-aura-emerald'][idx % 4];
     }
 
     $('#home-wallets-grid').innerHTML = wallets
@@ -1409,71 +1409,71 @@
 
           const dueText =
             cc.credit_surplus >= 0.01
-              ? `<span class="text-[#D6C99A]">+${moneySpan(cc.credit_surplus)}</span>`
-              : `${moneySpan(cc.total_outstanding, 'text-white')}`;
+              ? `<span class="text-[var(--pos-text)]">+${moneySpan(cc.credit_surplus)}</span>`
+              : `${moneySpan(cc.total_outstanding)}`;
 
           return `
-            <div data-wallet-card="${w.id}" class="wallet-card cp-grad-card ${gradCls} cursor-pointer p-4 flex flex-col justify-between gap-2.5">
+            <div data-wallet-card="${w.id}" class="wallet-card optical-glass-surface wallet-glass-card ${gradCls} cursor-pointer p-4 flex flex-col justify-between gap-2.5">
               <div class="flex items-start justify-between gap-2">
                 <div class="min-w-0">
-                  <span class="inline-block px-2 py-0.5 rounded-full bg-white/15 text-white/90 text-[10px] font-semibold">${badge}</span>
-                  <div class="text-sm font-bold text-white truncate mt-1.5">${esc(w.name)}</div>
+                  <span class="inline-block px-2 py-0.5 rounded-full bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[var(--accent)] text-[10px] font-semibold">${badge}</span>
+                  <div class="text-sm font-bold text-[var(--text-primary)] truncate mt-1.5">${esc(w.name)}</div>
                 </div>
-                <span aria-hidden="true" class="w-7 h-7 rounded-full bg-black/40 border border-white/25 text-white flex items-center justify-center text-xs shrink-0">↗</span>
+                <span aria-hidden="true" class="w-7 h-7 rounded-full optical-glass-control flex items-center justify-center text-xs text-[var(--text-primary)] shrink-0">↗</span>
               </div>
 
               <div>
-                <div class="text-[10px] uppercase tracking-wider text-white/70">${cc.credit_surplus >= 0.01 ? 'Surplus Balance' : 'Total Outstanding'}</div>
-                <div class="kpi-figure text-xl font-bold text-white mt-0.5">${dueText}</div>
+                <div class="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">${cc.credit_surplus >= 0.01 ? 'Surplus Balance' : 'Total Outstanding'}</div>
+                <div class="kpi-figure text-xl font-bold mt-0.5">${dueText}</div>
               </div>
 
               <div class="grid grid-cols-2 gap-1.5 text-[10px]">
-                <div class="rounded-xl bg-black/22 border border-white/12 px-2.5 py-1.5">
-                  <div class="text-white/65">Billed Due</div>
-                  <div class="font-bold text-white tabular-nums">${moneySpan(cc.billed_due, 'text-white')}</div>
+                <div class="rounded-xl optical-glass-control px-2.5 py-1.5">
+                  <div class="text-[var(--text-muted)]">Billed Due</div>
+                  <div class="font-bold tabular-nums">${moneySpan(cc.billed_due)}</div>
                 </div>
-                <div class="rounded-xl bg-black/22 border border-white/12 px-2.5 py-1.5">
-                  <div class="text-white/65">Unbilled</div>
-                  <div class="font-bold text-white tabular-nums">${moneySpan(cc.unbilled_amount, 'text-white')}</div>
+                <div class="rounded-xl optical-glass-control px-2.5 py-1.5">
+                  <div class="text-[var(--text-muted)]">Unbilled</div>
+                  <div class="font-bold tabular-nums">${moneySpan(cc.unbilled_amount)}</div>
                 </div>
-                <div class="rounded-xl bg-black/22 border border-white/12 px-2.5 py-1.5">
-                  <div class="text-white/65">Total Limit</div>
-                  <div class="font-bold text-white tabular-nums">${hasLimit ? moneySpan(cc.credit_limit, 'text-white') : 'Not set'}</div>
+                <div class="rounded-xl optical-glass-control px-2.5 py-1.5">
+                  <div class="text-[var(--text-muted)]">Total Limit</div>
+                  <div class="font-bold tabular-nums">${hasLimit ? moneySpan(cc.credit_limit) : 'Not set'}</div>
                 </div>
-                <div class="rounded-xl bg-black/22 border border-white/12 px-2.5 py-1.5">
-                  <div class="text-white/65">Remaining</div>
-                  <div class="font-bold text-[#D6C99A] tabular-nums">${hasLimit ? moneySpan(cc.available_limit, 'text-[#D6C99A]') : 'Not set'}</div>
+                <div class="rounded-xl optical-glass-control px-2.5 py-1.5">
+                  <div class="text-[var(--text-muted)]">Remaining</div>
+                  <div class="font-bold text-[var(--pos-text)] tabular-nums">${hasLimit ? moneySpan(cc.available_limit, 'text-[var(--pos-text)]') : 'Not set'}</div>
                 </div>
               </div>
 
               <div class="space-y-1.5">
-                ${hasLimit ? `<div class="w-full h-1.5 rounded-full bg-white/20 overflow-hidden"><div class="h-full rounded-full ${limitPct > 70 ? 'bg-[#F43F5E]' : 'bg-[#D6C99A]'}" style="width:${limitPct}%"></div></div>` : '<div class="cp-tick-strip"></div>'}
+                ${hasLimit ? `<div class="w-full h-1.5 rounded-full bg-[var(--bg-well)] border border-[var(--border-hairline-color)] overflow-hidden"><div class="h-full rounded-full ${limitPct > 70 ? 'bg-[var(--neg)]' : limitPct >= 30 ? 'bg-[var(--warn)]' : 'bg-[var(--pos)]'}" style="width:${limitPct}%"></div></div>` : '<div class="cp-tick-strip"></div>'}
                 <div class="flex items-center justify-between gap-1.5 text-[10px]">
-                  <span class="text-white/80 font-medium truncate">${esc(dueLabel)}</span>
-                  ${hasDue ? `<button type="button" data-pay-card="${w.id}" data-pay-amount="${payAmt.toFixed(2)}" data-pay-kind="${payKind}" class="px-2.5 py-0.5 rounded-full bg-[#F1EBDD] text-[#17251F] font-bold hover:bg-white shrink-0 transition">Pay →</button>` : ''}
+                  <span class="text-[var(--text-muted)] font-medium truncate">${esc(dueLabel)}</span>
+                  ${hasDue ? `<button type="button" data-pay-card="${w.id}" data-pay-amount="${payAmt.toFixed(2)}" data-pay-kind="${payKind}" class="px-2.5 py-0.5 rounded-full glass-btn-primary font-bold shrink-0 transition">Pay →</button>` : ''}
                 </div>
               </div>
             </div>`;
         }
 
         return `
-          <div data-wallet-card="${w.id}" class="wallet-card cp-grad-card ${gradCls} cursor-pointer p-4 flex flex-col justify-between gap-3">
+          <div data-wallet-card="${w.id}" class="wallet-card optical-glass-surface wallet-glass-card ${gradCls} cursor-pointer p-4 flex flex-col justify-between gap-3">
             <div class="flex items-start justify-between gap-2">
               <div class="min-w-0">
-                <span class="inline-block px-2 py-0.5 rounded-full bg-white/15 text-white/90 text-[10px] font-semibold">${badge}</span>
-                <div class="text-sm font-bold text-white truncate mt-1.5">${esc(w.name)}</div>
+                <span class="inline-block px-2 py-0.5 rounded-full bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[var(--accent)] text-[10px] font-semibold">${badge}</span>
+                <div class="text-sm font-bold text-[var(--text-primary)] truncate mt-1.5">${esc(w.name)}</div>
               </div>
-              <span aria-hidden="true" class="w-7 h-7 rounded-full bg-black/40 border border-white/25 text-white flex items-center justify-center text-xs shrink-0">↗</span>
+              <span aria-hidden="true" class="w-7 h-7 rounded-full optical-glass-control flex items-center justify-center text-xs text-[var(--text-primary)] shrink-0">↗</span>
             </div>
 
             <div>
-              <div class="text-[10px] uppercase tracking-wider text-white/70">Available Balance</div>
-              <div class="kpi-figure text-xl sm:text-[22px] font-bold text-white mt-0.5">${moneySpan(w.balance, w.balance < -0.005 ? 'text-rose-200' : 'text-white')}</div>
+              <div class="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">Available Balance</div>
+              <div class="kpi-figure text-xl sm:text-[22px] font-bold mt-0.5">${moneySpan(w.balance, w.balance < -0.005 ? 'text-[var(--neg-text)]' : '')}</div>
             </div>
 
             <div class="space-y-2">
               <div class="cp-tick-strip"></div>
-              <div class="text-[11px] text-white/75 truncate">${esc(w.description || `${badge} account`)}</div>
+              <div class="text-[11px] text-[var(--text-muted)] truncate">${esc(w.description || `${badge} account`)}</div>
             </div>
           </div>`;
       })
@@ -2940,13 +2940,13 @@
     if (typeof Chart === 'undefined' || !state.dashboard) return;
     Chart.defaults.font.family = '"IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
     const isDark = document.documentElement.classList.contains('dark');
-    const textColor = isDark ? 'rgba(241, 235, 221, 0.60)' : 'rgba(23, 37, 31, 0.66)';
-    const gridColor = isDark ? 'rgba(241, 235, 221, 0.06)' : 'rgba(23, 37, 31, 0.07)';
+    const textColor = isDark ? '#98A9C4' : '#536684';
+    const gridColor = isDark ? 'rgba(83, 102, 132, 0.16)' : 'rgba(17, 21, 34, 0.08)';
     const tooltipPlugin = {
-      backgroundColor: isDark ? 'rgba(34, 52, 43, 0.96)' : 'rgba(255, 255, 255, 0.97)',
-      titleColor: isDark ? '#F1EBDD' : '#17251F',
-      bodyColor: isDark ? 'rgba(241, 235, 221, 0.78)' : 'rgba(23, 37, 31, 0.76)',
-      borderColor: isDark ? 'rgba(241, 235, 221, 0.14)' : 'rgba(23, 37, 31, 0.12)',
+      backgroundColor: isDark ? 'rgba(17, 21, 34, 0.90)' : 'rgba(255, 255, 255, 0.94)',
+      titleColor: isDark ? '#DCE3EF' : '#111522',
+      bodyColor: isDark ? 'rgba(220, 227, 239, 0.80)' : '#536684',
+      borderColor: isDark ? 'rgba(152, 169, 196, 0.24)' : 'rgba(17, 21, 34, 0.12)',
       borderWidth: 1,
       padding: 10,
       cornerRadius: 12,
@@ -2975,12 +2975,12 @@
             {
               data: alloc.map((a) => a.value),
               backgroundColor: [
-                isDark ? '#D6C99A' : '#344B3A',
+                isDark ? '#DCE3EF' : '#1E263B',
                 isDark ? '#10B981' : '#059669',
-                '#A6A078',
+                '#98A9C4',
                 isDark ? '#F43F5E' : '#E11D48',
               ],
-              borderColor: isDark ? '#17251F' : '#FFFDF9',
+              borderColor: isDark ? 'rgba(17, 21, 34, 0.72)' : 'rgba(255, 255, 255, 0.88)',
               borderWidth: 2,
             },
           ],
@@ -3020,9 +3020,9 @@
             {
               label: 'My Spend (₹)',
               data: expData.map((x) => x.amount),
-              backgroundColor: isDark ? 'rgba(214, 201, 154, 0.72)' : 'rgba(52, 75, 58, 0.78)',
-              hoverBackgroundColor: isDark ? '#D6C99A' : '#17251F',
-              borderColor: isDark ? '#D6C99A' : '#344B3A',
+              backgroundColor: isDark ? 'rgba(152, 169, 196, 0.72)' : 'rgba(48, 61, 89, 0.78)',
+              hoverBackgroundColor: isDark ? '#DCE3EF' : '#111522',
+              borderColor: isDark ? '#DCE3EF' : '#1E263B',
               borderWidth: 1,
               borderRadius: 8,
             },
@@ -5798,17 +5798,17 @@
 
   function _anChartTheme() {
     const isDark = document.documentElement.classList.contains('dark');
-    const textColor = isDark ? 'rgba(241, 235, 221, 0.60)' : 'rgba(23, 37, 31, 0.66)';
-    const gridColor = isDark ? 'rgba(241, 235, 221, 0.06)' : 'rgba(23, 37, 31, 0.07)';
+    const textColor = isDark ? '#98A9C4' : '#536684';
+    const gridColor = isDark ? 'rgba(83, 102, 132, 0.16)' : 'rgba(17, 21, 34, 0.08)';
     return {
       isDark,
       textColor,
       gridColor,
       tooltip: {
-        backgroundColor: isDark ? 'rgba(34, 52, 43, 0.96)' : 'rgba(255, 255, 255, 0.97)',
-        titleColor: isDark ? '#F1EBDD' : '#17251F',
-        bodyColor: isDark ? 'rgba(241, 235, 221, 0.78)' : 'rgba(23, 37, 31, 0.76)',
-        borderColor: isDark ? 'rgba(241, 235, 221, 0.14)' : 'rgba(23, 37, 31, 0.12)',
+        backgroundColor: isDark ? 'rgba(17, 21, 34, 0.90)' : 'rgba(255, 255, 255, 0.94)',
+        titleColor: isDark ? '#DCE3EF' : '#111522',
+        bodyColor: isDark ? 'rgba(220, 227, 239, 0.80)' : '#536684',
+        borderColor: isDark ? 'rgba(152, 169, 196, 0.24)' : 'rgba(17, 21, 34, 0.12)',
         borderWidth: 1,
         padding: 10,
         cornerRadius: 12,
@@ -6434,8 +6434,8 @@
               {
                 label: 'Scheduled Income (₹)',
                 data: trend.map((m) => Number(m.scheduled_income || 0)),
-                backgroundColor: th.isDark ? 'rgba(214, 201, 154, 0.36)' : 'rgba(166, 160, 120, 0.42)',
-                borderColor: th.isDark ? '#D6C99A' : '#A6A078',
+                backgroundColor: th.isDark ? 'rgba(152, 169, 196, 0.36)' : 'rgba(83, 102, 132, 0.40)',
+                borderColor: th.isDark ? '#98A9C4' : '#536684',
                 borderWidth: 1,
                 borderRadius: 6,
                 order: 2,
@@ -6455,11 +6455,11 @@
           type: 'line',
           label: 'Net Cash Flow (₹)',
           data: trend.map((m) => m.net_cash_flow),
-          borderColor: th.isDark ? '#D6C99A' : '#17251F',
-          backgroundColor: th.isDark ? 'rgba(214, 201, 154, 0.16)' : 'rgba(23, 37, 31, 0.12)',
+          borderColor: th.isDark ? '#DCE3EF' : '#111522',
+          backgroundColor: th.isDark ? 'rgba(220, 227, 239, 0.16)' : 'rgba(17, 21, 34, 0.12)',
           borderWidth: 2.2,
           pointRadius: 3.5,
-          pointBackgroundColor: th.isDark ? '#D6C99A' : '#17251F',
+          pointBackgroundColor: th.isDark ? '#DCE3EF' : '#111522',
           tension: 0.3,
           order: 1,
         },
@@ -6539,12 +6539,12 @@
               backgroundColor: rhythmArr.map((x) =>
                 x.amount > 0 && x.amount === maxR
                   ? (th.isDark ? 'rgba(244, 63, 94, 0.80)' : 'rgba(225, 29, 72, 0.82)')
-                  : (th.isDark ? 'rgba(214, 201, 154, 0.65)' : 'rgba(52, 75, 58, 0.74)')
+                  : (th.isDark ? 'rgba(152, 169, 196, 0.65)' : 'rgba(48, 61, 89, 0.74)')
               ),
               borderColor: rhythmArr.map((x) =>
                 x.amount > 0 && x.amount === maxR
                   ? (th.isDark ? '#F43F5E' : '#E11D48')
-                  : (th.isDark ? '#D6C99A' : '#344B3A')
+                  : (th.isDark ? '#DCE3EF' : '#303D59')
               ),
               borderWidth: 1,
               borderRadius: 6,
@@ -6609,14 +6609,14 @@
       catCanvas.classList.remove('hidden');
       catEmpty.classList.add('hidden');
       const palette = [
-        th.isDark ? '#D6C99A' : '#344B3A',
+        th.isDark ? '#DCE3EF' : '#1E263B',
         th.isDark ? '#10B981' : '#059669',
         th.isDark ? '#F43F5E' : '#E11D48',
-        '#A6A078',
-        '#65745A',
-        th.isDark ? '#F1EBDD' : '#17251F',
-        '#8C7A5B',
-        '#4E6B58',
+        '#98A9C4',
+        '#536684',
+        th.isDark ? '#F59E0B' : '#D97706',
+        '#303D59',
+        th.isDark ? '#34D399' : '#10B981',
       ];
       state.charts.anCatDonut = new Chart(catCanvas, {
         type: 'doughnut',
@@ -6626,7 +6626,7 @@
             {
               data: cats.map((c) => c.amount),
               backgroundColor: cats.map((_, idx) => palette[idx % palette.length]),
-              borderColor: th.isDark ? '#17251F' : '#FFFDF9',
+              borderColor: th.isDark ? 'rgba(17, 21, 34, 0.72)' : 'rgba(255, 255, 255, 0.88)',
               borderWidth: 2,
             },
           ],
@@ -6663,10 +6663,10 @@
       wCanvas.classList.remove('hidden');
       wEmpty.classList.add('hidden');
       const wColors = {
-        'Bank & Cash': th.isDark ? '#D6C99A' : '#344B3A',
-        Silver: '#A6A078',
+        'Bank & Cash': th.isDark ? '#DCE3EF' : '#1E263B',
+        Silver: '#98A9C4',
         'MF & Stocks': th.isDark ? '#10B981' : '#059669',
-        'Friend Receivables': '#65745A',
+        'Friend Receivables': '#536684',
       };
       state.charts.anWealth = new Chart(wCanvas, {
         type: 'doughnut',
@@ -6675,8 +6675,8 @@
           datasets: [
             {
               data: wealth.map((w) => w.value),
-              backgroundColor: wealth.map((w, idx) => wColors[w.label] || [th.isDark ? '#D6C99A' : '#344B3A', '#A6A078', th.isDark ? '#10B981' : '#059669', th.isDark ? '#F43F5E' : '#E11D48'][idx % 4]),
-              borderColor: th.isDark ? '#17251F' : '#FFFDF9',
+              backgroundColor: wealth.map((w, idx) => wColors[w.label] || [th.isDark ? '#DCE3EF' : '#1E263B', '#98A9C4', th.isDark ? '#10B981' : '#059669', th.isDark ? '#F43F5E' : '#E11D48'][idx % 4]),
+              borderColor: th.isDark ? 'rgba(17, 21, 34, 0.72)' : 'rgba(255, 255, 255, 0.88)',
               borderWidth: 2,
             },
           ],
@@ -7416,7 +7416,7 @@
             : `Withdrawn from ${tx.reserve_name}${tx.wallet_name ? ` (to ${tx.wallet_name})` : ''}`;
           const sourceBadge = tx.wallet_name
             ? `<span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[var(--accent)]">${isDep ? `From ${esc(tx.wallet_name)}` : `To ${esc(tx.wallet_name)}`}</span>`
-            : `<span class="text-[10px] px-2 py-0.5 rounded-full bg-white/10 border border-[var(--border-strong)] text-[var(--text-muted)]">Excluded from Net Worth</span>`;
+            : `<span class="text-[10px] px-2 py-0.5 rounded-full optical-glass-control text-[var(--text-muted)]">Excluded from Net Worth</span>`;
           return `
             <div data-undo-key="res_entry:${tx.id}" class="glass-card glass-card-interactive rounded-[28px] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div class="min-w-0">
@@ -8860,7 +8860,7 @@
     });
     const dPath = coords.map(([x, y], idx) => `${idx === 0 ? 'M' : 'L'}${x},${y}`).join(' ');
     const [lx, ly] = coords[coords.length - 1];
-    const stroke = isCard ? '#D6C99A' : '#10B981';
+    const stroke = isCard ? '#98A9C4' : '#10B981';
     return `
       <svg viewBox="0 0 120 38" class="w-28 h-10 shrink-0" aria-hidden="true">
         <path d="${dPath}" fill="none" stroke="${stroke}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
@@ -8975,17 +8975,17 @@
     const txs = state.drawerTxs || [];
     const nm = String(w.name || '').toLowerCase();
     const heroGrad = isCard
-      ? 'cp-grad-card-cc'
+      ? 'glass-aura-cc'
       : nm.includes('icici')
-      ? 'cp-grad-olive'
+      ? 'glass-aura-sapphire'
       : nm.includes('sbi')
-      ? 'cp-grad-bronze'
+      ? 'glass-aura-indigo'
       : nm.includes('sbm')
-      ? 'cp-grad-slate'
-      : 'cp-grad-gold';
+      ? 'glass-aura-ice'
+      : 'glass-aura-emerald';
 
     let heroPrimaryLabel = 'Available Balance';
-    let heroPrimaryHtml = moneySpan(w.balance, 'text-white');
+    let heroPrimaryHtml = moneySpan(w.balance);
     let heroMetaRight = w.wallet_type === 'cash' ? 'Cash Wallet' : 'Bank Account';
     let leftCapLbl = 'Recent Inflow';
     let leftCapVal = round2(txs.reduce((s, t) => { const v = _drawerTxSignedAmount(t, wid); return v > 0 ? s + v : s; }, 0));
@@ -8996,7 +8996,7 @@
 
     if (isCard && cc) {
       heroPrimaryLabel = cc.credit_surplus >= 0.01 ? 'Credit Surplus' : 'Total Outstanding';
-      heroPrimaryHtml = cc.credit_surplus >= 0.01 ? moneySpan(cc.credit_surplus, 'text-[#D6C99A]', true) : moneySpan(cc.total_outstanding, 'text-white');
+      heroPrimaryHtml = cc.credit_surplus >= 0.01 ? moneySpan(cc.credit_surplus, 'text-[var(--pos-text)]', true) : moneySpan(cc.total_outstanding);
       heroMetaRight = cc.credit_limit > 0 ? `${cc.utilization_pct.toFixed(1)}% Used` : `Bill ${cc.billing_day}th`;
       leftCapLbl = 'Remaining Limit';
       leftCapVal = round2(cc.available_limit || 0);
@@ -9011,44 +9011,44 @@
     const sparkSvg = _buildSparklineSvg(txs, isCard);
 
     $('#acct-drawer-hero').innerHTML = `
-      <div class="cp-grad-card ${heroGrad} rounded-2xl p-4 space-y-4">
+      <div class="optical-glass-surface wallet-glass-card ${heroGrad} rounded-[20px] p-4 space-y-4">
         <div class="flex items-center justify-between gap-3">
           <div class="flex items-center gap-2.5 min-w-0">
-            <span class="w-8 h-8 rounded-full bg-white/15 border border-white/25 flex items-center justify-center text-xs font-bold shrink-0">${isCard ? '💳' : '🏦'}</span>
+            <span class="w-8 h-8 rounded-full optical-glass-control flex items-center justify-center text-xs font-bold shrink-0">${isCard ? '💳' : '🏦'}</span>
             <div class="min-w-0">
-              <div class="text-sm font-bold text-white truncate">${esc(w.name)}</div>
-              <div class="text-[11px] text-white/75 truncate">${esc(heroMetaRight)}</div>
+              <div class="text-sm font-bold text-[var(--text-primary)] truncate">${esc(w.name)}</div>
+              <div class="text-[11px] text-[var(--text-muted)] truncate">${esc(heroMetaRight)}</div>
             </div>
           </div>
           <button id="acct-drawer-close-btn" type="button" aria-label="Close drawer"
-            class="w-8 h-8 rounded-full bg-black/45 hover:bg-black/65 border border-white/25 text-white flex items-center justify-center text-xs font-bold shrink-0 transition">✕</button>
+            class="w-8 h-8 rounded-full optical-glass-control hover:bg-[var(--bg-row-hover)] text-[var(--text-primary)] flex items-center justify-center text-xs font-bold shrink-0 transition">✕</button>
         </div>
 
         <div class="flex items-end justify-between gap-3">
           <div>
-            <div class="text-[11px] text-white/75 font-medium">${esc(heroPrimaryLabel)}</div>
-            <div class="kpi-figure text-2xl sm:text-3xl font-bold text-white mt-0.5 tabular-nums">${heroPrimaryHtml}</div>
+            <div class="text-[11px] text-[var(--text-muted)] font-medium">${esc(heroPrimaryLabel)}</div>
+            <div class="kpi-figure text-2xl sm:text-3xl font-bold text-[var(--text-primary)] mt-0.5 tabular-nums">${heroPrimaryHtml}</div>
           </div>
           ${sparkSvg}
         </div>
 
         <div class="space-y-2">
-          <div class="flex items-center justify-between text-[11px] text-white/80 tabular-nums">
+          <div class="flex items-center justify-between text-[11px] text-[var(--text-secondary)] tabular-nums">
             <span>${esc(dateLeft)}</span>
             <span>${dateRight}</span>
           </div>
           <div class="grid grid-cols-2 gap-2">
-            <div class="rounded-full bg-white/18 border border-white/25 px-3 py-1.5 flex items-center justify-between text-[11px] tabular-nums">
-              <span class="inline-flex items-center gap-1.5 text-white/85"><span class="w-2 h-2 rounded-full bg-[#D6C99A]"></span>${esc(leftCapLbl)}</span>
-              <span class="font-bold text-white">${moneySpan(leftCapVal, 'text-white')}</span>
+            <div class="rounded-full optical-glass-control px-3 py-1.5 flex items-center justify-between text-[11px] tabular-nums">
+              <span class="inline-flex items-center gap-1.5 text-[var(--text-secondary)]"><span class="w-2 h-2 rounded-full bg-[var(--pos)]"></span>${esc(leftCapLbl)}</span>
+              <span class="font-bold text-[var(--text-primary)]">${moneySpan(leftCapVal)}</span>
             </div>
-            <div class="rounded-full bg-black/25 border border-[var(--border-strong)] px-3 py-1.5 flex items-center justify-between text-[11px] tabular-nums">
-              <span class="text-white/80">${esc(rightCapLbl)}</span>
-              <span class="font-bold text-white">${moneySpan(rightCapVal, 'text-white')}</span>
+            <div class="rounded-full optical-glass-control px-3 py-1.5 flex items-center justify-between text-[11px] tabular-nums">
+              <span class="text-[var(--text-muted)]">${esc(rightCapLbl)}</span>
+              <span class="font-bold text-[var(--text-primary)]">${moneySpan(rightCapVal)}</span>
             </div>
           </div>
-          <div class="w-full h-1.5 rounded-full bg-white/15 overflow-hidden">
-            <div class="h-full rounded-full bg-[#D6C99A] transition-all duration-300" style="width:${leftPct}%"></div>
+          <div class="w-full h-1.5 rounded-full bg-[var(--bg-well)] border border-[var(--border-hairline-color)] overflow-hidden">
+            <div class="h-full rounded-full bg-[var(--accent)] transition-all duration-300" style="width:${leftPct}%"></div>
           </div>
         </div>
       </div>

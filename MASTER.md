@@ -1,67 +1,57 @@
 # FinLedger — Master Design System (`MASTER.md`)
 
-> Real ray-traced **Optical Liquid Glass** quiet-luxury design system pairing a singleton WebGL2 SDF refraction engine ([OpticalGlass.js](file:///e:/Projects/Personal%20finance%20app/static/glass/OpticalGlass.js)) with the **90 / 8 / 2 Deep Forest & Champagne** palette and automatic CSS frosted fallback.
+> Complete **Optical Liquid Glass** presentation layer pairing a singleton WebGL2 SDF refraction engine ([OpticalGlass.js](file:///e:/Projects/Personal%20finance%20app/static/glass/OpticalGlass.js)) with the **Midnight Navy & Ice Slate** palette and automatic CSS frosted fallback.
 
 ---
 
-## 1. Core Palette & Restraint Rule (90 / 8 / 2)
-- **Obsidian Forest (`#17251F`):** Dark Mode canvas; Light Mode primary text, active navigation pills, and primary buttons.
-- **Warm Cream (`#F1EBDD`):** Light Mode canvas; Dark Mode primary text and active navigation pills.
-- **Champagne Sand (`#D6C99A`):** Used sparingly for Dark Mode primary CTAs, beveled edge warmth, focus highlights, and restrained active accents.
-- **Deep Pine (`#344B3A`):** Used as a subtle optical surface tint (`rgba(52, 75, 58, 0.28)`) for Dark Mode refracted cards and gentle atmospheric backdrop depth.
-- **Olive / Moss Mid-tones (`#65745A`, `#A6A078`):** Reserved strictly for secondary chart series and subtle divider strokes.
+## 1. Core Palette — Midnight Navy & Ice Slate
+- **Void Midnight (`#111522`):** Dark Mode canvas base; Light Mode primary text, active nav pills, and primary buttons.
+- **Deep Sapphire (`#1E263B`):** Ambient light-ribbon depth & Dark Mode crystal surface tint (`rgba(30, 38, 59, 0.28)` fallback / `rgba(30, 38, 59, 0.14)` over live WebGL refraction).
+- **Slate Indigo (`#303D59`):** Hover/active optical depth & Light Mode accent.
+- **Steel Blue (`#536684`):** Light Mode muted labels & subtle chart grid/divider strokes.
+- **Mist Periwinkle (`#98A9C4`):** Dark Mode muted labels, prism bounce rim & secondary chart series.
+- **Ice White (`#DCE3EF`):** Dark Mode primary text, active nav pills, primary CTA & Light Mode canvas tint (`#EEF2F8` softened alabaster base).
 
-### Semantic Financial Colors (Data Meaning Only)
+### Semantic Financial Colors (Strict Data Meaning Only)
 | Meaning | Light Mode (`:root`) | Dark Mode (`html.dark`) |
 | --- | --- | --- |
-| **Inflows / Confirmed / This Cycle / Paid** | `#059669` (`#047857` text AA), tint `rgba(5, 150, 105, 0.10)` | `#10B981`, tint `rgba(16, 185, 129, 0.12)` |
-| **Outflows / Potential / Deferred / Overdue / Delete Hold** | `#E11D48` (`#BE123C` text AA), tint `rgba(225, 29, 72, 0.10)` | `#F43F5E` (`#FB7185` body AA), tint `rgba(244, 63, 94, 0.12)` |
-| **Warning / Holiday Adjustment / Due Soon** | `#B45309`, tint `rgba(180, 83, 9, 0.10)` | `#D6C99A` (Champagne Amber), tint `rgba(214, 201, 154, 0.12)` |
+| **Inflows / Confirmed / This Cycle / Paid** | `#059669` (`#047857` text AA), tint `rgba(5, 150, 105, 0.10)` | `#10B981` (`#34D399` text AA), tint `rgba(16, 185, 129, 0.14)` |
+| **Outflows / Potential / Deferred / Overdue / Delete Hold** | `#E11D48` (`#BE123C` text AA), tint `rgba(225, 29, 72, 0.10)` | `#F43F5E` (`#FB7185` text AA), tint `rgba(244, 63, 94, 0.14)` |
+| **Warning / Holiday Adjustment / Large Variance** | `#D97706` (`#B45309` text AA), tint `rgba(217, 119, 6, 0.10)` | `#F59E0B` (`#FBBF24` text AA), tint `rgba(245, 158, 11, 0.14)` |
 
 ---
 
-## 2. Optical Glass Engine & Reusable Tiers
+## 2. Optical Glass Engine & 4 Single-Layer Primitives
 
 ### A. Singleton WebGL SDF Refraction Engine (`static/glass/OpticalGlass.js`)
-- Renders inside **one shared fixed WebGL viewport canvas** (`#optical-glass-viewport`, `z-index: 0`) over `#ambient-canvas` (`z-index: -1`)—zero multiple-context overhead.
-- **Snell 3D Edge Refraction (`IOR ~1.50`):** SDF rounded-box normals trace Snell refraction strictly along curved beveled perimeters (`10px` pills/controls, `16px` surfaces/cards), keeping card centers flat and undistorted for sharp `tabular-nums` legibility.
-- **Restrained RGB Edge Dispersion:** Micro chromatic splitting (`1.488 / 1.500 / 1.514`) only at the beveled rim.
-- **Rigid Specular Rim Highlights:** Top-left directional inner crystal catch (`inset` rim + hairline border).
-- **Automatic Fallbacks:** Seamlessly degrades to layered CSS `backdrop-filter: blur(18px) saturate(160%)` + directional specular rim shadows when WebGL is unavailable/lost or under `prefers-reduced-transparency: reduce`. Static refraction & gentle-drift freeze under `prefers-reduced-motion: reduce`.
+- Renders inside **one shared fixed WebGL viewport canvas** (`#optical-glass-viewport`, `z-index: 0`) over `#ambient-canvas` (`z-index: -1`), priority-sorting elevated overlays, pills, front deck cards, surfaces, and controls within `MAX_LENSES = 24`.
+- **Snell 3D Edge Refraction (`IOR ~1.50`):** SDF rounded-box normals trace Snell refraction strictly along curved beveled perimeters (`10.5px` pills/controls, `18px` surfaces/cards), keeping card centers flat and razor-sharp for `tabular-nums` legibility.
+- **Subtle RGB Edge Prism Dispersion:** Micro chromatic splitting (`1.476 / 1.500 / 1.524`) strictly on beveled edges, paired with Ice White directional specular rim catches and Mist Periwinkle lower-right bounce highlights.
+- **No Stacked Opaque Wrappers:** When `html.optical-webgl-active` is active, Tier 1/3/4 surfaces strip redundant CSS `backdrop-filter` and opaque card fills so real WebGL refraction shines directly through. Tier 2 overlays retain `backdrop-filter` because they float over HTML content.
+- **Automatic Fallbacks:** Seamlessly degrades to layered CSS `backdrop-filter: blur(18px) saturate(170%)` when WebGL is unavailable/lost or under `prefers-reduced-transparency: reduce`.
 
 ### B. 4 Optical Glass Tiers
 | Tier Class | Role | Dark Tint | Light Tint |
 | --- | --- | --- | --- |
-| `.optical-glass-surface` | Primary cards, KPI tiles, charts, **Stacked Card Deck** layers | `rgba(52, 75, 58, 0.28)` | `rgba(255, 253, 249, 0.72)` |
-| `.optical-glass-elevated` | Slide-over drawers, modals, `OriginPopover` menus, Notifications popover, 10s Undo Toast | `rgba(20, 33, 27, 0.95)` | `rgba(255, 253, 249, 0.95)` |
-| `.optical-glass-pill` | Top nav pill track, `ElasticTabs` active capsule & tracks, `ExpandableSearch`, filter pills | Frosted capsule + specular rim | Warm cream translucent capsule + rim |
-| `.optical-glass-control` | Buttons, 3-arrow Stacked Deck controls (`←`, `↓/↑`, `→`), `HoldToConfirmButton`, inner wells | Translucent control bevel | Translucent control bevel |
-
-### C. Exact CSS Token Mapping
-- Light Mode: `--bg-canvas: #F1EBDD`, `--bg-card: rgba(255, 253, 249, 0.72)`, `--bg-elevated: rgba(255, 253, 249, 0.95)`, `--text-primary: #17251F`, `--text-muted: rgba(23, 37, 31, 0.68)`
-- Dark Mode: `--bg-canvas: #17251F`, `--bg-card: rgba(52, 75, 58, 0.28)`, `--bg-elevated: rgba(20, 33, 27, 0.95)`, `--text-primary: #F1EBDD`, `--text-muted: rgba(241, 235, 221, 0.62)`
+| `.optical-glass-surface` | Primary cards, KPI tiles, Account/Card tiles, charts, **Stacked Card Deck** layers | `rgba(30, 38, 59, 0.28)` (`0.14` WebGL) | `rgba(255, 255, 255, 0.58)` (`0.34` WebGL) |
+| `.optical-glass-elevated` | Slide-over drawers, modals, `OriginPopover` menus, Notifications popover, 10s Undo Toast | `rgba(17, 21, 34, 0.78)` | `rgba(255, 255, 255, 0.82)` |
+| `.optical-glass-pill` | Floating top nav bar, `ElasticTabs` capsules & tracks, `ExpandableSearch`, filter pills | Translucent midnight capsule + specular rim | Translucent ice capsule + rim |
+| `.optical-glass-control` | Buttons, 3-arrow Stacked Deck controls (`←`, `↓/↑`, `→`), `HoldToConfirmButton`, inner metric wells | Translucent optical control bevel | Translucent ice control bevel |
 
 ---
 
 ## 3. Concentric Border-Radius System (`outer = inner + padding`)
-Every nested surface follows parallel concentric arcs with zero pinched corners (`rounded-2xl` inside `rounded-2xl` separated by padding is forbidden; edge-to-edge full-width children rely on parent `overflow-hidden`):
-- `--radius-outer`: `28px` (`rounded-[28px]`) — Outer cards, modals & slide-over drawer (`p-4` / `16px` padding wrapping `12px` inner controls, or `p-3` / `12px` wrapping `16px` middle cards).
-- `--radius-card`: `24px` (`rounded-[24px]`) — Standard containers & cards (`p-3` / `12px` wrapping `12px` inner items, or `p-2` / `8px` wrapping `16px` inner items).
-- `--radius-compact`: `20px` (`rounded-[20px]`) — Compact cards, floating menus & popovers (`p-2` / `8px` wrapping `12px` inner items).
-- `--radius-inner`: `16px` (`rounded-[16px]` / `rounded-2xl`) — Tight groups & nested middle cards (`p-1.5` / `6px` wrapping `10px` buttons/badges, or `p-2` / `8px` wrapping `8px` inner controls).
-- `--radius-control`: `12px` (`rounded-xl`) — Form inputs, primary buttons, list items, and calendar month tiles inside `16px` (`p-4`) shells.
-- `--radius-micro`: `10px` (`rounded-[10px]`) — Compact nested controls inside `16px` (`p-1.5`) tight groups.
-- `--radius-pill`: `9999px` (`rounded-full`) — All segmented pill tracks (`p-1` / `p-1.5`) and their inner buttons & `ElasticTabs` gliding capsules.
+Every nested surface maintains parallel arcs with zero pinched corners:
+- `--radius-outer`: `28px` (`rounded-[28px]`) — Outer cards, wallet crystal tiles, Stacked Deck cards, modals & slide-over drawer.
+- `--radius-card`: `24px` (`rounded-[24px]`) — Standard containers & cards.
+- `--radius-compact`: `20px` (`rounded-[20px]`) — Compact cards, floating menus & popovers.
+- `--radius-inner`: `16px` (`rounded-[16px]` / `rounded-2xl`) — Tight groups & nested middle cards.
+- `--radius-control`: `12px` (`rounded-xl`) — Form inputs, primary buttons, list items, inner metric wells, and calendar month tiles.
+- `--radius-micro`: `10px` (`rounded-[10px]`) — Compact nested controls.
+- `--radius-pill`: `9999px` (`rounded-full`) — All segmented pill tracks and their inner buttons & `ElasticTabs` capsules.
 
 ---
 
-## 4. Navigation, Cards & Widgets
-- **Navigation Shell:** Slim 68px floating vertical icon rail (`lg+`), floating top pill bar (`ElasticTabs`), right-anchored leftward `ExpandableSearch`, Notifications bell (`OriginPopover`, top bar only), Privacy Blur `SquashToggle`, and Lock trigger.
-- **Bank & Credit Card Tiles (`.cp-grad-*`):** Restrained deep metallic pine, espresso-bronze, charcoal-forest, and antique champagne gradients with `#F1EBDD` tabular numerals and hairline inner rims.
-- **Data Visualizations (Chart.js):** Subdued pine/champagne/moss/emerald/rose series (`#344B3A` / `#D6C99A`, `#A6A078`, `#65745A`, `#059669` / `#10B981`, `#E11D48` / `#F43F5E`), hairline grids (`rgba(23,37,31,0.07)` light / `rgba(241,235,221,0.06)` dark), and `--bg-elevated` floating tooltips.
-
----
-
-## 5. Strict Preservation & Motion Contract
-- **Zero Functional Changes:** Database schemas, storage keys, balances, **Two-Cycle Cash Flow Waterfall**, IST scheduling/holiday logic, **Confirmed/Potential** & **This Cycle/Deferred** toggles (including active highlight + `.status-pill-inactive` blur), and Excel export stay 100% intact.
-- **Global 60fps Motion Primitives (`static/motion/`):** `ExpandableSearch`, `ElasticTabs`, `SquashToggle`, `OriginPopover`, `HoldToConfirmButton` (1300ms rose sweep), `UndoToastProvider` (10s countdown queue), and `StackedCardDeck` (Dashboard *Upcoming & Due Bills* wallet-style stacked deck with 3-button cycling and spring expand/collapse) remain wired everywhere with full `@media (prefers-reduced-motion: reduce)` and `@media (prefers-reduced-transparency: reduce)` support.
+## 4. Strict Preservation & Motion Contract
+- **Zero Functional Changes:** Database schemas, storage keys, balances, **Two-Cycle Cash Flow Waterfall**, **Full Settlement** variance tracking, IST scheduling/holiday logic, **Confirmed/Potential** & **This Cycle/Deferred** toggles, and Excel export remain 100% intact.
+- **Global 60fps Motion Primitives (`static/motion/`):** `ExpandableSearch`, `ElasticTabs`, `SquashToggle`, `OriginPopover`, `HoldToConfirmButton`, `UndoToastProvider`, and `StackedCardDeck` stay wired everywhere with full reduced-motion and reduced-transparency accessibility support.

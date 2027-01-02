@@ -756,7 +756,7 @@ class FinanceAppTestSuite(unittest.TestCase):
         self.assertIn('id="header-quick-search"', html)
         self.assertNotIn('id="header-user-badge"', html)
         self.assertIn('nav-rail-btn', html)
-        for cp_css in ("cp-grad-card", "cp-seg-bar", "cp-dot-filled", "cp-month-check"):
+        for cp_css in ("wallet-glass-card", "cp-seg-bar", "cp-dot-filled", "cp-month-check"):
             self.assertIn(cp_css, html)
             self.assertIn(cp_css, js)
 
@@ -3361,6 +3361,15 @@ class FinanceAppTestSuite(unittest.TestCase):
             "optical-glass-control",
         ):
             self.assertIn(optical_tier, html)
+
+        # Midnight Navy & Ice Slate Optical Liquid Glass palette (zero legacy Deep Forest remnants)
+        for token_hex in ("#111522", "#1E263B", "#303D59", "#536684", "#98A9C4", "#DCE3EF", "#EEF2F8"):
+            self.assertIn(token_hex, html)
+        self.assertIn("wallet-glass-card", js)
+        for legacy_hex in ("#17251F", "#344B3A", "#65745A", "#A6A078", "#D6C99A", "#F1EBDD", "cp-grad-"):
+            self.assertNotIn(legacy_hex, html, f"Legacy style {legacy_hex} still present in index.html")
+            self.assertNotIn(legacy_hex, js, f"Legacy style {legacy_hex} still present in app.js")
+            self.assertNotIn(legacy_hex, r_glass.text, f"Legacy style {legacy_hex} still present in OpticalGlass.js")
 
     def test_22_full_settlement_variance_and_atomic_delete(self) -> None:
         self._login()
