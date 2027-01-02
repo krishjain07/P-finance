@@ -3362,6 +3362,291 @@ class FinanceAppTestSuite(unittest.TestCase):
         ):
             self.assertIn(optical_tier, html)
 
+    def test_22_full_settlement_variance_and_atomic_delete(self) -> None:
+        self._login()
+        meta = self.client.get("/api/meta").json()
+        icici_id = next(w["id"] for w in meta["wallets"] if w["name"] == "ICICI")
+        aagam_id = next(p["id"] for p in meta["people"] if p["name"] == "Aagam")
+        anubhav_id = next(p["id"] for p in meta["people"] if p["name"] == "Anubhav")
+
+        # Seed clean starting bank balance and exact ₹3,756.35 receivable (Aagam) & payable (Anubhav)
+        r_inc = self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-01",
+                "action_type": "income",
+                "wallet_id": icici_id,
+                "category_name": "Salary",
+                "amount": 50000.00,
+                "note": "Base liquidity",
+            },
+        )
+        self.assertEqual(r_inc.status_code, 201)
+
+        r_lend = self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-10",
+                "action_type": "transfer",
+                "from_type": "wallet",
+                "from_id": icici_id,
+                "to_type": "person",
+                "to_id": aagam_id,
+                "amount": 3756.35,
+                "category_name": "Lend",
+                "note": "Loan to Aagam",
+            },
+        )
+        self.assertEqual(r_lend.status_code, 201)
+
+        r_borrow = self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-12",
+                "action_type": "expense",
+                "paid_by_type": "person",
+                "paid_by_person_id": anubhav_id,
+                "borrow_mode": "liability_only",
+                "category_name": "Food",
+                "amount": 3756.35,
+                "my_share": 3756.35,
+                "note": "Bill paid by Anubhav",
+            },
+        )
+        self.assertEqual(r_borrow.status_code, 201)
+
+        def _snap():
+            dash = self.client.get("/api/dashboard").json()
+            an = self.client.get("/api/analytics", params={"timeframe": "all_time"}).json()
+            ppl = {p["id"]: p["balance"] for p in self.client.get("/api/people").json()}
+            icici_bal = next(w["balance"] for w in dash["wallets"] if w["id"] == icici_id)
+            return dash, an, ppl, icici_bal
+
+        base_dash, base_an, base_ppl, base_icici = _snap()
+        self.assertAlmostEqual(base_icici, 46243.65, places=2)
+        self.assertAlmostEqual(base_ppl[aagam_id], 3756.35, places=2)
+        self.assertAlmostEqual(base_ppl[anubhav_id], -3756.35, places=2)
+        base_nw = base_dash["kpis"]["true_net_worth"]
+        base_real_exp = base_an["kpis"]["period_expenses"]
+        base_real_inc = base_an["kpis"]["period_income"]
+
+        # 1. Negative amount rejected
+        r_neg = self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-20",
+                "action_type": "transfer",
+                "from_type": "person",
+                "from_id": aagam_id,
+                "to_type": "wallet",
+                "to_id": icici_id,
+                "amount": -10,
+                "full_settlement": True,
+            },
+        )
+        self.assertEqual(r_neg.status_code, 400)
+
+        # 2. Large difference (>₹200 or >10%) blocked unless confirm_large_variance=True
+        r_guard = self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-20",
+                "action_type": "transfer",
+                "from_type": "person",
+                "from_id": aagam_id,
+                "to_type": "wallet",
+                "to_id": icici_id,
+                "amount": 3000.00,
+                "full_settlement": True,
+                "confirm_large_variance": False,
+            },
+        )
+        self.assertEqual(r_guard.status_code, 400)
+
+        # 3A. Short Receipt (₹3,700.00 on ₹3,756.35 -> variance -₹56.35 loss)
+        r_sr = self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-20",
+                "action_type": "transfer",
+                "from_type": "person",
+                "from_id": aagam_id,
+                "to_type": "wallet",
+                "to_id": icici_id,
+                "amount": 3700.00,
+                "note": "UPI short settle",
+                "full_settlement": True,
+                "confirm_large_variance": False,
+            },
+        )
+        self.assertEqual(r_sr.status_code, 201)
+        sr_body = r_sr.json()
+        self.assertEqual(len(sr_body["linked_transactions"]), 2)
+        sr_cash, sr_var = sr_body["linked_transactions"]
+        self.assertEqual(sr_cash["settlement_role"], "cash")
+        self.assertEqual(sr_var["settlement_role"], "variance")
+        self.assertEqual(sr_var["action_type"], "expense")
+        self.assertEqual(sr_var["category_name"], "Settlement Adjustments / Rounding")
+        self.assertAlmostEqual(sr_var["amount"], 56.35, places=2)
+
+        d1, an1, ppl1, icici1 = _snap()
+        self.assertAlmostEqual(icici1, round(base_icici + 3700.00, 2), places=2)
+        self.assertAlmostEqual(ppl1[aagam_id], 0.00, places=2)
+        self.assertAlmostEqual(d1["kpis"]["true_net_worth"], round(base_nw - 56.35, 2), places=2)
+        self.assertAlmostEqual(an1["kpis"]["period_expenses"], base_real_exp, places=2)
+        self.assertAlmostEqual(an1["settlement_adjustments"]["losses"], 56.35, places=2)
+
+        # Updating either linked row must be guarded
+        self.assertEqual(
+            self.client.put(
+                f"/api/transactions/{sr_var['id']}",
+                json={"date": "2026-12-20", "action_type": "expense", "wallet_id": icici_id, "amount": 10.0},
+            ).status_code,
+            400,
+        )
+
+        # Atomic delete via variance row removes BOTH entries and restores exact ₹3,756.35
+        self.assertEqual(self.client.delete(f"/api/transactions/{sr_var['id']}").status_code, 200)
+        self.assertEqual(self.client.get(f"/api/transactions/{sr_cash['id']}").status_code, 404)
+        d1_rb, _, ppl1_rb, icici1_rb = _snap()
+        self.assertAlmostEqual(icici1_rb, base_icici, places=2)
+        self.assertAlmostEqual(ppl1_rb[aagam_id], 3756.35, places=2)
+        self.assertAlmostEqual(d1_rb["kpis"]["true_net_worth"], base_nw, places=2)
+
+        # 3B. Excess Receipt (₹3,800.00 on ₹3,756.35 -> variance +₹43.65 gain)
+        r_er = self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-21",
+                "action_type": "transfer",
+                "from_type": "person",
+                "from_id": aagam_id,
+                "to_type": "wallet",
+                "to_id": icici_id,
+                "amount": 3800.00,
+                "full_settlement": True,
+            },
+        )
+        self.assertEqual(r_er.status_code, 201)
+        er_cash, er_var = r_er.json()["linked_transactions"]
+        self.assertEqual(er_var["action_type"], "income")
+        self.assertAlmostEqual(er_var["amount"], 43.65, places=2)
+        d2, an2, ppl2, icici2 = _snap()
+        self.assertAlmostEqual(icici2, round(base_icici + 3800.00, 2), places=2)
+        self.assertAlmostEqual(ppl2[aagam_id], 0.00, places=2)
+        self.assertAlmostEqual(d2["kpis"]["true_net_worth"], round(base_nw + 43.65, 2), places=2)
+        self.assertAlmostEqual(an2["kpis"]["period_income"], base_real_inc, places=2)
+        self.assertEqual(self.client.delete(f"/api/transactions/{er_cash['id']}").status_code, 200)
+        self.assertEqual(self.client.get(f"/api/transactions/{er_var['id']}").status_code, 404)
+
+        # 4A. Short Payment (pay ₹3,700.00 on -₹3,756.35 payable -> variance +₹56.35 discount gain)
+        r_sp = self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-22",
+                "action_type": "transfer",
+                "from_type": "wallet",
+                "from_id": icici_id,
+                "to_type": "person",
+                "to_id": anubhav_id,
+                "amount": 3700.00,
+                "full_settlement": True,
+            },
+        )
+        self.assertEqual(r_sp.status_code, 201)
+        sp_cash, sp_var = r_sp.json()["linked_transactions"]
+        self.assertEqual(sp_var["action_type"], "income")
+        self.assertAlmostEqual(sp_var["amount"], 56.35, places=2)
+        d3, an3, ppl3, icici3 = _snap()
+        self.assertAlmostEqual(icici3, round(base_icici - 3700.00, 2), places=2)
+        self.assertAlmostEqual(ppl3[anubhav_id], 0.00, places=2)
+        self.assertAlmostEqual(d3["kpis"]["true_net_worth"], round(base_nw + 56.35, 2), places=2)
+        self.assertAlmostEqual(an3["kpis"]["period_income"], base_real_inc, places=2)
+        self.assertEqual(self.client.delete(f"/api/transactions/{sp_cash['id']}").status_code, 200)
+
+        # 4B. Excess Payment (pay ₹3,800.00 on -₹3,756.35 payable -> variance -₹43.65 loss)
+        r_ep = self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-23",
+                "action_type": "transfer",
+                "from_type": "wallet",
+                "from_id": icici_id,
+                "to_type": "person",
+                "to_id": anubhav_id,
+                "amount": 3800.00,
+                "full_settlement": True,
+            },
+        )
+        self.assertEqual(r_ep.status_code, 201)
+        ep_cash, ep_var = r_ep.json()["linked_transactions"]
+        self.assertEqual(ep_var["action_type"], "expense")
+        self.assertAlmostEqual(ep_var["amount"], 43.65, places=2)
+        d4, an4, ppl4, icici4 = _snap()
+        self.assertAlmostEqual(icici4, round(base_icici - 3800.00, 2), places=2)
+        self.assertAlmostEqual(ppl4[anubhav_id], 0.00, places=2)
+        self.assertAlmostEqual(d4["kpis"]["true_net_worth"], round(base_nw - 43.65, 2), places=2)
+        self.assertAlmostEqual(an4["kpis"]["period_expenses"], base_real_exp, places=2)
+        self.assertEqual(self.client.delete(f"/api/transactions/{ep_var['id']}").status_code, 200)
+
+        # 5. Exact Match creates NO variance row (1 row only), closes to ₹0.00
+        r_ex = self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-24",
+                "action_type": "transfer",
+                "from_type": "wallet",
+                "from_id": icici_id,
+                "to_type": "person",
+                "to_id": anubhav_id,
+                "amount": 3756.35,
+                "full_settlement": True,
+            },
+        )
+        self.assertEqual(r_ex.status_code, 201)
+        self.assertEqual(len(r_ex.json()["linked_transactions"]), 1)
+        self.assertAlmostEqual(_snap()[2][anubhav_id], 0.00, places=2)
+        self.assertEqual(self.client.delete(f"/api/transactions/{r_ex.json()['id']}").status_code, 200)
+
+        # 6. Full 100% Waiver (amount=0.00 with confirm_large_variance=True) creates only variance row, 0 wallet delta
+        r_waive = self.client.post(
+            "/api/transactions",
+            json={
+                "date": "2026-12-25",
+                "action_type": "transfer",
+                "from_type": "person",
+                "from_id": aagam_id,
+                "to_type": "wallet",
+                "to_id": icici_id,
+                "amount": 0.0,
+                "full_settlement": True,
+                "confirm_large_variance": True,
+            },
+        )
+        self.assertEqual(r_waive.status_code, 201)
+        w_links = r_waive.json()["linked_transactions"]
+        self.assertEqual(len(w_links), 1)
+        self.assertEqual(w_links[0]["settlement_role"], "variance")
+        self.assertAlmostEqual(_snap()[2][aagam_id], 0.00, places=2)
+        self.assertAlmostEqual(_snap()[3], base_icici, places=2)
+
+        # Person ledger + Excel export + Frontend contract checks
+        ledger = self.client.get(f"/api/people/{aagam_id}/ledger").json()
+        self.assertTrue(any(en.get("settlement_group_id") for en in ledger["entries"]))
+        r_xlsx = self.client.get("/api/export/excel")
+        self.assertEqual(r_xlsx.status_code, 200)
+
+        js = self.client.get("/static/app.js").text
+        for marker in (
+            "full-settle-toggle",
+            "full-settle-preview",
+            "full-settle-warn",
+            "Settlement Adjustments / Rounding",
+            "fullSettlementBadgeInfo",
+            "linked_transactions",
+        ):
+            self.assertIn(marker, js)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

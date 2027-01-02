@@ -8,6 +8,8 @@ from __future__ import annotations
 import calendar
 import hashlib
 import hmac
+import json
+import math
 import os
 import re
 import secrets
@@ -17,6 +19,7 @@ import ssl
 import tempfile
 import threading
 import time
+import uuid
 from collections.abc import Mapping
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
@@ -26,6 +29,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_DB_PATH = BASE_DIR / "finance.db"
+SETTLEMENT_ADJUSTMENT_CATEGORY = "Settlement Adjustments / Rounding"
 
 PBKDF2_ITERATIONS = 200_000
 SESSION_DAYS_REMEMBER = 30
@@ -851,6 +855,9 @@ def _init_db_internal(db_path: str | Path | None = None) -> None:
             quantity REAL NOT NULL DEFAULT 0.0,
             borrow_mode TEXT NOT NULL DEFAULT '',
             note TEXT NOT NULL DEFAULT '',
+            settlement_group_id TEXT NOT NULL DEFAULT '',
+            settlement_role TEXT NOT NULL DEFAULT '',
+            settlement_meta TEXT NOT NULL DEFAULT '',
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
         )
@@ -1050,6 +1057,12 @@ def _init_db_internal(db_path: str | Path | None = None) -> None:
             tx_cols = {r["name"] for r in conn.execute("PRAGMA table_info(transactions)").fetchall()}
         if "borrow_mode" not in tx_cols:
             conn.execute("ALTER TABLE transactions ADD COLUMN borrow_mode TEXT NOT NULL DEFAULT ''")
+        if "settlement_group_id" not in tx_cols:
+            conn.execute("ALTER TABLE transactions ADD COLUMN settlement_group_id TEXT NOT NULL DEFAULT ''")
+        if "settlement_role" not in tx_cols:
+            conn.execute("ALTER TABLE transactions ADD COLUMN settlement_role TEXT NOT NULL DEFAULT ''")
+        if "settlement_meta" not in tx_cols:
+            conn.execute("ALTER TABLE transactions ADD COLUMN settlement_meta TEXT NOT NULL DEFAULT ''")
         if is_pg:
             bill_cols = {
                 r["name"]
@@ -1624,6 +1637,17 @@ def _compute_people_balances(conn: sqlite3.Connection) -> dict[int, float]:
     ).fetchall():
         balances[row["to_id"]] = balances.get(row["to_id"], 0.0) + float(row["total"])
 
+    # 5. Settlement rounding/discount gains (settlement_role = 'variance' & action_type = 'income') -> balance increases
+    for row in conn.execute(
+        """
+        SELECT paid_by_person_id, SUM(amount) AS total
+        FROM transactions
+        WHERE action_type = 'income' AND settlement_role = 'variance' AND paid_by_person_id IS NOT NULL
+        GROUP BY paid_by_person_id
+        """
+    ).fetchall():
+        balances[row["paid_by_person_id"]] = balances.get(row["paid_by_person_id"], 0.0) + float(row["total"])
+
     return {k: round2(v) for k, v in balances.items()}
 
 
@@ -1955,16 +1979,35 @@ def get_person_ledger(person_id: int, db_path: str | Path | None = None) -> dict
             WHERE (t.action_type = 'expense' AND t.wallet_id IS NOT NULL AND ts.person_id = ?)
                OR (t.action_type = 'expense' AND t.paid_by_person_id = ?)
                OR (t.action_type = 'transfer' AND ((t.from_type = 'person' AND t.from_id = ?) OR (t.to_type = 'person' AND t.to_id = ?)))
+               OR (t.action_type = 'income' AND t.settlement_role = 'variance' AND t.paid_by_person_id = ?)
             ORDER BY t.date DESC, t.id DESC
             """,
-            (person_id, person_id, person_id, person_id, person_id),
+            (person_id, person_id, person_id, person_id, person_id, person_id),
         ).fetchall()
 
         entries = []
         for r in tx_rows:
             delta = 0.0
             summary = ""
-            if r["action_type"] == "expense" and r["wallet_id"] is not None:
+            keys = set(r.keys())
+            s_role = (r["settlement_role"] or "") if "settlement_role" in keys else ""
+            s_gid = (r["settlement_group_id"] or "") if "settlement_group_id" in keys else ""
+            raw_meta = (r["settlement_meta"] or "") if "settlement_meta" in keys else ""
+            s_meta = None
+            if raw_meta:
+                try:
+                    s_meta = json.loads(raw_meta)
+                except Exception:
+                    s_meta = None
+
+            if s_role == "variance":
+                if r["action_type"] == "expense":
+                    delta = -float(r["my_share"])
+                    summary = "Settlement Adjustment — Waived / Rounding"
+                else:
+                    delta = float(r["amount"])
+                    summary = "Settlement Adjustment — Rounding / Discount"
+            elif r["action_type"] == "expense" and r["wallet_id"] is not None:
                 delta = float(r["person_split_share"] or 0.0)
                 wname = wallets_map.get(r["wallet_id"], "Wallet")
                 summary = f"You paid via {wname} (Total ₹{r['amount']:.2f})"
@@ -1995,6 +2038,9 @@ def get_person_ledger(person_id: int, db_path: str | Path | None = None) -> dict
                     "amount": round2(r["amount"]),
                     "delta": round2(delta),
                     "summary": summary,
+                    "settlement_group_id": s_gid,
+                    "settlement_role": s_role,
+                    "settlement_meta": s_meta,
                 }
             )
 
@@ -2141,13 +2187,13 @@ def get_dashboard(
             {"label": "MF & Stocks", "value": mf_stock_val},
         ]
 
-        # 2. Monthly Expense Breakdown (current month in IST)
+        # 2. Monthly Expense Breakdown (current month in IST, excluding non-cash settlement rounding)
         cur_month = _ist_now().strftime("%Y-%m")
         cat_rows = conn.execute(
             """
             SELECT category_name, SUM(my_share) AS total
             FROM transactions
-            WHERE action_type = 'expense' AND substr(date, 1, 7) = ?
+            WHERE action_type = 'expense' AND substr(date, 1, 7) = ? AND settlement_role != 'variance'
             GROUP BY category_name
             ORDER BY total DESC
             """,
@@ -2166,7 +2212,7 @@ def get_dashboard(
                 """
                 SELECT category_name, SUM(my_share) AS total
                 FROM transactions
-                WHERE action_type = 'expense'
+                WHERE action_type = 'expense' AND settlement_role != 'variance'
                 GROUP BY category_name
                 ORDER BY total DESC
                 """
@@ -2476,7 +2522,7 @@ def get_analytics(
         tx_rows = conn.execute(
             """
             SELECT id, date, action_type, amount, my_share, category_name,
-                   wallet_id, paid_by_person_id, borrow_mode, note, is_split
+                   wallet_id, paid_by_person_id, borrow_mode, note, is_split, settlement_role
             FROM transactions
             WHERE action_type IN ('income', 'expense')
             ORDER BY date DESC, id DESC
@@ -2501,6 +2547,9 @@ def get_analytics(
         mtd_expenses = 0.0
         last_month_ym = "%04d-%02d" % _shift_ym(ref.year, ref.month, -1)
         last_month_expenses = 0.0
+        settle_gains = 0.0
+        settle_losses = 0.0
+        settle_var_count = 0
 
         cat_totals: dict[str, dict[str, Any]] = {}
         weekday_totals = [0.0] * 7  # 0=Mon .. 6=Sun
@@ -2518,6 +2567,16 @@ def get_analytics(
             atype = r["action_type"]
             val = float(r["amount"]) if atype == "income" else float(r["my_share"])
             if val <= 0:
+                continue
+
+            s_role = (r["settlement_role"] or "") if "settlement_role" in r.keys() else ""
+            if s_role == "variance":
+                if _in_range(d_str, cs, ce):
+                    if atype == "income":
+                        settle_gains += val
+                    else:
+                        settle_losses += val
+                    settle_var_count += 1
                 continue
 
             d_obj: date | None = None
@@ -3207,6 +3266,13 @@ def get_analytics(
                 "open_balances": open_friends[:8],
                 "open_count": len(open_friends),
             },
+            "settlement_adjustments": {
+                "category": SETTLEMENT_ADJUSTMENT_CATEGORY,
+                "gains": round2(settle_gains),
+                "losses": round2(settle_losses),
+                "net": round2(settle_gains - settle_losses),
+                "count": settle_var_count,
+            },
             "reserves_snapshot": {
                 "total_reserved": reserves_total,
                 "total_target": reserves_target,
@@ -3339,6 +3405,15 @@ def _hydrate_transactions(conn: sqlite3.Connection, rows: list[sqlite3.Row]) -> 
             elif r["paid_by_person_id"]:
                 paid_by_label = people_map.get(r["paid_by_person_id"], "Friend")
 
+        keys = set(r.keys())
+        raw_meta = (r["settlement_meta"] or "") if "settlement_meta" in keys else ""
+        s_meta = None
+        if raw_meta:
+            try:
+                s_meta = json.loads(raw_meta)
+            except Exception:
+                s_meta = None
+
         result.append(
             {
                 "id": tid,
@@ -3367,6 +3442,9 @@ def _hydrate_transactions(conn: sqlite3.Connection, rows: list[sqlite3.Row]) -> 
                 "quantity": round(float(r["quantity"]), 4),
                 "borrow_mode": r["borrow_mode"] or "",
                 "note": r["note"],
+                "settlement_group_id": (r["settlement_group_id"] or "") if "settlement_group_id" in keys else "",
+                "settlement_role": (r["settlement_role"] or "") if "settlement_role" in keys else "",
+                "settlement_meta": s_meta,
                 "splits": splits_by_tx.get(tid, []),
                 "created_at": r["created_at"],
                 "updated_at": r["updated_at"],
@@ -3446,7 +3524,15 @@ def get_transaction(tx_id: int, db_path: str | Path | None = None) -> dict[str, 
         row = conn.execute("SELECT * FROM transactions WHERE id = ?", (tx_id,)).fetchone()
         if not row:
             raise ValueError("Transaction not found")
-        return _hydrate_transactions(conn, [row])[0]
+        hydrated = _hydrate_transactions(conn, [row])[0]
+        gid = hydrated.get("settlement_group_id") or ""
+        if gid:
+            group_rows = conn.execute(
+                "SELECT * FROM transactions WHERE settlement_group_id = ? ORDER BY id ASC",
+                (gid,),
+            ).fetchall()
+            hydrated["linked_transactions"] = _hydrate_transactions(conn, group_rows)
+        return hydrated
     finally:
         conn.close()
 
@@ -3660,8 +3746,172 @@ def _validate_and_normalize_tx(conn: sqlite3.Connection, data: dict[str, Any]) -
     return normalized
 
 
+def _create_full_settlement_tx(conn: sqlite3.Connection, data: dict[str, Any]) -> dict[str, Any]:
+    """
+    Create an atomic Full Settlement entry (optional cash transfer + exact integer-paise
+    Settlement Adjustments / Rounding variance row) linking both under a shared settlement_group_id.
+    """
+    action_type = data.get("action_type")
+    if action_type != "transfer":
+        raise ValueError("Full Settlement applies only to Settle / Transfer transactions")
+
+    date_str = (data.get("date") or _today_str()).strip()
+    try:
+        datetime.strptime(date_str, "%Y-%m-%d")
+    except ValueError as exc:
+        raise ValueError("Date must be YYYY-MM-DD") from exc
+
+    try:
+        raw_amt = float(data.get("amount", 0))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Enter a valid non-negative settlement amount") from exc
+    if not math.isfinite(raw_amt) or raw_amt < 0:
+        raise ValueError("Actual settlement amount cannot be negative")
+
+    actual_paise = int(round(raw_amt * 100))
+    actual_amount = round2(actual_paise / 100.0)
+
+    from_type = data.get("from_type")
+    from_id = int(data.get("from_id") or 0)
+    to_type = data.get("to_type")
+    to_id = int(data.get("to_id") or 0)
+
+    if from_type == "person" and to_type == "wallet":
+        direction = "receipt"
+        person_id = from_id
+        wallet_id = to_id
+    elif from_type == "wallet" and to_type == "person":
+        direction = "payment"
+        person_id = to_id
+        wallet_id = from_id
+    else:
+        raise ValueError("Full Settlement requires one Friend/Family party and one Wallet/Card")
+
+    person_row = conn.execute("SELECT id, name FROM people WHERE id = ?", (person_id,)).fetchone()
+    if not person_row:
+        raise ValueError("Selected friend/family member not found")
+    wallet_row = conn.execute("SELECT id, name FROM wallets WHERE id = ?", (wallet_id,)).fetchone()
+    if not wallet_row:
+        raise ValueError("Selected wallet/card not found")
+
+    person_name = person_row["name"]
+    wallet_name = wallet_row["name"]
+
+    balances = _compute_people_balances(conn)
+    live_paise = int(round(balances.get(person_id, 0.0) * 100))
+    if direction == "receipt":
+        if live_paise <= 0:
+            raise ValueError(f"{person_name} does not owe you an open receivable balance to settle")
+        due_paise = live_paise
+        # Short (< due) => negative variance (loss); Excess (> due) => positive variance (gain)
+        variance_paise = actual_paise - due_paise
+    else:
+        if live_paise >= 0:
+            raise ValueError(f"You do not owe an open payable balance to {person_name}")
+        due_paise = -live_paise
+        # Short (< due) => positive variance (discount/gain); Excess (> due) => negative variance (extra paid/loss)
+        variance_paise = due_paise - actual_paise
+
+    balance_due = round2(due_paise / 100.0)
+    variance = round2(variance_paise / 100.0)
+
+    is_large_diff = abs(variance_paise) > 20000 or (due_paise > 0 and abs(variance_paise) * 10 > due_paise)
+    if is_large_diff and not bool(data.get("confirm_large_variance")):
+        raise ValueError(
+            f"Large difference of ₹{abs(variance):,.2f} on ₹{balance_due:,.2f} balance requires confirmation"
+        )
+
+    user_note = (data.get("note") or "").strip()
+    group_id = f"settle_{uuid.uuid4().hex[:12]}"
+    meta_obj = {
+        "is_full_settlement": True,
+        "direction": direction,
+        "person_id": person_id,
+        "person_name": person_name,
+        "wallet_id": wallet_id,
+        "wallet_name": wallet_name,
+        "settled_balance": balance_due,
+        "actual_amount": actual_amount,
+        "variance": variance,
+        "variance_type": "none" if variance_paise == 0 else ("gain" if variance_paise > 0 else "loss"),
+    }
+    meta_json = json.dumps(meta_obj, ensure_ascii=False)
+    now = _utc_iso()
+    created_ids: list[int] = []
+
+    if actual_paise > 0:
+        cash_note = user_note or f"Settled up with {person_name}"
+        cur = conn.execute(
+            """
+            INSERT INTO transactions (
+                date, action_type, amount, my_share, is_split, split_mode, include_me,
+                wallet_id, paid_by_person_id, from_type, from_id, to_type, to_id,
+                category_name, asset_id, quantity, borrow_mode, note,
+                settlement_group_id, settlement_role, settlement_meta, created_at, updated_at
+            ) VALUES (?, 'transfer', ?, 0.0, 0, 'none', 1, NULL, NULL, ?, ?, ?, ?, 'Transfer', NULL, 0.0, '', ?, ?, 'cash', ?, ?, ?)
+            """,
+            (
+                date_str,
+                actual_amount,
+                from_type,
+                from_id,
+                to_type,
+                to_id,
+                cash_note,
+                group_id,
+                meta_json,
+                now,
+                now,
+            ),
+        )
+        created_ids.append(cur.lastrowid)
+
+    if variance_paise != 0:
+        var_amt = round2(abs(variance_paise) / 100.0)
+        var_action = "expense" if variance_paise < 0 else "income"
+        var_my_share = var_amt if var_action == "expense" else 0.0
+        summary_note = f"Settled ₹{balance_due:.2f} for ₹{actual_amount:.2f}"
+        var_note = f"{user_note} • {summary_note}" if user_note else summary_note
+        cur_v = conn.execute(
+            """
+            INSERT INTO transactions (
+                date, action_type, amount, my_share, is_split, split_mode, include_me,
+                wallet_id, paid_by_person_id, from_type, from_id, to_type, to_id,
+                category_name, asset_id, quantity, borrow_mode, note,
+                settlement_group_id, settlement_role, settlement_meta, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, 0, 'none', 1, NULL, ?, NULL, NULL, NULL, NULL, ?, NULL, 0.0, '', ?, ?, 'variance', ?, ?, ?)
+            """,
+            (
+                date_str,
+                var_action,
+                var_amt,
+                var_my_share,
+                person_id,
+                SETTLEMENT_ADJUSTMENT_CATEGORY,
+                var_note,
+                group_id,
+                meta_json,
+                now,
+                now,
+            ),
+        )
+        created_ids.append(cur_v.lastrowid)
+
+    placeholders = ",".join("?" for _ in created_ids)
+    rows = conn.execute(
+        f"SELECT * FROM transactions WHERE id IN ({placeholders}) ORDER BY id ASC",
+        created_ids,
+    ).fetchall()
+    hydrated_group = _hydrate_transactions(conn, rows)
+    primary = dict(hydrated_group[0])
+    primary["linked_transactions"] = hydrated_group
+    return primary
+
+
 def create_transaction(data: dict[str, Any], db_path: str | Path | None = None) -> dict[str, Any]:
     with atomic_tx(db_path) as conn:
+        if bool(data.get("full_settlement")):
+            return _create_full_settlement_tx(conn, data)
         tx = _validate_and_normalize_tx(conn, data)
         now = _utc_iso()
         cur = conn.execute(
@@ -3714,6 +3964,14 @@ def update_transaction(tx_id: int, data: dict[str, Any], db_path: str | Path | N
         existing = conn.execute("SELECT * FROM transactions WHERE id = ?", (tx_id,)).fetchone()
         if not existing:
             raise ValueError("Transaction not found")
+        ex_keys = set(existing.keys())
+        if (
+            ("settlement_role" in ex_keys and (existing["settlement_role"] or "") == "variance")
+            or ("settlement_group_id" in ex_keys and bool(existing["settlement_group_id"]))
+        ):
+            raise ValueError(
+                "Full Settlement entries are linked for double-entry accuracy; hold Delete (with Undo) and re-record if needed"
+            )
         old_asset_id = existing["asset_id"]
 
         tx = _validate_and_normalize_tx(conn, data)
@@ -3781,14 +4039,35 @@ def update_transaction(tx_id: int, data: dict[str, Any], db_path: str | Path | N
 
 def delete_transaction(tx_id: int, db_path: str | Path | None = None) -> None:
     with atomic_tx(db_path) as conn:
-        existing = conn.execute("SELECT asset_id FROM transactions WHERE id = ?", (tx_id,)).fetchone()
+        existing = conn.execute(
+            "SELECT id, asset_id, settlement_group_id FROM transactions WHERE id = ?",
+            (tx_id,),
+        ).fetchone()
         if not existing:
             raise ValueError("Transaction not found")
-        old_asset_id = existing["asset_id"]
-        conn.execute("DELETE FROM recurring_bill_payments WHERE transaction_id = ?", (tx_id,))
-        conn.execute("DELETE FROM transactions WHERE id = ?", (tx_id,))
-        if old_asset_id is not None:
-            _validate_asset_timeline(conn, old_asset_id)
+        gid = (existing["settlement_group_id"] or "").strip() if "settlement_group_id" in existing.keys() else ""
+        if gid:
+            target_rows = conn.execute(
+                "SELECT id, asset_id FROM transactions WHERE settlement_group_id = ?",
+                (gid,),
+            ).fetchall()
+        else:
+            target_rows = [existing]
+
+        target_ids = [r["id"] for r in target_rows]
+        placeholders = ",".join("?" for _ in target_ids)
+        asset_ids = {r["asset_id"] for r in target_rows if r["asset_id"] is not None}
+
+        conn.execute(
+            f"DELETE FROM recurring_bill_payments WHERE transaction_id IN ({placeholders})",
+            target_ids,
+        )
+        conn.execute(
+            f"DELETE FROM transactions WHERE id IN ({placeholders})",
+            target_ids,
+        )
+        for aid in asset_ids:
+            _validate_asset_timeline(conn, aid)
 
 
 # ---------------------------------------------------------------------------

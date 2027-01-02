@@ -328,16 +328,26 @@
       if (rec) outAlloc[String(wid)] = rec;
     };
     const amt = Number(tx.amount || 0);
+    if (tx.settlement_role === 'variance') {
+      if (tx.paid_by_person_id) {
+        if (tx.action_type === 'expense') {
+          _adjustPersonOptimistic(tx.paid_by_person_id, round2(Number(tx.my_share ?? amt) * sign));
+        } else if (tx.action_type === 'income') {
+          _adjustPersonOptimistic(tx.paid_by_person_id, round2(-amt * sign));
+        }
+      }
+      return outAlloc;
+    }
     if (tx.action_type === 'expense') {
       const share = Number(tx.my_share ?? amt);
       if (tx.borrow_mode === 'liability_only') {
         if (tx.paid_by_person_id) _adjustPersonOptimistic(tx.paid_by_person_id, round2(share * sign));
-      } else if (tx.paid_by_type === 'wallet' && tx.wallet_id) {
+      } else if ((tx.paid_by_type === 'wallet' || (!tx.paid_by_type && tx.wallet_id)) && tx.wallet_id) {
         recordWalletAdj(tx.wallet_id, round2(amt * sign));
         (tx.splits || []).forEach((s) => {
           _adjustPersonOptimistic(s.person_id, round2(-Number(s.share_amount || 0) * sign));
         });
-      } else if (tx.paid_by_type === 'person' && tx.paid_by_person_id) {
+      } else if ((tx.paid_by_type === 'person' || (!tx.paid_by_type && tx.paid_by_person_id)) && tx.paid_by_person_id) {
         _adjustPersonOptimistic(tx.paid_by_person_id, round2(share * sign));
       }
     } else if (tx.action_type === 'income') {
@@ -425,11 +435,27 @@
     };
   }
 
+  function _syncOpenPersonModalOptimistic() {
+    const modal = $('#person-modal');
+    if (!modal || modal.classList.contains('hidden') || !state.openPersonModalData) return;
+    const pid = Number(state.openPersonModalData.person?.id || 0);
+    if (!pid) return;
+    const freshPerson = (state.people || []).find((p) => Number(p.id) === pid);
+    if (freshPerson) {
+      state.openPersonModalData = {
+        ...state.openPersonModalData,
+        person: { ...state.openPersonModalData.person, balance: freshPerson.balance },
+      };
+    }
+    openPersonModal(state.openPersonModalData);
+  }
+
   function _reRenderAfterQueueChange() {
     _reconcileAnalyticsAfterOptimistic();
     renderHomeScreen();
     if (state.drawerWalletId) renderAccountDrawer();
     renderPeopleScreen();
+    _syncOpenPersonModalOptimistic();
     renderInvestmentsScreen();
     renderReservesScreen();
     renderBillsScreen();
@@ -461,56 +487,145 @@
         return;
       }
     }
-    const snap = _cloneVal(tx);
-    const rowEl = triggerBtn?.closest('[data-undo-key]') || document.querySelector(`[data-undo-key="${key}"]`);
-    if (rowEl) await undoQueue.animateItemExit(rowEl);
+
+    // Collect full linked settlement group (if this transaction is part of a Full Settlement pair)
+    let groupTxs = [tx];
+    const gid = (tx.settlement_group_id || '').trim();
+    if (gid) {
+      let peers = (state.transactions || []).filter((x) => !x._isReserveEntry && x.settlement_group_id === gid);
+      if (Array.isArray(tx.linked_transactions) && tx.linked_transactions.length >= peers.length) {
+        peers = tx.linked_transactions;
+      }
+      if (peers.length < 2) {
+        try {
+          const fullTx = await api(`/api/transactions/${tid}`);
+          if (Array.isArray(fullTx.linked_transactions) && fullTx.linked_transactions.length) {
+            peers = fullTx.linked_transactions;
+          }
+        } catch (_) {}
+      }
+      if (peers.length > 0) {
+        const seen = new Set();
+        groupTxs = [];
+        peers.forEach((p) => {
+          const pidNum = Number(p.id);
+          if (!seen.has(pidNum)) {
+            seen.add(pidNum);
+            groupTxs.push(p);
+          }
+        });
+      }
+    }
+
+    const groupKeys = groupTxs.map((x) => `tx:${Number(x.id)}`);
+    if (groupKeys.some((k) => k !== key && undoQueue.isPendingKey(k))) {
+      undoQueue.releaseKey?.(key);
+      return;
+    }
+    groupKeys.forEach((k) => undoQueue.reserveKey?.(k));
+
+    const exitNodes = new Set();
+    if (triggerBtn) {
+      const primaryRow = triggerBtn.closest('[data-undo-key]');
+      if (primaryRow) exitNodes.add(primaryRow);
+    }
+    groupKeys.forEach((k) => {
+      document.querySelectorAll(`[data-undo-key="${CSS.escape(k)}"]`).forEach((n) => exitNodes.add(n));
+    });
+    if (exitNodes.size > 0) {
+      await Promise.all(Array.from(exitNodes).map((n) => undoQueue.animateItemExit(n)));
+    }
 
     // Re-find indices after awaiting exit animation (handles concurrent deletions safely)
-    const origHistIdx = (state.transactions || []).findIndex((x) => !x._isReserveEntry && Number(x.id) === tid);
-    const origDrawerIdx = (state.drawerTxs || []).findIndex((x) => Number(x.id) === tid);
-    const origSilverIdx = (state.investments?.silver_logs || []).findIndex((x) => Number(x.id) === tid);
-    const origSilverLog = origSilverIdx >= 0 ? _cloneVal(state.investments.silver_logs[origSilverIdx]) : null;
-    const origInvTradeIdx = (state.invTrades || []).findIndex((x) => Number(x.id) === tid);
-    const origInvTrade = origInvTradeIdx >= 0 ? _cloneVal(state.invTrades[origInvTradeIdx]) : null;
+    const snapItems = groupTxs.map((item) => {
+      const itemId = Number(item.id);
+      const origHistIdx = (state.transactions || []).findIndex((x) => !x._isReserveEntry && Number(x.id) === itemId);
+      const origDrawerIdx = (state.drawerTxs || []).findIndex((x) => Number(x.id) === itemId);
+      const origSilverIdx = (state.investments?.silver_logs || []).findIndex((x) => Number(x.id) === itemId);
+      const origSilverLog = origSilverIdx >= 0 ? _cloneVal(state.investments.silver_logs[origSilverIdx]) : null;
+      const origInvTradeIdx = (state.invTrades || []).findIndex((x) => Number(x.id) === itemId);
+      const origInvTrade = origInvTradeIdx >= 0 ? _cloneVal(state.invTrades[origInvTradeIdx]) : null;
+      return {
+        id: itemId,
+        snap: _cloneVal(item),
+        origHistIdx,
+        origDrawerIdx,
+        origSilverIdx,
+        origSilverLog,
+        origInvTradeIdx,
+        origInvTrade,
+        ccAllocRecord: null,
+      };
+    });
 
     const removeFromLists = () => {
-      const hi = (state.transactions || []).findIndex((x) => !x._isReserveEntry && Number(x.id) === tid);
-      if (hi >= 0) state.transactions.splice(hi, 1);
-      const di = (state.drawerTxs || []).findIndex((x) => Number(x.id) === tid);
-      if (di >= 0) state.drawerTxs.splice(di, 1);
-      const si = (state.investments?.silver_logs || []).findIndex((x) => Number(x.id) === tid);
-      if (si >= 0) state.investments.silver_logs.splice(si, 1);
-      const ii = (state.invTrades || []).findIndex((x) => Number(x.id) === tid);
-      if (ii >= 0) state.invTrades.splice(ii, 1);
+      snapItems.forEach((it) => {
+        const hi = (state.transactions || []).findIndex((x) => !x._isReserveEntry && Number(x.id) === it.id);
+        if (hi >= 0) state.transactions.splice(hi, 1);
+        const di = (state.drawerTxs || []).findIndex((x) => Number(x.id) === it.id);
+        if (di >= 0) state.drawerTxs.splice(di, 1);
+        const si = (state.investments?.silver_logs || []).findIndex((x) => Number(x.id) === it.id);
+        if (si >= 0) state.investments.silver_logs.splice(si, 1);
+        const ii = (state.invTrades || []).findIndex((x) => Number(x.id) === it.id);
+        if (ii >= 0) state.invTrades.splice(ii, 1);
+      });
+    };
+
+    const reverseAllOptimistic = () => {
+      snapItems.forEach((it) => {
+        it.ccAllocRecord = _applyTxDeltaOptimistic(it.snap, +1);
+      });
     };
 
     removeFromLists();
-    let ccAllocRecord = _applyTxDeltaOptimistic(snap, +1);
+    reverseAllOptimistic();
     state.analyticsCache = {};
     _reRenderAfterQueueChange();
 
     const doRestore = async () => {
-      if (origHistIdx >= 0) state.transactions.splice(Math.min(origHistIdx, state.transactions.length), 0, _cloneVal(snap));
-      if (origDrawerIdx >= 0) state.drawerTxs.splice(Math.min(origDrawerIdx, state.drawerTxs.length), 0, _cloneVal(snap));
-      if (origSilverLog && state.investments?.silver_logs) {
-        state.investments.silver_logs.splice(Math.min(origSilverIdx, state.investments.silver_logs.length), 0, _cloneVal(origSilverLog));
-      }
-      if (origInvTrade) state.invTrades.splice(Math.min(origInvTradeIdx, state.invTrades.length), 0, _cloneVal(origInvTrade));
-      _applyTxDeltaOptimistic(snap, -1, ccAllocRecord);
+      const sortedHist = [...snapItems].filter((it) => it.origHistIdx >= 0).sort((a, b) => a.origHistIdx - b.origHistIdx);
+      sortedHist.forEach((it) => {
+        if (!(state.transactions || []).some((x) => !x._isReserveEntry && Number(x.id) === it.id)) {
+          state.transactions.splice(Math.min(it.origHistIdx, state.transactions.length), 0, _cloneVal(it.snap));
+        }
+      });
+      const sortedDrawer = [...snapItems].filter((it) => it.origDrawerIdx >= 0).sort((a, b) => a.origDrawerIdx - b.origDrawerIdx);
+      sortedDrawer.forEach((it) => {
+        if (!(state.drawerTxs || []).some((x) => Number(x.id) === it.id)) {
+          state.drawerTxs.splice(Math.min(it.origDrawerIdx, state.drawerTxs.length), 0, _cloneVal(it.snap));
+        }
+      });
+      snapItems.forEach((it) => {
+        if (it.origSilverLog && state.investments?.silver_logs) {
+          if (!state.investments.silver_logs.some((x) => Number(x.id) === it.id)) {
+            state.investments.silver_logs.splice(Math.min(it.origSilverIdx, state.investments.silver_logs.length), 0, _cloneVal(it.origSilverLog));
+          }
+        }
+        if (it.origInvTrade && state.invTrades) {
+          if (!state.invTrades.some((x) => Number(x.id) === it.id)) {
+            state.invTrades.splice(Math.min(it.origInvTradeIdx, state.invTrades.length), 0, _cloneVal(it.origInvTrade));
+          }
+        }
+        _applyTxDeltaOptimistic(it.snap, -1, it.ccAllocRecord);
+      });
       state.analyticsCache = {};
       _reRenderAfterQueueChange();
     };
 
-    const lbl = snap.note || snap.category_name || snap.asset_name || fmtINR(snap.amount);
+    const meta = tx.settlement_meta || snapItems.find((s) => s.snap.settlement_meta)?.snap.settlement_meta;
+    const lbl = groupTxs.length > 1 && meta
+      ? `Full settlement (${meta.person_name || 'linked'})`
+      : (tx.note || tx.category_name || tx.asset_name || fmtINR(tx.amount));
     undoQueue.enqueueDelete({
       id: tid,
       itemKey: key,
+      itemKeys: groupKeys,
       label: lbl,
-      snapshot: snap,
-      originalIndex: Math.max(0, origHistIdx),
+      snapshot: snapItems[0].snap,
+      originalIndex: Math.max(0, snapItems[0].origHistIdx),
       reapplyOnRefresh: () => {
         removeFromLists();
-        ccAllocRecord = _applyTxDeltaOptimistic(snap, +1);
+        reverseAllOptimistic();
       },
       restoreFn: doRestore,
       onCommitError: async (err) => {
@@ -519,6 +634,10 @@
       },
       commitFn: async () => {
         await api(`/api/transactions/${tid}`, { method: 'DELETE' });
+        if (state.openPersonModalData?.entries) {
+          const deletedSet = new Set(snapItems.map((it) => it.id));
+          state.openPersonModalData.entries = state.openPersonModalData.entries.filter((en) => !deletedSet.has(Number(en.id)));
+        }
       },
       keepaliveCommitFn: () => {
         fetch(`/api/transactions/${tid}`, { method: 'DELETE', credentials: 'same-origin', keepalive: true }).catch(() => {});
@@ -526,6 +645,12 @@
       onAfterCommit: async (empty) => {
         if (empty && !$('#app-shell').classList.contains('hidden')) {
           await refreshAll({ fresh: true }).catch(() => {});
+          if (state.openPersonModalData?.person?.id && !$('#person-modal')?.classList.contains('hidden')) {
+            try {
+              const freshLedger = await api(`/api/people/${state.openPersonModalData.person.id}/ledger`);
+              openPersonModal(freshLedger);
+            } catch (_) {}
+          }
         }
       },
     });
@@ -2026,6 +2151,30 @@
                 class="w-full px-3 py-2 rounded-xl border text-sm" />
             </div>
           </div>
+          ${isEdit ? '' : `
+          <div class="full-settle-panel hidden rounded-[20px] glass-subcard p-3 border border-[var(--border-hairline-color)] space-y-2.5">
+            <div class="flex items-center justify-between gap-3">
+              <div class="min-w-0">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="text-xs sm:text-sm font-semibold">Full Settlement</span>
+                  <span class="full-settle-bal-chip text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[var(--accent)] tabular-nums"></span>
+                </div>
+                <div class="full-settle-desc text-[11px] text-[var(--text-muted)] mt-0.5"></div>
+              </div>
+              <button type="button" data-squash-toggle="1" role="switch" aria-checked="false" aria-label="Full Settlement"
+                class="full-settle-toggle relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border border-[var(--border-strong)] bg-[var(--bg-well)] transition-colors duration-200 focus:outline-none">
+                <span class="full-settle-knob inline-block h-4 w-4 translate-x-1 rounded-full bg-[var(--text-primary)] shadow transition-transform duration-200"></span>
+              </button>
+            </div>
+            <div class="full-settle-preview hidden rounded-[12px] px-3 py-2 text-xs font-semibold tabular-nums flex flex-wrap items-center justify-between gap-2"></div>
+            <div class="full-settle-warn hidden rounded-[12px] bg-[var(--warn-soft)] border border-[var(--warn-border)] text-[var(--warn-text)] p-2.5 text-xs space-y-2">
+              <div class="full-settle-warn-text font-semibold"></div>
+              <label class="flex items-center gap-2 cursor-pointer font-semibold select-none">
+                <input type="checkbox" class="full-settle-confirm-cb rounded" />
+                <span class="full-settle-confirm-label">Yes, close the full balance and record the variance</span>
+              </label>
+            </div>
+          </div>`}
           <div class="flex justify-end gap-2">
             ${isEdit ? `<button type="button" class="cancel-edit-btn px-4 py-2.5 rounded-xl glass-btn-ghost text-sm font-semibold">Cancel</button>` : ''}
             <button type="submit" class="px-5 py-2.5 rounded-xl glass-btn-primary text-sm font-semibold transition">
@@ -2039,14 +2188,107 @@
       form.to_ref.value = initTo;
       const fullDueBtn = $('.full-due-btn', form);
       const billedDueBtn = $('.billed-due-btn', form);
+      const settlePanel = $('.full-settle-panel', form);
+      const settleToggle = $('.full-settle-toggle', form);
+      const settleKnob = $('.full-settle-knob', form);
+      const settleBalChip = $('.full-settle-bal-chip', form);
+      const settleDesc = $('.full-settle-desc', form);
+      const settlePreview = $('.full-settle-preview', form);
+      const settleWarn = $('.full-settle-warn', form);
+      const settleWarnText = $('.full-settle-warn-text', form);
+      const settleConfirmCb = $('.full-settle-confirm-cb', form);
+      const settleConfirmLabel = $('.full-settle-confirm-label', form);
+
       let suggestedDue = 0;
       let suggestedBilled = 0;
+      let activeSettleCtx = null; // { direction: 'receipt' | 'payment', person, balanceDue }
+      let fullSettlementOn = false;
+
+      function syncSettleToggleVisual() {
+        if (!settleToggle || !settleKnob) return;
+        settleToggle.setAttribute('aria-checked', fullSettlementOn ? 'true' : 'false');
+        if (fullSettlementOn) {
+          settleToggle.classList.remove('bg-[var(--bg-well)]', 'border-[var(--border-strong)]');
+          settleToggle.classList.add('bg-[var(--pos)]', 'border-[var(--pos)]');
+          settleKnob.classList.remove('translate-x-1', 'bg-[var(--text-primary)]');
+          settleKnob.classList.add('translate-x-6', 'bg-white');
+          form.amount.min = '0';
+        } else {
+          settleToggle.classList.remove('bg-[var(--pos)]', 'border-[var(--pos)]');
+          settleToggle.classList.add('bg-[var(--bg-well)]', 'border-[var(--border-strong)]');
+          settleKnob.classList.remove('translate-x-6', 'bg-white');
+          settleKnob.classList.add('translate-x-1', 'bg-[var(--text-primary)]');
+          form.amount.min = '0.01';
+        }
+      }
+
+      function evalSettlementState() {
+        if (!activeSettleCtx || !fullSettlementOn) {
+          settlePreview?.classList.add('hidden');
+          settleWarn?.classList.add('hidden');
+          if (settleConfirmCb) settleConfirmCb.checked = false;
+          return { valid: true, isLarge: false };
+        }
+
+        const rawStr = String(form.amount.value ?? '').trim();
+        const parsed = rawStr === '' ? NaN : Number(rawStr);
+        if (!Number.isFinite(parsed) || parsed < 0) {
+          settlePreview.className = 'full-settle-preview rounded-[12px] px-3 py-2 text-xs font-semibold tabular-nums flex flex-wrap items-center justify-between gap-2 bg-[var(--neg-soft)] border border-[var(--neg-border)] text-[var(--neg-text)]';
+          settlePreview.innerHTML = `<span>Enter a valid non-negative amount (₹0.00 or higher).</span><span>Balance stays ₹${activeSettleCtx.balanceDue.toFixed(2)}</span>`;
+          settleWarn?.classList.add('hidden');
+          return { valid: false, isLarge: false };
+        }
+
+        const actualPaise = Math.round(parsed * 100);
+        const duePaise = Math.round(activeSettleCtx.balanceDue * 100);
+        const actualAmt = actualPaise / 100;
+        const variancePaise = activeSettleCtx.direction === 'receipt'
+          ? (actualPaise - duePaise)
+          : (duePaise - actualPaise);
+        const varianceAmt = variancePaise / 100;
+        const absVar = Math.abs(varianceAmt);
+
+        const actualLabel = activeSettleCtx.direction === 'receipt' ? 'Actual Received' : 'Actual Paid';
+        let varLabel = 'Exact Match • ₹0.00';
+        let previewTone = 'bg-[var(--bg-well)] border border-[var(--border-hairline-color)] text-[var(--text-primary)]';
+        if (variancePaise < 0) {
+          varLabel = activeSettleCtx.direction === 'receipt'
+            ? `Waived / Rounding: -₹${absVar.toFixed(2)}`
+            : `Extra Paid / Rounding: -₹${absVar.toFixed(2)}`;
+          previewTone = 'bg-[var(--neg-soft)] border border-[var(--neg-border)] text-[var(--neg-text)]';
+        } else if (variancePaise > 0) {
+          varLabel = activeSettleCtx.direction === 'receipt'
+            ? `Excess / Rounding Gain: +₹${absVar.toFixed(2)}`
+            : `Discount / Rounding Gain: +₹${absVar.toFixed(2)}`;
+          previewTone = 'bg-[var(--pos-soft)] border border-[var(--pos-border)] text-[var(--pos-text)]';
+        }
+
+        settlePreview.className = `full-settle-preview rounded-[12px] px-3 py-2 text-xs font-semibold tabular-nums flex flex-wrap items-center justify-between gap-2 ${previewTone}`;
+        settlePreview.innerHTML = `
+          <span>${actualLabel}: ${fmtINR(actualAmt)} &bull; ${varLabel}</span>
+          <span class="font-bold">New Balance: ₹0.00</span>`;
+
+        const isLarge = Math.abs(variancePaise) > 20000 || (duePaise > 0 && Math.abs(variancePaise) * 10 > duePaise);
+        if (isLarge) {
+          const waiverHint = actualPaise === 0 ? ' (100% waiver — zero cash enters or leaves your wallets)' : '';
+          settleWarnText.textContent = `Large difference of ${fmtINR(absVar)} — are you sure you want to close the full ${fmtINR(activeSettleCtx.balanceDue)} balance?${waiverHint}`;
+          if (settleConfirmLabel) {
+            settleConfirmLabel.textContent = `Yes, close the full ${fmtINR(activeSettleCtx.balanceDue)} balance and record the adjustment`;
+          }
+          settleWarn.classList.remove('hidden');
+        } else {
+          settleWarn.classList.add('hidden');
+          if (settleConfirmCb) settleConfirmCb.checked = false;
+        }
+        return { valid: true, isLarge, variancePaise };
+      }
 
       function updateFullDueButton() {
         const fromVal = form.from_ref.value;
         const toVal = form.to_ref.value;
         suggestedDue = 0;
         suggestedBilled = 0;
+        activeSettleCtx = null;
 
         // Check destination credit card due (e.g. ICICI -> Axis Bank Credit Card)
         if (toVal.startsWith('wallet:')) {
@@ -2059,16 +2301,41 @@
             }
           }
         }
-        // Check person open dues
-        if (!suggestedDue && fromVal.startsWith('person:')) {
+        // Check person open dues & directional Full Settlement eligibility
+        if (fromVal.startsWith('person:') && toVal.startsWith('wallet:')) {
           const pid = Number(fromVal.split(':')[1]);
           const p = people.find((x) => x.id === pid);
-          if (p && Math.abs(p.balance) > 0.005) suggestedDue = round2(Math.abs(p.balance));
-        }
-        if (!suggestedDue && toVal.startsWith('person:')) {
+          if (p && Math.abs(p.balance) > 0.005) {
+            if (!suggestedDue) suggestedDue = round2(Math.abs(p.balance));
+            if (p.balance >= 0.01) {
+              activeSettleCtx = { direction: 'receipt', person: p, balanceDue: round2(p.balance) };
+            }
+          }
+        } else if (fromVal.startsWith('wallet:') && toVal.startsWith('person:')) {
           const pid = Number(toVal.split(':')[1]);
           const p = people.find((x) => x.id === pid);
-          if (p && Math.abs(p.balance) > 0.005) suggestedDue = round2(Math.abs(p.balance));
+          if (p && Math.abs(p.balance) > 0.005) {
+            if (!suggestedDue) suggestedDue = round2(Math.abs(p.balance));
+            if (p.balance <= -0.01) {
+              activeSettleCtx = { direction: 'payment', person: p, balanceDue: round2(-p.balance) };
+            }
+          }
+        }
+
+        if (settlePanel) {
+          if (settleConfirmCb) settleConfirmCb.checked = false;
+          if (!isEdit && activeSettleCtx) {
+            settlePanel.classList.remove('hidden');
+            settleBalChip.textContent = `Closes ${fmtINR(activeSettleCtx.balanceDue)} → ₹0.00`;
+            settleDesc.textContent = activeSettleCtx.direction === 'receipt'
+              ? `${activeSettleCtx.person.name} owes you ${fmtINR(activeSettleCtx.balanceDue)} — auto-records short waiver or excess under Settlement Adjustments / Rounding.`
+              : `You owe ${activeSettleCtx.person.name} ${fmtINR(activeSettleCtx.balanceDue)} — auto-records discount or extra paid under Settlement Adjustments / Rounding.`;
+          } else {
+            settlePanel.classList.add('hidden');
+            fullSettlementOn = false;
+          }
+          syncSettleToggleVisual();
+          evalSettlementState();
         }
 
         if (suggestedBilled > 0) {
@@ -2086,11 +2353,33 @@
         }
       }
 
+      if (settleToggle) {
+        settleToggle.addEventListener('click', () => {
+          if (!activeSettleCtx) return;
+          fullSettlementOn = !fullSettlementOn;
+          if (settleConfirmCb) settleConfirmCb.checked = false;
+          syncSettleToggleVisual();
+          evalSettlementState();
+        });
+      }
+      form.amount.addEventListener('input', () => {
+        if (settleConfirmCb) settleConfirmCb.checked = false;
+        evalSettlementState();
+      });
+
       billedDueBtn.addEventListener('click', () => {
-        if (suggestedBilled > 0) form.amount.value = suggestedBilled.toFixed(2);
+        if (suggestedBilled > 0) {
+          form.amount.value = suggestedBilled.toFixed(2);
+          if (settleConfirmCb) settleConfirmCb.checked = false;
+          evalSettlementState();
+        }
       });
       fullDueBtn.addEventListener('click', () => {
-        if (suggestedDue > 0) form.amount.value = suggestedDue.toFixed(2);
+        if (suggestedDue > 0) {
+          form.amount.value = suggestedDue.toFixed(2);
+          if (settleConfirmCb) settleConfirmCb.checked = false;
+          evalSettlementState();
+        }
       });
       form.from_ref.addEventListener('change', updateFullDueButton);
       form.to_ref.addEventListener('change', updateFullDueButton);
@@ -2103,6 +2392,23 @@
         e.preventDefault();
         const [fType, fId] = form.from_ref.value.split(':');
         const [tType, tId] = form.to_ref.value.split(':');
+        const useFullSettle = !isEdit && fullSettlementOn && Boolean(activeSettleCtx);
+        const rawVal = parseFloat(form.amount.value);
+        if (useFullSettle) {
+          const check = evalSettlementState();
+          if (!check.valid) {
+            showToast('Enter a valid non-negative settlement amount', 'error');
+            return;
+          }
+          if (check.isLarge && !settleConfirmCb?.checked) {
+            showToast('Please confirm the large difference checkbox to close the full balance', 'error');
+            settleConfirmCb?.focus();
+            return;
+          }
+        } else if (!Number.isFinite(rawVal) || rawVal <= 0) {
+          showToast('Amount must be greater than 0', 'error');
+          return;
+        }
         const payload = {
           date: form.date.value,
           action_type: 'transfer',
@@ -2110,8 +2416,10 @@
           from_id: Number(fId),
           to_type: tType,
           to_id: Number(tId),
-          amount: round2(parseFloat(form.amount.value)),
+          amount: round2(rawVal),
           note: form.note.value.trim(),
+          full_settlement: useFullSettle,
+          confirm_large_variance: Boolean(settleConfirmCb?.checked),
         };
         try {
           if (isEdit) {
@@ -2119,7 +2427,7 @@
             showToast('Transfer updated');
           } else {
             await api('/api/transactions', { method: 'POST', body: payload });
-            showToast('Transfer recorded');
+            showToast(useFullSettle ? 'Full settlement recorded (balance closed to ₹0.00)' : 'Transfer recorded');
           }
           await options.onSuccess?.();
         } catch (err) {
@@ -3176,7 +3484,24 @@
     }
   });
 
+  function fullSettlementBadgeInfo(tx) {
+    if (!tx || !tx.settlement_group_id) return { badges: '', subtitle: '' };
+    const meta = tx.settlement_meta || null;
+    const sub = meta && Number.isFinite(Number(meta.settled_balance)) && Number.isFinite(Number(meta.actual_amount))
+      ? `Settled ₹${Number(meta.settled_balance).toFixed(2)} for ₹${Number(meta.actual_amount).toFixed(2)}`
+      : '';
+    let badges = `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[var(--accent)]" title="${esc(sub || 'Full Settlement')}">Full Settlement</span>`;
+    if (tx.settlement_role === 'variance') {
+      const isLoss = tx.action_type === 'expense';
+      badges += isLoss
+        ? ` <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--neg-soft)] border border-[var(--neg-border)] text-[var(--neg-text)]">Waived / Rounding</span>`
+        : ` <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--pos-soft)] border border-[var(--pos-border)] text-[var(--pos-text)]">Discount / Extra Gain</span>`;
+    }
+    return { badges, subtitle: sub };
+  }
+
   function openPersonModal(data) {
+    state.openPersonModalData = data;
     const { person, entries } = data;
     $('#pm-name').textContent = person.name;
     const balEl = $('#pm-balance-label');
@@ -3192,6 +3517,7 @@
     if (Math.abs(person.balance) >= 0.01) {
       settleBtn.classList.remove('hidden');
       settleBtn.onclick = () => {
+        state.openPersonModalData = null;
         $('#person-modal').classList.add('hidden');
         startSettleWithPerson(person);
       };
@@ -3210,11 +3536,17 @@
           const libBadge = en.borrow_mode === 'liability_only'
             ? `<span class="ml-1.5 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-[var(--warn-soft)] border border-[var(--warn-border)] text-[var(--warn-text)]">Liability Only</span>`
             : '';
+          const fs = fullSettlementBadgeInfo(en);
+          const subLine = fs.subtitle && (!en.note || !en.note.includes('Settled ₹'))
+            ? ` • ${fs.subtitle}`
+            : '';
           return `
             <div data-undo-key="tx:${en.id}" class="glass-subcard p-3 rounded-2xl flex items-center justify-between gap-2">
               <div class="min-w-0">
-                <div class="text-xs font-semibold truncate">${esc(en.summary)}${libBadge}</div>
-                <div class="text-[11px] text-[var(--text-muted)]">${esc(en.date)}${en.note ? ' • ' + esc(en.note) : ''}</div>
+                <div class="flex flex-wrap items-center gap-1.5 text-xs font-semibold">
+                  <span class="truncate">${esc(en.summary)}</span>${libBadge}${fs.badges}
+                </div>
+                <div class="text-[11px] text-[var(--text-muted)]">${esc(en.date)}${en.note ? ' • ' + esc(en.note) : ''}${esc(subLine)}</div>
               </div>
               <div class="flex items-center gap-2 shrink-0">
                 <div class="text-xs sm:text-sm font-bold ${cls} tabular-nums">${fmtINR(en.delta, true)}</div>
@@ -3233,7 +3565,10 @@
     $('#person-modal').classList.remove('hidden');
   }
 
-  $('#pm-close-btn').addEventListener('click', () => $('#person-modal').classList.add('hidden'));
+  $('#pm-close-btn').addEventListener('click', () => {
+    state.openPersonModalData = null;
+    $('#person-modal').classList.add('hidden');
+  });
 
   // -------------------------------------------------------------------------
   // SCREEN 3: INVESTMENTS
@@ -5096,6 +5431,7 @@
       'Lend',
       'Borrow',
       'Transfer',
+      'Settlement Adjustments / Rounding',
       'Invest (Silver)',
       'Invest (Mutual Fund)',
       'Invest (Stock)',
@@ -7109,7 +7445,17 @@
         let [label, bCls] = badgeMap[tx.action_type] || [tx.action_type, 'bg-[var(--bg-well)] text-[var(--text-secondary)]'];
         let extraBadges = '';
         let title = '';
-        if (tx.action_type === 'expense') {
+        const fs = fullSettlementBadgeInfo(tx);
+        if (fs.badges) extraBadges += fs.badges;
+
+        if (tx.settlement_role === 'variance') {
+          label = 'Settlement Adj.';
+          bCls = tx.action_type === 'expense'
+            ? 'bg-[var(--neg-soft)] text-[var(--neg-text)] border border-[var(--neg-border)]'
+            : 'bg-[var(--pos-soft)] text-[var(--pos-text)] border border-[var(--pos-border)]';
+          const who = tx.paid_by_person_name || tx.settlement_meta?.person_name || 'Friend';
+          title = `${tx.category_name} • ${who} (${tx.action_type === 'expense' ? 'Waived / Rounding Loss' : 'Discount / Rounding Gain'})`;
+        } else if (tx.action_type === 'expense') {
           if (tx.borrow_mode === 'liability_only') {
             label = 'Borrow';
             bCls = 'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent-border)]';
@@ -7149,6 +7495,9 @@
                 .join('')}
             </div>`
           : '';
+        const settleSubHtml = fs.subtitle && (!tx.note || !tx.note.includes('Settled ₹'))
+          ? `<div class="text-[11px] font-medium text-[var(--text-secondary)] mt-0.5">${esc(fs.subtitle)}</div>`
+          : '';
 
         return `
           <div data-undo-key="tx:${tx.id}" class="glass-card glass-card-interactive rounded-[28px] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -7160,13 +7509,14 @@
                 <span class="text-xs text-[var(--text-muted)]">${esc(tx.date)}</span>
               </div>
               <div class="text-sm font-semibold mt-1">${esc(title)}</div>
+              ${settleSubHtml}
               ${tx.note ? `<div class="text-xs text-[var(--text-muted)] mt-0.5">${esc(tx.note)}</div>` : ''}
               ${splitPills}
             </div>
             <div class="flex sm:flex-col items-center sm:items-end justify-between gap-2 shrink-0">
               <div class="text-base font-bold">${moneySpan(tx.amount)}</div>
               <div class="flex items-center gap-1.5">
-                <button type="button" data-edit-tx="${tx.id}" class="px-2.5 py-1 rounded-xl glass-btn-ghost text-xs font-semibold">Edit</button>
+                ${tx.settlement_group_id ? '' : `<button type="button" data-edit-tx="${tx.id}" class="px-2.5 py-1 rounded-xl glass-btn-ghost text-xs font-semibold">Edit</button>`}
                 ${holdBtnHtml({
                   label: 'Delete',
                   holdLabel: 'Hold...',

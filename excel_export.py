@@ -88,7 +88,12 @@ def generate_excel_bytes(db_path: str | Path | None = None) -> bytes:
 
     for tx in txs:
         is_liability_borrow = tx["action_type"] == "expense" and tx.get("borrow_mode") == "liability_only"
-        if tx["action_type"] == "expense":
+        is_settle_var = tx.get("settlement_role") == "variance"
+        if is_settle_var:
+            person_src = tx.get("paid_by_person_name") or tx.get("paid_by_label") or "Friend"
+            from_col = person_src
+            to_col = f"Waived / Rounding Loss ({person_src})" if tx["action_type"] == "expense" else f"Rounding / Discount Gain ({person_src})"
+        elif tx["action_type"] == "expense":
             from_col = tx["paid_by_label"]
             to_col = "Liability Only" if is_liability_borrow else ("Personal" if not tx["is_split"] else "Shared")
         elif tx["action_type"] == "income":
@@ -101,7 +106,11 @@ def generate_excel_bytes(db_path: str | Path | None = None) -> bytes:
             from_col = tx["wallet_name"] if tx["action_type"] == "invest_buy" else tx["asset_name"]
             to_col = tx["asset_name"] if tx["action_type"] == "invest_buy" else tx["wallet_name"]
 
-        action_label = "Borrow (Bill Paid)" if is_liability_borrow else action_labels.get(tx["action_type"], tx["action_type"])
+        action_label = (
+            "Settlement Variance"
+            if is_settle_var
+            else ("Borrow (Bill Paid)" if is_liability_borrow else action_labels.get(tx["action_type"], tx["action_type"]))
+        )
         split_desc = ", ".join(
             f"{s['person_name']}: ₹{s['share_amount']:.2f}" for s in tx["splits"]
         )

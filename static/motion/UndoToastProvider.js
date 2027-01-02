@@ -194,6 +194,17 @@
     else toastEl.remove();
   }
 
+  function _collectKeys(entry) {
+    const out = [];
+    if (entry?.itemKey) out.push(entry.itemKey);
+    if (Array.isArray(entry?.itemKeys)) {
+      entry.itemKeys.forEach((k) => {
+        if (k && !out.includes(k)) out.push(k);
+      });
+    }
+    return out;
+  }
+
   async function commitEntry(queueId) {
     const entry = queue.get(queueId);
     if (!entry) return;
@@ -204,10 +215,10 @@
     try {
       await entry.commitFn?.(entry.snapshot);
       inFlight.delete(queueId);
-      if (entry.itemKey) pendingKeys.delete(entry.itemKey);
+      _collectKeys(entry).forEach((k) => pendingKeys.delete(k));
     } catch (err) {
       inFlight.delete(queueId);
-      if (entry.itemKey) pendingKeys.delete(entry.itemKey);
+      _collectKeys(entry).forEach((k) => pendingKeys.delete(k));
       try {
         await entry.onCommitError?.(err, entry.snapshot, entry.originalIndex);
       } catch (_) {}
@@ -222,14 +233,18 @@
     if (!entry) return;
     clearTimeout(entry.timerId);
     queue.delete(queueId);
-    if (entry.itemKey) pendingKeys.delete(entry.itemKey);
+    const keys = _collectKeys(entry);
+    keys.forEach((k) => pendingKeys.delete(k));
     removeToastNode(entry.toastEl, false);
 
     await entry.restoreFn?.(entry.snapshot, entry.originalIndex);
-    if (entry.itemKey) {
+    if (keys.length) {
       requestAnimationFrame(() => {
-        const restored = document.querySelector(`[data-undo-key="${CSS.escape(entry.itemKey)}"]`);
-        if (restored) animateItemRestore(restored);
+        keys.forEach((k) => {
+          document.querySelectorAll(`[data-undo-key="${CSS.escape(k)}"]`).forEach((restored) => {
+            animateItemRestore(restored);
+          });
+        });
       });
     }
   }
@@ -239,6 +254,7 @@
     const {
       id,
       itemKey = '',
+      itemKeys = [],
       label = 'item',
       snapshot,
       originalIndex = 0,
@@ -253,6 +269,11 @@
 
     const queueId = `undo_${++seqCounter}_${id ?? 'x'}`;
     if (itemKey) pendingKeys.add(itemKey);
+    if (Array.isArray(itemKeys)) {
+      itemKeys.forEach((k) => {
+        if (k) pendingKeys.add(k);
+      });
+    }
 
     const root = ensureRoot();
     const toast = document.createElement('div');
@@ -309,6 +330,7 @@
     queue.set(queueId, {
       queueId,
       itemKey,
+      itemKeys,
       snapshot,
       originalIndex,
       restoreFn,
@@ -329,7 +351,7 @@
     Array.from(queue.entries()).forEach(([qid, entry]) => {
       clearTimeout(entry.timerId);
       queue.delete(qid);
-      if (entry.itemKey) pendingKeys.delete(entry.itemKey);
+      _collectKeys(entry).forEach((k) => pendingKeys.delete(k));
       entry.toastEl?.remove();
       try {
         entry.keepaliveCommitFn?.(entry.snapshot);

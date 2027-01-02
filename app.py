@@ -150,6 +150,8 @@ class TransactionPayload(BaseModel):
     quantity: float = 0.0
     borrow_mode: str = ""
     note: str = ""
+    full_settlement: bool = False
+    confirm_large_variance: bool = False
     splits: list[SplitItemPayload] = Field(default_factory=list)
 
 
